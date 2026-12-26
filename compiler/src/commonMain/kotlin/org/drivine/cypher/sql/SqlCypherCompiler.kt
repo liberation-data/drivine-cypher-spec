@@ -78,7 +78,7 @@ abstract class SqlCypherCompiler(
      * Whether a constant list or map literal of [Parameters.BOUND_LITERAL_LEAVES] leaves or more is bound as a parameter of the statement
      * rather than written into its SQL ([Parameters.literal], liberation-data/drivine4j#955): true by default, on every store
      * and target. A host may turn it off (`GraphOptions.bindLiterals`, the request's `bindLiterals`); every literal is then
-     * written into the SQL, as before.
+     * written into the SQL, as before. The graph's option, set before the first statement, so kept across statements.
      */
     var bindLiterals: Boolean = true
 
@@ -88,18 +88,7 @@ abstract class SqlCypherCompiler(
     /** Whether a constant literal bound in a procedure's parameters keeps the order of its keys as it is read. */
     protected open val procedureLiteralsOrdered: Boolean = true
 
-    /**
-     * The statement's list and map literals that are bound as parameters ([Parameters.literal]): each that is constant
-     * ([constantValue]), of [Parameters.BOUND_LITERAL_LEAVES] leaves or more, and the outermost, held by no list or map literal
-     * anywhere in the statement. A constant literal within one that isn't constant is never bound on its own: bound so, `{b: 1}`
-     * in `[{a: null}, {b: 1}]`, grouped by the item unwound, failed on Oracle with ORA-00979, and the small items of a long list
-     * of them, each bound, made a statement twelve times as slow there. None where [bindLiterals] is false, nor for a fragment,
-     * whose parameters a library names apart from another fragment's, where `_cyl_<n>` is the compiler's own name and two
-     * fragments of one statement would bind the same one.
-     */
-    private var boundLiterals: Set<Expression> = emptySet()
-
-    /** [boundLiterals] of [query]: compared by value, so a literal the compiler writes again, as it was written, is one too. */
+    /** [StatementState.boundLiterals] of [query]: compared by value, so a literal the compiler writes again, as it was written, is one too. */
     private fun boundLiteralsOf(query: Query): Set<Expression> {
         if (!bindLiterals) return emptySet()
         val outermost = mutableSetOf<Expression>()
@@ -158,7 +147,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * The graph's vector indexes, which `db.index.vector.queryNodes` searches by name: see `GraphOptions.vectorIndexes`.
-     * Set before [compile]; none by default, so every search is refused as of an index that does not exist.
+     * Set before [compile]; none by default, so every search is refused as of an index that does not exist. The graph's, so
+     * kept across statements.
      */
     var vectorIndexes: List<VectorIndexSpec> = emptyList()
 
@@ -186,37 +176,22 @@ abstract class SqlCypherCompiler(
     protected val nodes = "${graph}_node"
     protected val edges = "${graph}_edge"
 
-    /** What the compiler warns of in the statements it compiled, such as a RETURN of several items: a host logs them. */
-    val warnings: List<String> get() = warned
+    /**
+     * What the compiler warns of in the statement it compiled last, such as a RETURN of several items: a host logs them. None
+     * after a fragment, which warns of nothing.
+     */
+    val warnings: List<String> get() = statement.warned
 
-    private val warned = mutableListOf<String>()
+    /** [StatementState.compiledToSee] of the statement compiled last. Read by the tests. */
+    internal val compiledToSee: Int get() = statement.compiledToSee
 
     private fun warn(message: String) {
-        warned += message
+        statement.warned += message
     }
-
-    /** Whether the statement is a procedure, which declares no function of its own a query of it may call. */
-    protected var procedural = false
-
-    /**
-     * How deep the procedure is in loops that write a `FOREACH` or a `CALL { … }` for each row alone: [ROWS] then holds
-     * that row, or the few a write of it left. A store whose planner can't tell how many rows [ROWS] holds is told there:
-     * see Oracle's [elements].
-     */
-    protected var rowAlone = 0
-
-    /**
-     * Whether a fragment is being compiled, whose terms go into SQL a library writes, which declares no function: a store that
-     * declares one only to compare more exactly than its plain SQL compares leaves it out there.
-     */
-    protected var fragmentary = false
-
-    /** The functions a query of the statement calls, which it declares before it: see [declare]. */
-    private val functions = mutableListOf<String>()
 
     /** Declares [function], a function's whole text, for the statement to call: a query's own, before it; once, however often it is declared. */
     protected fun declare(function: String) {
-        if (function !in functions) functions += function
+        if (function !in statement.functions) statement.functions += function
     }
 
     /**
@@ -284,7 +259,7 @@ abstract class SqlCypherCompiler(
 
     /** [compiled] with the functions it calls declared before it. */
     private fun withFunctions(compiled: CompiledCypher): CompiledCypher {
-        val all = functions + calledFunctions(compiled.sql).filter { it !in functions }
+        val all = statement.functions + calledFunctions(compiled.sql).filter { it !in statement.functions }
         return if (all.isEmpty()) compiled else compiled.copy(sql = "WITH\n${all.joinToString("\n")}\n${compiled.sql}")
     }
 
@@ -319,93 +294,202 @@ abstract class SqlCypherCompiler(
      */
     protected open val extremesByListKey = true
 
-    /** How many values [shared] has bound, to name each subquery it binds one in. */
-    private var shares = 0
-
     /**
-     * Sets back what the statements and fragments compiled before left, as each is compiled from its start, so a compiler kept
-     * and given one after another compiles each as a fresh one does (drivine-cypher-spec#540): see Oracle's. Fragments a library
-     * writes into one statement may name their [bound] subqueries alike, as each name is read only within the subquery it names.
+     * What the compiler knows of the statement or fragment it is compiling, and of nothing before it: made anew as each starts
+     * ([started]), so a compiler kept and given one after another compiles each as a fresh one does (drivine-cypher-spec#540,
+     * #976). Each mutable field that is the statement's own is here, and only here. What a compiler keeps across statements is
+     * declared outside it, each saying why it may: the graph and its options, set before the first statement, and what is worked
+     * out of them alone. A store keeps its own in an object of its own, made anew in its [started] (see Oracle's), and so does
+     * each helper that holds a statement's values (`TemporalSql.started`, `Temporals.started`).
      */
-    protected open fun started() {
-        shares = 0
+    protected class StatementState {
+        /**
+         * The statement's list and map literals that are bound as parameters ([Parameters.literal]): each that is constant
+         * ([constantValue]), of [Parameters.BOUND_LITERAL_LEAVES] leaves or more, and the outermost, held by no list or map literal
+         * anywhere in the statement. A constant literal within one that isn't constant is never bound on its own: bound so, `{b: 1}`
+         * in `[{a: null}, {b: 1}]`, grouped by the item unwound, failed on Oracle with ORA-00979, and the small items of a long list
+         * of them, each bound, made a statement twelve times as slow there. None where [bindLiterals] is false, nor for a fragment,
+         * whose parameters a library names apart from another fragment's, where `_cyl_<n>` is the compiler's own name and two
+         * fragments of one statement would bind the same one.
+         */
+        var boundLiterals: Set<Expression> = emptySet()
+
+        val warned = mutableListOf<String>()
+
+        /** Whether the statement is a procedure, which declares no function of its own a query of it may call. */
+        var procedural = false
+
+        /**
+         * How deep the procedure is in loops that write a `FOREACH` or a `CALL { … }` for each row alone: [ROWS] then holds
+         * that row, or the few a write of it left. A store whose planner can't tell how many rows [ROWS] holds is told there:
+         * see Oracle's [elements].
+         */
+        var rowAlone = 0
+
+        /**
+         * Whether a fragment is being compiled, whose terms go into SQL a library writes, which declares no function: a store that
+         * declares one only to compare more exactly than its plain SQL compares leaves it out there.
+         */
+        var fragmentary = false
+
+        /** The functions a query of the statement calls, which it declares before it: see [declare]. */
+        val functions = mutableListOf<String>()
+
+        /** How many values [shared] has bound, to name each subquery it binds one in. */
+        var shares = 0
+
+        /**
+         * Whether [shared] binds a long value: not in an expression that aggregates, whose aggregate a subquery would take
+         * from its group, nor in a term a projection beside a variable-length walk sorts by that is none of its items (see `project`).
+         */
+        var sharing = true
+
+        /**
+         * Whether the `abs()` [function] compiles is of an argument whose result the statement knows within a long's range: a float,
+         * or an integer given or written but the least, so a store tests none as the statement runs (#822).
+         */
+        var absRanged = false
+
+        /**
+         * Whether the arithmetic [longRanged] tests reads an aggregate of its own projection: its result is then tested where it
+         * is written, bound in no subquery ([rangeTested]), as a subquery there would take the aggregate from its group (#822).
+         */
+        var rangeOverAggregate = false
+
+        /**
+         * Whether the arithmetic [longRanged] tests is of an item of a projection that compares its rows, DISTINCT or grouped: its
+         * result is then tested where it is written too ([rangeTested]), so the item's SQL holds no subquery the test added. Bound,
+         * a key a group was keyed by was worked out first ([heldFirst]), and read of its group (#822). Bound beside the `SELECT
+         * DISTINCT` of a `CALL { … }`'s query, it read the row's values as null on Oracle too, as the NaN test of drivine4j#685 did,
+         * before the SELECT that joins the CALL kept its rows apart ([calledFrom], #835): `UNWIND [1, 1, 2] AS i CALL (i) { WITH
+         * DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k` gave j null in the first row. Such an item has been measured
+         * since only as it is written, inline.
+         */
+        var rangeOfCompared = false
+
+        /** How many times [shared] has bound its values, which an aggregate's argument it would bind in is worked out first for: see `sharedFirst`. */
+        var sharedBindings = 0
+
+        /**
+         * Whether SQL is written only to be searched for a subquery of the statement's own, not run: [sharedBound] then writes
+         * its values beside its body, read there by names of no subquery, so neither adds a `SELECT` (see `casesFirst`).
+         */
+        var probing = false
+
+        /**
+         * The reads, as `w3.c1`, of the columns of a `WITH`'s items whose values are [costly]: a value that reads one is costly
+         * too. Made anew for each statement.
+         */
+        val costlyColumns = mutableSetOf<String>()
+
+        /**
+         * How deep each column of a `WITH`'s query, by its read `w3.c1`, is worked out of other `WITH`s' work (drivine-cypher-spec#854):
+         * 0 where it is a column read as it is, a stored property, a constant or a parameter, or passes such a value on; otherwise one more than the
+         * deepest value it reads; every column of a `WITH` that groups, is `DISTINCT`, or skips or limits its rows 0, as no store
+         * merges such a query into the one that reads it. Merged, a value is written out again at each read of it, so a column two or
+         * more deep that the next query reads more than once grows the plan at each step: that `WITH`'s query is the one
+         * [chainsFenced] keeps apart. Made anew for each statement; a probe's own are given back with its aliases (`binds`).
+         */
+        val chainDepths = mutableMapOf<String, Int>()
+
+        /**
+         * The queries of `WITH`s that may be kept apart once the statement is written ([chainFenced]), by the number their text
+         * is marked with: the query's name, and the reads of its columns two or more deep ([chainDepths]). Made anew for each statement.
+         */
+        val chainFences = mutableMapOf<Int, Pair<String, List<String>>>()
+
+        /**
+         * The number the next query of [chainFences] is marked with. Made anew for each statement: a write's procedure on Postgres is
+         * named for its text as marked, so a statement compiled again names it alike.
+         */
+        var chainFenceIds = 0
+
+        /**
+         * The word in [chainMarks], which the statement's text, its literals, names and parameters among it, holds as the start of
+         * no mark, so that each mark [chainsFenced] finds is one the compiler wrote: a string `'/*chain1{*/'` was cut where it was
+         * taken for one. `chain`, or where the text holds a mark's start with it, `chain1_`, `chain2_` and on, the first it holds
+         * none with: every statement is still marked, and its SQL, the marks taken out, is the same whichever word they hold. Made
+         * anew for each statement, and worked out only where a query is marked.
+         */
+        var chainMarkWord = lazyOf("chain")
+
+        /**
+         * The SQL of each value the statement works out by temporal arithmetic inline, where [marksInlineTemporalArithmetic]: each
+         * is [costly]. Made anew for each statement.
+         */
+        val costlyValues = mutableSetOf<String>()
+
+        /**
+         * How many times the statement compiled last compiled a part of it only to see what it binds or whether it is [costly]
+         * (`Writer.binds`): each is a compile of that part, so a statement that compiles the same part to see more than once
+         * takes as long again for each (drivine-cypher-spec#561). Read by the tests.
+         */
+        var compiledToSee = 0
+
+        /** Whether the statement is compiled typed: see the [compile] that takes it. */
+        var typed = false
+
+        /** The columns of the statement's rows, as its last `RETURN`, or its `UNION`'s first query's, gives them: see [CompiledCypher.columns]. */
+        var returned: List<ResultColumn>? = null
+
+        /** The places among [returned] that a query of the statement gives a node, a relationship or a list of them in: see `union`. */
+        val taggedReturned = mutableSetOf<Int>()
+
+        /**
+         * Whether the statement's parameters hold NaN or an infinity, at any depth: set as [compile] starts. A store whose JSON holds
+         * no such float as a number writes one as a value of its own, and works with that value as the float it is only where the
+         * statement is given one, so a statement given none compiles as it would without it (see Postgres's and SQLite's).
+         */
+        var nonFinite = false
+
+        /**
+         * Whether the statement is given NaN or an infinity, or may work one out ([worksOutNonFinite]), NaN out of an infinity it reads
+         * among them ([worksOutNaN]), as `n.b - n.b` does of one stored, or out of finite numbers (`finiteMath`), as `(-2.0) ^ 0.5`
+         * and `x * 10 - x * 10` of 1e308 do in Oracle's `BINARY_DOUBLE` (#824): set as [compile] starts, on
+         * every store, where [nonFinite] is only where the store compiles anything more for it. Oracle, whose floats hold NaN, keeps
+         * NaN apart in `count(DISTINCT …)` only then ([bareNaN]), not for every value it reads, which made such a count 2.6 times
+         * as slow.
+         */
+        var nanWorkedOut = false
+
+        /** Whether the statement [checked] last makes a value anew and reads a float past a double's range again: see [PAST_RANGE_ANEW]. */
+        var pastRangeAnew = false
+
+        /**
+         * The pattern of the `=~` being compiled, where the statement gives it, written or bound, else null: a store that works
+         * the pattern over as the statement runs can leave out what a pattern given doesn't need (see Oracle's [matches]).
+         */
+        var patternGiven: String? = null
+
+        /**
+         * The number keys of the values a query carries with them, by the SQL a value is read by after it, `w3.c1`: the columns
+         * that carry its keys (see [Value.Json.keys]), noted where the value is read, for the store to read in place of the value's
+         * own keys. Set aside as each statement is compiled.
+         */
+        val carriedKeys = mutableMapOf<String, List<String>>()
+
+        /**
+         * Whether the terms compiled read the values of a query that groups its rows, where a value the groups are keyed by is grouped
+         * as it is, and its number keys must be read of it, not of the property it is read from by the property's own path, which is
+         * no group's key (ORA-00979): see [groupedReads].
+         */
+        var groupedTerms = false
     }
 
-    /**
-     * Whether [shared] binds a long value: not in an expression that aggregates, whose aggregate a subquery would take
-     * from its group, nor in a term a projection beside a variable-length walk sorts by that is none of its items (see `project`).
-     */
-    private var sharing = true
-
-    /**
-     * Whether the `abs()` [function] compiles is of an argument whose result the statement knows within a long's range: a float,
-     * or an integer given or written but the least, so a store tests none as the statement runs (#822).
-     */
-    protected var absRanged = false
+    /** The statement or fragment being compiled, or the one compiled last: see [StatementState]. */
+    protected var statement = StatementState()
         private set
 
     /**
-     * Whether the arithmetic [longRanged] tests reads an aggregate of its own projection: its result is then tested where it
-     * is written, bound in no subquery ([rangeTested]), as a subquery there would take the aggregate from its group (#822).
+     * Starts a statement or a fragment: what the ones compiled before knew is dropped, [StatementState] and each store's and
+     * helper's own made anew. Fragments a library writes into one statement may name their [bound] subqueries alike, as each name
+     * is read only within the subquery it names.
      */
-    private var rangeOverAggregate = false
-
-    /**
-     * Whether the arithmetic [longRanged] tests is of an item of a projection that compares its rows, DISTINCT or grouped: its
-     * result is then tested where it is written too ([rangeTested]), so the item's SQL holds no subquery the test added. Bound,
-     * a key a group was keyed by was worked out first ([heldFirst]), and read of its group (#822). Bound beside the `SELECT
-     * DISTINCT` of a `CALL { … }`'s query, it read the row's values as null on Oracle too, as the NaN test of drivine4j#685 did,
-     * before the SELECT that joins the CALL kept its rows apart ([calledFrom], #835): `UNWIND [1, 1, 2] AS i CALL (i) { WITH
-     * DISTINCT i, i * 2 AS k RETURN i AS j, k } RETURN i, j, k` gave j null in the first row. Such an item has been measured
-     * since only as it is written, inline.
-     */
-    private var rangeOfCompared = false
-
-    /** How many times [shared] has bound its values, which an aggregate's argument it would bind in is worked out first for: see `sharedFirst`. */
-    private var sharedBindings = 0
-
-    /**
-     * Whether SQL is written only to be searched for a subquery of the statement's own, not run: [sharedBound] then writes
-     * its values beside its body, read there by names of no subquery, so neither adds a `SELECT` (see `casesFirst`).
-     */
-    private var probing = false
-
-    /**
-     * The reads, as `w3.c1`, of the columns of a `WITH`'s items whose values are [costly]: a value that reads one is costly
-     * too. Made anew for each statement.
-     */
-    private val costlyColumns = mutableSetOf<String>()
-
-    /**
-     * How deep each column of a `WITH`'s query, by its read `w3.c1`, is worked out of other `WITH`s' work (drivine-cypher-spec#854):
-     * 0 where it is a column read as it is, a stored property, a constant or a parameter, or passes such a value on; otherwise one more than the
-     * deepest value it reads; every column of a `WITH` that groups, is `DISTINCT`, or skips or limits its rows 0, as no store
-     * merges such a query into the one that reads it. Merged, a value is written out again at each read of it, so a column two or
-     * more deep that the next query reads more than once grows the plan at each step: that `WITH`'s query is the one
-     * [chainsFenced] keeps apart. Made anew for each statement; a probe's own are given back with its aliases (`binds`).
-     */
-    private val chainDepths = mutableMapOf<String, Int>()
-
-    /**
-     * The queries of `WITH`s that may be kept apart once the statement is written ([chainFenced]), by the number their text
-     * is marked with: the query's name, and the reads of its columns two or more deep ([chainDepths]). Made anew for each statement.
-     */
-    private val chainFences = mutableMapOf<Int, Pair<String, List<String>>>()
-
-    /**
-     * The number the next query of [chainFences] is marked with. Made anew for each statement: a write's procedure on Postgres is
-     * named for its text as marked, so a statement compiled again names it alike.
-     */
-    private var chainFenceIds = 0
-
-    /**
-     * The word in [chainMarks], which the statement's text, its literals, names and parameters among it, holds as the start of
-     * no mark, so that each mark [chainsFenced] finds is one the compiler wrote: a string `'/*chain1{*/'` was cut where it was
-     * taken for one. `chain`, or where the text holds a mark's start with it, `chain1_`, `chain2_` and on, the first it holds
-     * none with: every statement is still marked, and its SQL, the marks taken out, is the same whichever word they hold. Made
-     * anew for each statement, and worked out only where a query is marked.
-     */
-    private var chainMarkWord = lazyOf("chain")
+    protected open fun started() {
+        statement = StatementState()
+        temporalSql.started()
+        if (temporalsMade.isInitialized()) temporals.started()
+    }
 
     /**
      * The query of a `WITH`, [query], kept apart from the query that reads it, where that query reads a value it works out of
@@ -415,19 +499,19 @@ abstract class SqlCypherCompiler(
     protected open fun chainFenced(query: String) = fenced(query)
 
     /**
-     * [sql], the statement as written, with each query of [chainFences] kept apart ([chainFenced]) where the query that reads it
+     * [sql], the statement as written, with each query of [StatementState.chainFences] kept apart ([chainFenced]) where the query that reads it
      * reads a column of it two or more deep more than once, and as it is elsewhere. Reads are counted in the whole statement, and
      * divided among the places the query is written, where the statement writes it more than once. They are counted once, in
      * one pass over the statement, as keeping a query apart adds or takes away none: a column's own pass for each query made a
      * chain of 40 steps take seconds to compile.
      */
     protected fun chainsFenced(sql: String): String {
-        if (chainFences.isEmpty()) return sql
-        val columns = chainFences.values.flatMap { it.second }.toSet()
+        if (statement.chainFences.isEmpty()) return sql
+        val columns = statement.chainFences.values.flatMap { it.second }.toSet()
         val reads = if (columns.isEmpty()) emptyMap() else Regex("\\b(" + columns.joinToString("|") { Regex.escape(it) } + ")(?![A-Za-z0-9_])")
             .findAll(sql).groupingBy { it.groupValues[1] }.eachCount()
         var text = sql
-        for ((id, fence) in chainFences) {
+        for ((id, fence) in statement.chainFences) {
             val (open, close) = chainMarks(id)
             val copies = Regex(Regex.escape(open)).findAll(text).count()
             if (copies == 0) continue
@@ -440,14 +524,8 @@ abstract class SqlCypherCompiler(
         return text
     }
 
-    /** The marks around the text of the query [chainFences] numbers [id]. */
-    private fun chainMarks(id: Int) = chainMarkWord.value.let { word -> "/*$word$id{*/" to "/*}$word$id*/" }
-
-    /**
-     * The SQL of each value the statement works out by temporal arithmetic inline, where [marksInlineTemporalArithmetic]: each
-     * is [costly]. Made anew for each statement.
-     */
-    private val costlyValues = mutableSetOf<String>()
+    /** The marks around the text of the query [StatementState.chainFences] numbers [id]. */
+    private fun chainMarks(id: Int) = statement.chainMarkWord.value.let { word -> "/*$word$id{*/" to "/*}$word$id*/" }
 
     /**
      * Whether a value the statement works out by temporal arithmetic inline, a `+` or `-` of moments and durations or a duration
@@ -460,32 +538,25 @@ abstract class SqlCypherCompiler(
     /** Whether the store keeps a [costly] value apart: see [routesTemporalArithmetic] and [marksInlineTemporalArithmetic]. */
     private val keepsCostlyApart get() = routesTemporalArithmetic || marksInlineTemporalArithmetic
 
-    /**
-     * How many times the statement compiled last compiled a part of it only to see what it binds or whether it is [costly]
-     * (`Writer.binds`): each is a compile of that part, so a statement that compiles the same part to see more than once
-     * takes as long again for each (drivine-cypher-spec#561). Read by the tests.
-     */
-    internal var compiledToSee = 0
-
     /** [value], made by temporal arithmetic inline, known as [costly] where [marksInlineTemporalArithmetic]. */
     private fun <V : Value?> markedCostly(value: V): V {
-        if (marksInlineTemporalArithmetic && value is Value.Json) costlyValues += value.sql
+        if (marksInlineTemporalArithmetic && value is Value.Json) statement.costlyValues += value.sql
         return value
     }
 
     /**
      * Whether the value [sql] calls the store's function of temporal arithmetic ([storedArithmetic]), is a value worked out by
      * temporal arithmetic inline where the store marks one ([marksInlineTemporalArithmetic]), or reads a column of a `WITH` that
-     * holds either ([costlyColumns]): [shared] binds it however short it is, and a `WITH` the compiler makes to work out an
+     * holds either ([StatementState.costlyColumns]): [shared] binds it however short it is, and a `WITH` the compiler makes to work out an
      * aggregate's argument or a sort term over it first is kept apart ([fenced]). So the store works it out once for each row,
      * not again in each place the value is read, as a sort key, a filter or a test of its kind reads it (drivine-cypher-spec#448,
      * #511, #514). Only where the store keeps such a value apart.
      */
     protected fun costly(sql: String): Boolean =
-        keepsCostlyApart && (storedArithmeticCalled(sql) || sql in costlyValues || readsCostlyColumn(sql))
+        keepsCostlyApart && (storedArithmeticCalled(sql) || sql in statement.costlyValues || readsCostlyColumn(sql))
 
-    /** Whether [sql] reads one of [costlyColumns]. */
-    private fun readsCostlyColumn(sql: String) = costlyColumns.any { Regex(Regex.escape(it) + "(?![A-Za-z0-9_])").containsMatchIn(sql) }
+    /** Whether [sql] reads one of [StatementState.costlyColumns]. */
+    private fun readsCostlyColumn(sql: String) = statement.costlyColumns.any { Regex(Regex.escape(it) + "(?![A-Za-z0-9_])").containsMatchIn(sql) }
 
     /** Whether [sql] calls the store's function of temporal arithmetic. Never here: see Postgres's. */
     protected open fun storedArithmeticCalled(sql: String): Boolean = false
@@ -529,7 +600,8 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether temporal arithmetic is compiled inline even where [routesTemporalArithmetic]: in the bodies of the store's
-     * function itself ([TemporalArithmeticFunction]), which are that inline SQL.
+     * function itself ([TemporalArithmeticFunction]), which are that inline SQL. The compiler's own, set as it is made, so kept
+     * across statements.
      */
     internal var inlineTemporalArithmetic = false
 
@@ -546,14 +618,7 @@ abstract class SqlCypherCompiler(
      * store cannot honour is refused as [SchemaDdl] refuses it, and the rest as a schema command, which a
      * PersistenceManager runs through the schema machinery (see [org.drivine.schema.ddl.SchemaCommands]).
      */
-    fun compile(cypher: String, parameters: Map<String, Any?> = emptyMap()): CompiledCypher {
-        when (val ddl = SchemaDdl.translate(cypher)) {
-            is SchemaDdlResult.NotDdl -> {}
-            is SchemaDdlResult.Refused -> throw CompilerException(ddl.message)
-            else -> throw CompilerException(SCHEMA_COMMAND)
-        }
-        return compile(CypherReader.read(cypher), parameters)
-    }
+    fun compile(cypher: String, parameters: Map<String, Any?> = emptyMap()): CompiledCypher = compile(cypher, parameters, typed = false)
 
     /**
      * The statement [cypher] as [compile] gives it, and with [typed] its rows' nodes and relationships tagged with their labels
@@ -561,43 +626,16 @@ abstract class SqlCypherCompiler(
      * compiles it. For a host that gives a result's values as the graph engines' drivers do, as the drivine CLI prints them.
      */
     fun compile(cypher: String, parameters: Map<String, Any?>, typed: Boolean): CompiledCypher {
-        this.typed = typed
-        try {
-            return compile(cypher, parameters)
-        } finally {
-            this.typed = false
+        when (val ddl = SchemaDdl.translate(cypher)) {
+            is SchemaDdlResult.NotDdl -> {}
+            is SchemaDdlResult.Refused -> throw CompilerException(ddl.message)
+            else -> throw CompilerException(SCHEMA_COMMAND)
         }
+        return compiledStatement(CypherReader.read(cypher), parameters, typed)
     }
 
-    /** Whether the statement is compiled typed: see the [compile] that takes it. */
-    protected var typed = false
-        private set
-
-    /** The columns of the statement's rows, as its last `RETURN`, or its `UNION`'s first query's, gives them: see [CompiledCypher.columns]. */
-    private var returned: List<ResultColumn>? = null
-
-    /** The places among [returned] that a query of the statement gives a node, a relationship or a list of them in: see `union`. */
-    private val taggedReturned = mutableSetOf<Int>()
-
     /**
-     * Whether the statement's parameters hold NaN or an infinity, at any depth: set as [compile] starts. A store whose JSON holds
-     * no such float as a number writes one as a value of its own, and works with that value as the float it is only where the
-     * statement is given one, so a statement given none compiles as it would without it (see Postgres's and SQLite's).
-     */
-    protected var nonFinite = false
-
-    /**
-     * Whether the statement is given NaN or an infinity, or may work one out ([worksOutNonFinite]), NaN out of an infinity it reads
-     * among them ([worksOutNaN]), as `n.b - n.b` does of one stored, or out of finite numbers (`finiteMath`), as `(-2.0) ^ 0.5`
-     * and `x * 10 - x * 10` of 1e308 do in Oracle's `BINARY_DOUBLE` (#824): set as [compile] starts, on
-     * every store, where [nonFinite] is only where the store compiles anything more for it. Oracle, whose floats hold NaN, keeps
-     * NaN apart in `count(DISTINCT …)` only then ([bareNaN]), not for every value it reads, which made such a count 2.6 times
-     * as slow.
-     */
-    protected var nanWorkedOut = false
-
-    /**
-     * Refuses a statement that writes and is given NaN or an infinity ([nonFinite]), in its [parameters], where the store's JSON
+     * Refuses a statement that writes and is given NaN or an infinity ([StatementState.nonFinite]), in its [parameters], where the store's JSON
      * holds no such float and would store another value in its place: by default it holds them, as Oracle's does.
      */
     protected open fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {}
@@ -618,7 +656,7 @@ abstract class SqlCypherCompiler(
     protected open fun bareNaN(json: String): String? = null
 
     /**
-     * Whether a statement given no NaN or infinity, one that writes where [writes], is compiled as one given one ([nonFinite])
+     * Whether a statement given no NaN or infinity, one that writes where [writes], is compiled as one given one ([StatementState.nonFinite])
      * where it may work one out ([worksOutNonFinite]): a float divided by zero, or `toFloat` of a text that names one; or, where
      * [infinitiesStored], NaN out of an infinity it reads ([worksOutNaN]). By default not: a store whose floats hold them works
      * them out as any other.
@@ -626,7 +664,7 @@ abstract class SqlCypherCompiler(
     protected open fun nonFiniteWorkedOut(writes: Boolean) = false
 
     /**
-     * Whether a statement given no NaN or infinity is compiled as one given one ([nonFinite]) where a float it works out is read
+     * Whether a statement given no NaN or infinity is compiled as one given one ([StatementState.nonFinite]) where a float it works out is read
      * again ([worksOutPastRange]), as one past a double's range is an infinity, and one within its least 0.0, to what reads it
      * (#809). By default not: a store whose floats are doubles works them out as Neo4j does. Only where [nonFiniteWorkedOut].
      */
@@ -634,10 +672,10 @@ abstract class SqlCypherCompiler(
 
     /**
      * Whether a float written divided or taken % by an integer written is worked out as by a float, as Neo4j's planner does
-     * (`divisor`): where the statement is compiled as one given NaN or an infinity ([nonFinite]). A store whose floats hold
-     * them, which compiles none so, does it wherever the statement may work one out ([nanWorkedOut]).
+     * (`divisor`): where the statement is compiled as one given NaN or an infinity ([StatementState.nonFinite]). A store whose floats hold
+     * them, which compiles none so, does it wherever the statement may work one out ([StatementState.nanWorkedOut]).
      */
-    protected open fun foldsWrittenDivisor() = nonFinite
+    protected open fun foldsWrittenDivisor() = statement.nonFinite
 
     /**
      * Whether the store holds an infinity a statement may read, and so work NaN out of with no NaN or infinity given
@@ -647,29 +685,23 @@ abstract class SqlCypherCompiler(
     protected open val infinitiesStored = false
 
     /** The statement [query], read already, with its parameters' values [parameters], as SQL: a query, or a procedure where it writes. */
-    fun compile(query: Query, parameters: Map<String, Any?>): CompiledCypher {
-        functions.clear()
+    fun compile(query: Query, parameters: Map<String, Any?>): CompiledCypher = compiledStatement(query, parameters, typed = false)
+
+    /**
+     * [query] compiled, [typed] or not, from a [started] state: its warnings, too, are its own, where a compiler reused after one
+     * that warned carried its warning on (drivine-cypher-spec#540).
+     */
+    private fun compiledStatement(query: Query, parameters: Map<String, Any?>, typed: Boolean): CompiledCypher {
         started()
-        returned = null
-        taggedReturned.clear()
-        costlyColumns.clear()
-        costlyValues.clear()
-        chainDepths.clear()
-        chainFences.clear()
-        chainFenceIds = 0
-        chainMarkWord = lazy {
+        statement.typed = typed
+        statement.chainMarkWord = lazy {
             val text = "$graphName $query $parameters"
             generateSequence(0) { it + 1 }.map { k -> if (k == 0) "chain" else "chain${k}_" }.first { word -> "/*$word" !in text && "/*}$word" !in text }
         }
-        compiledToSee = 0
-        // The warnings are the statement's own: a compiler reused after one that warned carried its warning on, where a fresh
-        // compiler gives only this statement's (drivine-cypher-spec#540). A fragment adds none, and surfaces none.
-        warned.clear()
         val compiled = compiled(query, parameters)
-        // Fenced before [finished], which may fence the steps it binds by the same marks; cleared once both have.
+        // Fenced before [finished], which may fence the steps it binds by the same marks.
         val done = finished(compiled.copy(sql = chainsFenced(compiled.sql)))
-        chainFences.clear()
-        return done.copy(columns = returned.orEmpty())
+        return done.copy(columns = statement.returned.orEmpty())
     }
 
     /**
@@ -729,6 +761,10 @@ abstract class SqlCypherCompiler(
         // Only the forms the libraries write their filters, orders and seeks in, each held to Neo4j's answer by fragments.yaml:
         // an aggregate, a randomUUID() a statement makes first for each row, and every other form are refused by name.
         FragmentForms.check(item.expression, cypher, variables.keys)
+        // Started as a statement is: whatever was compiled before, the fragment is compiled as by a fresh compiler. A library
+        // names each fragment's parameters apart, and a bound literal's name is the compiler's own, so it binds none
+        // ([StatementState.boundLiterals]); and the functions a statement declares are none of its own.
+        started()
         // As a statement that reads sets them, so the fragment is written as that statement's WHERE or ORDER BY would be.
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         // The library's SQL sorts by a fragment, groups by it or compares it, as a statement compares a DISTINCT item: a float
@@ -736,20 +772,10 @@ abstract class SqlCypherCompiler(
         val compared = Query(listOf(Clause.Return(projection!!.copy(distinct = true))))
         // A fragment makes no value anew: FragmentForms refuses rand() and randomUUID() in one.
         val pastRange = pastRangeWorkedOut && worksOutPastRange(compared, parameters) == true
-        nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
+        statement.nonFinite = given || (nonFiniteWorkedOut(false) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
+        statement.nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
         idsAtMost(mostIds(query))
-        carriedKeys.clear()
-        // A library names each fragment's parameters apart, and a bound literal's name is the compiler's own.
-        boundLiterals = emptySet()
-        procedural = false
-        started()
-        // The functions the statements compiled before declared are set aside, and put back after: one the fragment calls is
-        // seen though such a statement declared it already, and none it declares is left for the next statement.
-        val declared = functions.toList()
-        functions.clear()
-        val hinting = startHints()
-        fragmentary = true
+        statement.fragmentary = true
         try {
             val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath))
             writer.labelsOf = variables.values.mapNotNull { variable -> (variable as? FragmentVariable.Node)?.let { "${it.row}.props" to it.labels } }.toMap()
@@ -761,25 +787,22 @@ abstract class SqlCypherCompiler(
                 }
             }
             val terms = write(writer, item.expression, scope).map(::finishedTerm)
-            if (functions.isNotEmpty() || terms.any { calledFunctions(it).isNotEmpty() }) {
+            if (statement.functions.isNotEmpty() || terms.any { calledFunctions(it).isNotEmpty() }) {
                 throw CompilerException("A fragment calls a function the store declares for a statement, which SQL a library writes doesn't declare: $cypher")
             }
             val implied = variables.mapNotNull { (name, variable) ->
                 val node = variable as? FragmentVariable.Node ?: return@mapNotNull null
                 writer.implied["${node.row}.props"]?.let { labels -> node.labels.filter(labels::contains) }?.takeIf { it.isNotEmpty() }?.let { name to it }
             }.toMap()
-            return SqlFragment(terms, writer.parameters.valuesOf(terms.joinToString("\n")), nonFinite, fragmentHints(terms), implied)
+            return SqlFragment(terms, writer.parameters.valuesOf(terms.joinToString("\n")), statement.nonFinite, fragmentHints(terms), implied)
         } finally {
-            fragmentary = false
-            functions.clear()
-            functions += declared
-            endHints(hinting)
+            statement.fragmentary = false
         }
     }
 
     /**
-     * What the statements compiled before left of what decides a fragment's hints ([fragmentHints]), set aside so a fragment's
-     * are its own: none here. [endHints] puts it back, so a statement compiled after is planned as it would have been.
+     * What decides the statement's hints so far, set aside while a part of it is compiled that sets none of its own (a
+     * `reduce`'s step on Oracle, compiled again only to be refused): none here. [endHints] puts it back.
      */
     protected open fun startHints(): Any? = null
 
@@ -828,7 +851,7 @@ abstract class SqlCypherCompiler(
         // other refusal is named first (#809).
         val inaccessible = kinds.check(query) ?: return checked(query, parameters).also {
             kinds.deferred?.let { throw it }
-            if (pastRangeAnew) throw CompilerException(PAST_RANGE_ANEW)
+            if (statement.pastRangeAnew) throw CompilerException(PAST_RANGE_ANEW)
         }
         // One a CALL's brackets name that the projection that groups it can't read is refused after a variable not defined
         // anywhere, as Neo4j refuses them (its 42N62 before its 42N44), and before anything else (drivine4j#681).
@@ -840,9 +863,6 @@ abstract class SqlCypherCompiler(
         throw inaccessible
     }
 
-    /** Whether the statement [checked] last makes a value anew and reads a float past a double's range again: see [PAST_RANGE_ANEW]. */
-    private var pastRangeAnew = false
-
     /** [query] compiled, once [VariableKinds] has checked it. */
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
@@ -850,23 +870,19 @@ abstract class SqlCypherCompiler(
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
-        pastRangeAnew = reads == null
+        statement.pastRangeAnew = reads == null
         val pastRange = reads == true
-        nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
-        nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
+        statement.nonFinite = given || (nonFiniteWorkedOut(writes) && (worksOutNonFinite(query, parameters) || pastRange || (infinitiesStored && worksOutNaN(query, parameters, finiteMath = true))))
+        statement.nanWorkedOut = given || worksOutNonFinite(query, parameters) || pastRange || worksOutNaN(query, parameters, finiteMath = true)
         idsAtMost(mostIds(query))
-        carriedKeys.clear()
-        // Each statement starts out of a procedure: a compiler reused after a statement that writes compiled the next that
-        // reads as if in that write's block (drivine-cypher-spec#540).
-        procedural = false
-        boundLiterals = boundLiteralsOf(query)
+        statement.boundLiterals = boundLiteralsOf(query)
         if (query.unions.isNotEmpty()) return withFunctions(union(query, parameters))
         if (!writes) {
             val writer = Writer(Parameters(parameters, ::parameterJson, ::parameterCount, text = ::parameterText, asPath = parameterPath, asLiteral = ::literalParameterJson))
-            return withFunctions(writer.query(query).let { sql -> CompiledCypher(planned(sql), writer.parameters.valuesOf(sql), nonFinite) })
+            return withFunctions(writer.query(query).let { sql -> CompiledCypher(planned(sql), writer.parameters.valuesOf(sql), statement.nonFinite) })
         }
         if (given) refuseNonFiniteWrite(parameters)
-        procedural = true
+        statement.procedural = true
         // A procedure takes its parameters as one object, and reads each from it.
         val writer = Writer(
             Parameters(
@@ -879,7 +895,7 @@ abstract class SqlCypherCompiler(
         val values = writer.parameters.values
         val body = writer.procedure(query)
         // The constant literals the body bound are entries of the object too, written after it.
-        return CompiledCypher(procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, nonFinite)
+        return CompiledCypher(procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, statement.nonFinite)
     }
 
     /**
@@ -893,21 +909,21 @@ abstract class SqlCypherCompiler(
         return sharedBound(*values, body = body)
     }
 
-    /** [body] over [values] [bound] as [shared] binds them, and counted so: see [sharedBindings]. */
+    /** [body] over [values] [bound] as [shared] binds them, and counted so: see [StatementState.sharedBindings]. */
     protected fun sharedBound(vararg values: String, body: (List<String>) -> String): String {
-        if (probing) return (values.toList() + body(values.mapIndexed { i, value ->
+        if (statement.probing) return (values.toList() + body(values.mapIndexed { i, value ->
             val columns = temporalSql.stepped(value)?.second?.invoke("probed.i")?.size ?: 1
             temporalSql.named(value, List(columns) { "probed.v${i + 1}" })
         })).joinToString(" ")
-        sharedBindings++
+        statement.sharedBindings++
         return bound(*values, body = body)
     }
 
     /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all. */
-    protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE || costly(it) }
+    protected fun binds(vararg values: String) = statement.sharing && values.any { it.length > SHARED_ABOVE || costly(it) }
 
     /** Whether values are bound here at all, as [binds] asks first: not where a subquery would take an aggregate from its group. */
-    protected val bindsHere get() = sharing
+    protected val bindsHere get() = statement.sharing
 
     /** [body] over the sides [a] and [b] of a `+`, as [shared] binds them: see Oracle's. */
     protected open fun sharedSum(a: String, b: String, body: (List<String>) -> String): String = shared(a, b, body = body)
@@ -925,7 +941,7 @@ abstract class SqlCypherCompiler(
 
     /** [body] over [values], each bound in a subquery and read by name whatever its length: see [shared]. */
     protected fun bound(vararg values: String, body: (List<String>) -> String): String {
-        val alias = "sh${++shares}"
+        val alias = "sh${++statement.shares}"
         // A store's timestamp of its own may be bound in two steps, the second's columns read of the first's: see [TemporalSql.stepped].
         val first = mutableListOf<String>()
         val columns = mutableListOf<String>()
@@ -1091,17 +1107,17 @@ abstract class SqlCypherCompiler(
         // Each query's result is of one type, as one may build a list or a map, Postgres's `json`, and another give a `jsonb`
         // (drivine4j#679, as drivine4j#516 for a UNION in CALL { … }). Without ALL, it is as JSON compares it.
         val result = if (query.unions.first().all) orderedJson("q.result") else comparable(Value.Json("q.result", ordered = true))
-        val warnedBefore = warned.size
-        val declaredBefore = functions.size
+        val warnedBefore = statement.warned.size
+        val declaredBefore = statement.functions.size
         val first = written(emptySet())
         // Compiled typed, a column a query gives a node in and another a value of another kind is a value's, which a host reads
         // no tag in: so the queries are written again with that column untagged in each, as compiling untyped gives it.
-        val untagged = if (!typed) emptySet() else returned.orEmpty().withIndex().filter { (i, column) -> i in taggedReturned && !column.kind.tagged }.map { it.index }.toSet()
+        val untagged = if (!statement.typed) emptySet() else statement.returned.orEmpty().withIndex().filter { (i, column) -> i in statement.taggedReturned && !column.kind.tagged }.map { it.index }.toSet()
         val (writer, projected) = if (untagged.isEmpty()) first else {
-            warned.subList(warnedBefore, warned.size).clear()
-            functions.subList(declaredBefore, functions.size).clear()
-            returned = null
-            taggedReturned.clear()
+            statement.warned.subList(warnedBefore, statement.warned.size).clear()
+            statement.functions.subList(declaredBefore, statement.functions.size).clear()
+            statement.returned = null
+            statement.taggedReturned.clear()
             written(untagged)
         }
         // Where a query's rows hold a node or a relationship, each query gives its row's identity beside it, and a query whose rows
@@ -1147,7 +1163,7 @@ abstract class SqlCypherCompiler(
                 "SELECT d.result FROM (\n${indent("SELECT $result${if (result == "u.result") "" else " AS result"}, MIN(u.part * 1000000000.0 + u.n) AS k FROM (\n${indent(rows)}\n) u\nGROUP BY $keys")}\n) d\nORDER BY d.k"
             }
         }
-        return CompiledCypher(planned(sql), writer.parameters.valuesOf(sql), nonFinite)
+        return CompiledCypher(planned(sql), writer.parameters.valuesOf(sql), statement.nonFinite)
     }
 
     // ----- A store's SQL -----
@@ -1282,12 +1298,6 @@ abstract class SqlCypherCompiler(
      * refused then, as one the compiler can't read for its form.
      */
     protected abstract fun holdsBackreference(text: String): String
-
-    /**
-     * The pattern of the `=~` being compiled, where the statement gives it, written or bound, else null: a store that works
-     * the pattern over as the statement runs can leave out what a pattern given doesn't need (see Oracle's [matches]).
-     */
-    protected var patternGiven: String? = null
 
     /**
      * A function that makes a text, or [empty], of the texts of the JSON values [jsons] and the counts [counts]: [body] over
@@ -1948,13 +1958,6 @@ abstract class SqlCypherCompiler(
     protected open fun carriesNumberKeys(json: String) = true
 
     /**
-     * The number keys of the values a query carries with them, by the SQL a value is read by after it, `w3.c1`: the columns
-     * that carry its keys (see [Value.Json.keys]), noted where the value is read, for the store to read in place of the value's
-     * own keys. Set aside as each statement is compiled.
-     */
-    protected val carriedKeys = mutableMapOf<String, List<String>>()
-
-    /**
      * The terms a group keys the JSON value [json], which may be a number, by in its place, where the store's comparison of it
      * as a value keeps two equal numbers apart: SQLite's, of their text, kept `1` from `1.0` and `0.0` from `0`. A `DISTINCT`
      * is kept by them too where the store keeps one so ([distinctByValue]), and a `UNION`'s rows ([unionKeys]).
@@ -2154,22 +2157,14 @@ abstract class SqlCypherCompiler(
      */
     protected open fun carriesKeysAfter(json: String) = false
 
-    /**
-     * Whether the terms compiled read the values of a query that groups its rows, where a value the groups are keyed by is grouped
-     * as it is, and its number keys must be read of it, not of the property it is read from by the property's own path, which is
-     * no group's key (ORA-00979): see [groupedReads].
-     */
-    protected var groupedTerms = false
-        private set
-
-    /** [work], its terms [groupedTerms] where [grouped]. */
+    /** [work], its terms [StatementState.groupedTerms] where [grouped]. */
     protected fun <T> groupedReads(grouped: Boolean, work: () -> T): T {
-        val was = groupedTerms
-        groupedTerms = grouped || was
+        val was = statement.groupedTerms
+        statement.groupedTerms = grouped || was
         try {
             return work()
         } finally {
-            groupedTerms = was
+            statement.groupedTerms = was
         }
     }
 
@@ -2548,7 +2543,7 @@ abstract class SqlCypherCompiler(
 
     /**
      * [test] of [result], as [longRanged] writes it, bound as [shared] binds it. Where nothing may be bound, over an aggregate
-     * of its own projection ([rangeOverAggregate]), in an item of a projection that compares its rows ([rangeOfCompared]), or
+     * of its own projection ([StatementState.rangeOverAggregate]), in an item of a projection that compares its rows ([StatementState.rangeOfCompared]), or
      * where values are not bound here ([bindsHere]), [test] reads [result] as it is, written out again each time it does, so
      * only up to [RANGE_TESTED_UNBOUND] characters: past them, [result] is left untested, as a test at each level of a sum would
      * write the levels under it out again, and `max(n.a) + max(n.b) + max(n.c) + max(n.d)` ran the compiler out of memory.
@@ -2558,7 +2553,7 @@ abstract class SqlCypherCompiler(
      * value bound there reads the row's values (#822, #835).
      */
     protected fun rangeTested(result: String, test: (String) -> String): String = when {
-        rangeOverAggregate || rangeOfCompared || !bindsHere -> if (result.length > RANGE_TESTED_UNBOUND) result else test(result)
+        statement.rangeOverAggregate || statement.rangeOfCompared || !bindsHere -> if (result.length > RANGE_TESTED_UNBOUND) result else test(result)
         else -> shared(result) { (r) -> test(r) }
     }
 
@@ -2981,11 +2976,14 @@ abstract class SqlCypherCompiler(
     internal fun betweenOfTags(x: String, y: String, unit: String?): String =
         tagged(Temporal.DURATION, shared(y) { (b) -> shared(x) { (a) -> temporals.betweenTags(tagKind(a), tagText(a), tagKind(b), tagText(b), unit) } }).sql
 
-    /** openCypher's temporal values: see [Temporals]. */
-    private val temporals by lazy {
+    /** [temporals], made at its first use: what it knows of a statement is made anew in [started], once it is made. */
+    private val temporalsMade = lazy {
         // A failure where a temporal value's text is written is a text, as the text it stands in for is.
-        Temporals(temporalSql, sharedList, { message, text -> "CAST(${textFailure(message, text)} AS ${temporalSql.textType})" }) { sharing }
+        Temporals(temporalSql, sharedList, { message, text -> "CAST(${textFailure(message, text)} AS ${temporalSql.textType})" }) { statement.sharing }
     }
+
+    /** openCypher's temporal values: see [Temporals]. */
+    private val temporals by temporalsMade
 
     // ----- A store's procedure, for a statement that writes -----
 
@@ -3241,13 +3239,13 @@ abstract class SqlCypherCompiler(
             // A fragment's own condition, of the labels the library gave; else a statement's `MATCH`'s own `WHERE`, of the labels
             // its patterns name ([matchLabels]). Either only as the one condition being compiled, not one within it. Not a value's
             // or an order's subquery's `WHERE`: the library's row it names would be implied a label ([implied]) no row need carry.
-            val known = if (fragmentary) labelsOf.takeIf { fragmentCondition }.orEmpty() else matchLabels
+            val known = if (statement.fragmentary) labelsOf.takeIf { fragmentCondition }.orEmpty() else matchLabels
             if (known.isEmpty() || conditions != 1) return null
             val property = expression as? Expression.Property ?: return null
             val name = (property.subject as? Expression.Variable)?.name ?: return null
             val node = scope[name] as? Value.Node ?: return null
             val labels = known[node.props]?.takeIf { it.isNotEmpty() } ?: return null
-            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope), matched = !fragmentary)
+            return IndexedProperty(node.props, property.key, labels, givenRowsScalar(value, scope), givenRowsPairless(value, scope), matched = !statement.fragmentary)
         }
 
         /** [query], a statement that ends with `RETURN`, as that `RETURN` projects it: see [Projected.identity]. */
@@ -3255,7 +3253,7 @@ abstract class SqlCypherCompiler(
             give(query)
             var select = Select(emptyMap())
             for ((i, clause) in query.clauses.withIndex()) {
-                if (clause is Clause.Return) return project(select, clause.projection, final = true, statement = true)
+                if (clause is Clause.Return) return project(select, clause.projection, final = true, ofStatement = true)
                 select = read(select, clause, orderSeen = orderSeenAfter(query.clauses, i, seenAtEnd = true))
             }
             throw CompilerException("A Cypher statement ends with RETURN.")
@@ -3556,10 +3554,10 @@ abstract class SqlCypherCompiler(
                 with.where?.let { where -> conditions(where).all { condition -> variablesIn(condition).any { it in projected.costly } } } == true
             val kept = if (fence && !((apart || passesPath) && calledKeepsApart)) fenced(sql) else sql
             val body = if (apart || passesPath) called(kept) else kept
-            // Each item's depth ([chainDepths]): where the query after reads one two or more deep more than once, this query is
+            // Each item's depth ([StatementState.chainDepths]): where the query after reads one two or more deep more than once, this query is
             // kept apart once the statement is written ([chainsFenced]). Not one kept apart already.
             val columnRead = Regex("\\bw[0-9]+\\.c[0-9]+\\b")
-            fun depth(value: Value?) = (value as? Value.Json)?.let { v -> columnRead.findAll(v.sql).maxOfOrNull { chainDepths[it.value] ?: 0 } } ?: 0
+            fun depth(value: Value?) = (value as? Value.Json)?.let { v -> columnRead.findAll(v.sql).maxOfOrNull { statement.chainDepths[it.value] ?: 0 } } ?: 0
             fun depth(expression: Expression): Int {
                 val read = variablesIn(expression)
                 val deepest = read.maxOfOrNull { depth(select.scope[it]) } ?: 0
@@ -3581,13 +3579,13 @@ abstract class SqlCypherCompiler(
             projected.scope.forEach { (variable, value) ->
                 val column = (value.columnsOf(name) as? Value.Json)?.sql ?: return@forEach
                 val d = depths[variable] ?: return@forEach
-                chainDepths[column] = d
+                statement.chainDepths[column] = d
                 if (d >= 2) deep += column
             }
             val marked = deep.isNotEmpty() && kept == sql && !anew && !((apart || passesPath) && calledKeepsApart)
             val text = if (!marked) body else {
-                val id = ++chainFenceIds
-                chainFences[id] = name to deep
+                val id = ++statement.chainFenceIds
+                statement.chainFences[id] = name to deep
                 val (open, close) = chainMarks(id)
                 "$open$body$close"
             }
@@ -3596,13 +3594,13 @@ abstract class SqlCypherCompiler(
             next.afterRows = select.afterRows?.let { name }
             projected.scope.forEach { (variable, value) -> next.bind(variable, value.columnsOf(name)) }
             val items = with.projection.items
-            val oneRow = rereadsOneRowLists && !procedural && !with.projection.star && !anew && !passesPath && !apart && kept == sql && !MAY_READ_OTHER_ROWS.containsMatchIn(kept) &&
+            val oneRow = rereadsOneRowLists && !statement.procedural && !with.projection.star && !anew && !passesPath && !apart && kept == sql && !MAY_READ_OTHER_ROWS.containsMatchIn(kept) &&
                 // Each item an aggregate itself, or a value the statement writes or is given: an aggregate within an item may be a
                 // subquery's own, and that item, like one a subquery's query reads the row in, a key the rows are grouped by.
                 items.any { isAggregate(it.expression) } && items.all { isAggregate(it.expression) || isWritten(it.expression) }
             if (oneRow) projected.scope.keys.forEach { variable -> (next.scope[variable] as? Value.Json)?.let { oneRowColumns[it.sql] = kept } }
             // Kept apart, its columns hold the values worked out, which cost nothing more to read.
-            if (!fence) projected.costly.forEach { item -> (next.scope[item] as? Value.Json)?.let { costlyColumns += it.sql } }
+            if (!fence) projected.costly.forEach { item -> (next.scope[item] as? Value.Json)?.let { statement.costlyColumns += it.sql } }
             passedGiven(select, with.projection, next)
             projected.order.forEach { (column, descending) -> next.order += "$name.$column" to descending }
             return with.where?.let { where -> readingBefore(next, before) { filtered(next, where) } } ?: next
@@ -4906,7 +4904,7 @@ abstract class SqlCypherCompiler(
             val clauses = creates(query.clauses)
             clauses.forEachIndexed { i, clause ->
                 when {
-                    clause is Clause.Return -> step(ProcedureStep.Return(project(select, clause.projection, final = true, statement = true).sql))
+                    clause is Clause.Return -> step(ProcedureStep.Return(project(select, clause.projection, final = true, ofStatement = true).sql))
                     clause is Clause.Delete && i == clauses.lastIndex && deleteMatched(select, clause) -> Unit
                     else -> select = next(select, clause, orderSeenAfter(clauses, i, seenAtEnd = true), keysAfter = !carriedNext(clauses, i))
                 }
@@ -5381,11 +5379,11 @@ abstract class SqlCypherCompiler(
             loop(RECORD, "SELECT ${named(item(r), "item")} FROM ${elements(rows, r)} ORDER BY ${itemNo(r)}") {
                 assign(ROWS, appended(literalJson(emptyList<Any>()), "$RECORD.item"))
                 unread = null
-                rowAlone++
+                statement.rowAlone++
                 try {
                     body()
                 } finally {
-                    rowAlone--
+                    statement.rowAlone--
                 }
             }
         }
@@ -6340,7 +6338,7 @@ abstract class SqlCypherCompiler(
         /**
          * The query a `WITH` or a `RETURN` makes of [select]: its items as columns, grouped where it
          * aggregates, or is `DISTINCT` and orders by an aggregate ([groupsRows]), then ordered, skipped and limited. Rows it does not order, group or keep distinct
-         * stay in the order [select] reads them, as a graph engine keeps them. With [statement], it is the statement's own last
+         * stay in the order [select] reads them, as a graph engine keeps them. With [ofStatement], it is the statement's own last
          * `RETURN`, or one of its `UNION`'s, not a subquery's: it names the statement's columns ([returned]), and where the
          * statement is compiled [typed], gives its nodes and relationships tagged ([output]), and its `result` as the host's
          * driver reads it back (`returned(json)`, which Oracle encodes again with `oracleReencodeJson`).
@@ -6353,7 +6351,7 @@ abstract class SqlCypherCompiler(
          * A `DISTINCT` of rows that come in an order keeps each row where the first of its kind came, as Neo4j does (#316), where
          * that order can be seen: by its own `SKIP` or `LIMIT`, or, with [orderSeen], by what reads its rows ([orderSeenAfter]).
          */
-        fun project(select: Select, written: Projection, final: Boolean, statement: Boolean = false, keysAfter: Boolean = !final, orderSeen: Boolean = true): Projected {
+        fun project(select: Select, written: Projection, final: Boolean, ofStatement: Boolean = false, keysAfter: Boolean = !final, orderSeen: Boolean = true): Projected {
             // As in Neo4j, a star gives the variables in the order of their names, before the items named after it.
             // Not a randomUUID() made first for a CALL or a condition (see `anewCall`), which the statement never named.
             val starred = select.bound.keys.filterNot { it in madeAnew }.sorted()
@@ -6379,13 +6377,13 @@ abstract class SqlCypherCompiler(
             )
             // Before aggregatesFirst, which names each variable it groups by as an item of its own.
             requireExplicitGrouping(items, projection.orderBy, select.scope.keys, projection.distinct)
-            anewFirst(select, projection, items)?.let { (made, kept) -> return project(made, kept, final, statement, keysAfter, orderSeen) }
-            casesFirst(select, projection, items)?.let { (cased, kept) -> return project(cased, kept, final, statement, keysAfter, orderSeen) }
+            anewFirst(select, projection, items)?.let { (made, kept) -> return project(made, kept, final, ofStatement, keysAfter, orderSeen) }
+            casesFirst(select, projection, items)?.let { (cased, kept) -> return project(cased, kept, final, ofStatement, keysAfter, orderSeen) }
             // After casesFirst, which refuses what it must of an aggregate's CASE before working it out first.
-            sharedFirst(select, projection, items)?.let { (shared, kept) -> return project(shared, kept, final, statement, keysAfter, orderSeen) }
-            sortsFirst(select, projection, items)?.let { (sorted, kept) -> return project(sorted, kept, final, statement, keysAfter, orderSeen) }
-            aggregatesFirst(select, projection, items)?.let { (grouped, kept) -> return project(grouped, kept, final, statement, keysAfter, orderSeen) }
-            heldFirst(select, projection, items)?.let { (held, keyed) -> return project(held, keyed, final, statement, keysAfter, orderSeen) }
+            sharedFirst(select, projection, items)?.let { (shared, kept) -> return project(shared, kept, final, ofStatement, keysAfter, orderSeen) }
+            sortsFirst(select, projection, items)?.let { (sorted, kept) -> return project(sorted, kept, final, ofStatement, keysAfter, orderSeen) }
+            aggregatesFirst(select, projection, items)?.let { (grouped, kept) -> return project(grouped, kept, final, ofStatement, keysAfter, orderSeen) }
+            heldFirst(select, projection, items)?.let { (held, keyed) -> return project(held, keyed, final, ofStatement, keysAfter, orderSeen) }
             // Last, over the keys and aggregates the others leave, as a group or a DISTINCT reads them.
             val outerTypes = regroupedTypes
             val outerFirst = regroupedFirst
@@ -6393,7 +6391,7 @@ abstract class SqlCypherCompiler(
                 regroupedTypes = types
                 regroupedFirst = firstNumbered
                 val outerHeld = regroupedHeld.toSet()
-                try { return project(grouped, kept, final, statement, keysAfter, orderSeen) } finally {
+                try { return project(grouped, kept, final, ofStatement, keysAfter, orderSeen) } finally {
                     regroupedTypes = outerTypes
                     regroupedFirst = outerFirst
                     regroupedHeld.retainAll(outerHeld)
@@ -6404,7 +6402,7 @@ abstract class SqlCypherCompiler(
                 rowsFirst = numbered to first
                 // A star as it gave its items here: over the rows numbered, it would give their number too, a key of each row.
                 val kept = if (projection.star) projection.copy(star = false, items = items) else projection
-                try { return project(numbered, kept, final, statement, keysAfter, orderSeen) } finally { rowsFirst = outerRows }
+                try { return project(numbered, kept, final, ofStatement, keysAfter, orderSeen) } finally { rowsFirst = outerRows }
             }
             if (final && items.size > 1) {
                 warn(
@@ -6452,7 +6450,7 @@ abstract class SqlCypherCompiler(
                 compiled.zip(columns).forEach { (item, column) ->
                     val keys = (item.second as? Value.Json)?.keys
                     val value = column.second as? Value.Json
-                    if (keys != null && value != null) carriedKeys[value.inflight ?: value.sql] = keys
+                    if (keys != null && value != null) statement.carriedKeys[value.inflight ?: value.sql] = keys
                 }
             }
             // Whether rows compared are compared by an item's value as the store keys it ([groupedValue]), not as the item is: one
@@ -6505,7 +6503,7 @@ abstract class SqlCypherCompiler(
             // Not beside a variable-length walk, nor of an item that holds a subquery, as a sort's view is joined to none
             // ([sortValueView]): its keys are written out over its column in the query that groups the rows, as before.
             val keyViewed = mutableSetOf<String>()
-            if ((grouping || byValue && !select.walks && !probing) && viewsContainerKeys && select.sources.isNotEmpty()) {
+            if ((grouping || byValue && !select.walks && !statement.probing) && viewsContainerKeys && select.sources.isNotEmpty()) {
                 columns = columns.mapIndexed { i, pair ->
                     val value = pair.second
                     if (!keyedItems[i] || value !is Value.Json || value.inflight != null || value.mayBeNumber() || !value.mayHoldNumberWithin() ||
@@ -6772,7 +6770,7 @@ abstract class SqlCypherCompiler(
                         if (!keyedItems[i]) names.also { keyNames += it }.map { "$q.$it" }
                         else {
                             keyedColumns += column.first
-                            carriedBeside(column.first).takeIf { it.isNotEmpty() }?.let { beside -> carriedKeys["$q.${column.first}"] = beside.map { "$q.$it" } }
+                            carriedBeside(column.first).takeIf { it.isNotEmpty() }?.let { beside -> statement.carriedKeys["$q.${column.first}"] = beside.map { "$q.$it" } }
                             names.flatMap { name ->
                                 val worked = containerKeyColumns[name]?.takeIf { name == column.first }?.map { "$q.$it" }
                                 worked ?: (if (name == column.first) (column.second as Value.Json).groupedBy("$q.$name") else groupedValue("$q.$name")) ?: listOf("$q.$name")
@@ -6812,15 +6810,15 @@ abstract class SqlCypherCompiler(
                 val read = columns.map { (column, value) -> value.columnsOf(name, column) }
                 numbers = read.map { (it as? Value.Json)?.keyedByValue() == true }
                 containers = read.map { (it as? Value.Json)?.mayHoldNumberInside() == true }
-                if (statement) returned = columnsReturned(items.map { it.name }, read)
-                val values = if (statement && typed) read.mapIndexed { i, value -> if (i in untagged) json(value) else output(value) } else read.map(::json)
+                if (ofStatement) statement.returned = columnsReturned(items.map { it.name }, read)
+                val values = if (ofStatement && statement.typed) read.mapIndexed { i, value -> if (i in untagged) json(value) else output(value) } else read.map(::json)
                 // A value that may be JSON's null is given as SQL's where a UNION compares rows by it; in a row of several, a list's item,
                 // SQL's null is JSON's (#500).
                 val result = if (values.size == 1) values.single().let { if (distinctParts && it.jsonNull) comparedNull(it.sql) else it.sql }
                 else jsonArray(values.map { it.sql })
                 // Where a UNION compares rows by it, a row that holds a node or a relationship is compared by its identity too (drivine4j#213).
                 identity = if (distinctParts && identifiedParts) rowIdentity(read) else null
-                "${if (statement) returned(result) else result} AS result${identity?.let { ", $it AS identity" }.orEmpty()}"
+                "${if (ofStatement) returned(result) else result} AS result${identity?.let { ", $it AS identity" }.orEmpty()}"
             } else {
                 (columns.flatMap { (column, value) -> value.columns(column).map { "$name.${it.substringAfterLast(" AS ")}" } } +
                     sorts.flatMap { (column, _) -> sortedBy(column).map { (named, term) -> "$term AS $named" } }).joinToString(", ")
@@ -6844,7 +6842,7 @@ abstract class SqlCypherCompiler(
             // An item that aggregates is one value of its group, read as any other.
             val costlyItems = items.zip(columns).filter { (item, pair) -> !contains(item.expression, ::isAggregate) && (pair.second as? Value.Json)?.sql?.let(::costly) == true }
                 .map { it.first.name }.toSet()
-            val viewable = viewsContainerKeys && !probing && select.sources.isNotEmpty() && !select.walks &&
+            val viewable = viewsContainerKeys && !statement.probing && select.sources.isNotEmpty() && !select.walks &&
                 compiled.none { (_, value) -> (value as? Value.Json)?.let { SUBQUERY.containsMatchIn(it.inflight ?: it.sql) } == true }
             return Projected(outer, scope, order, kinds, identity = identity != null, costly = costlyItems, numbers = numbers, containers = containers, viewable = viewable)
         }
@@ -7000,7 +6998,7 @@ abstract class SqlCypherCompiler(
                     if (e is Expression.Function && e.name.lowercase() == "size") sized += e.arguments
                     if (isAggregate(e) && e is Expression.Function) e.arguments.filter { argument ->
                         // Every subquery is written `SELECT`, so the argument's SQL is searched for one as it is, case and all. Its long
-                        // values are written once, as bound ones are ([probing]): written out wherever each was read, as an aggregate's
+                        // values are written once, as bound ones are ([StatementState.probing]): written out wherever each was read, as an aggregate's
                         // argument writes them, a temporal CASE's SQL ran to 165 million characters, and one nested again past the JVM's
                         // longest string.
                         contains(argument) { it is Expression.Case } && probed { json(expression(argument, select.scope)).sql }.contains("SELECT")
@@ -7313,7 +7311,7 @@ abstract class SqlCypherCompiler(
          * the aggregate reads its column, as it does where a `WITH` works it out first in the statement itself.
          */
         private fun sharedFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
-            if (!sharing) return null
+            if (!statement.sharing) return null
             // Order terms too, beside a variable-length walk as well: there `project` binds no value in one that is none of the
             // items, so worked out here, in a WITH's item, is the only place its aggregate's argument binds one.
             val terms = items.map { it.expression } + projection.orderBy.map { it.expression }
@@ -7373,7 +7371,7 @@ abstract class SqlCypherCompiler(
          * called once for each row (drivine-cypher-spec#448).
          */
         private fun sortsFirst(select: Select, projection: Projection, items: List<Projection.Item>): Pair<Select, Projection>? {
-            if (!sharing || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
+            if (!statement.sharing || projection.distinct || items.any { contains(it.expression, ::isAggregate) }) return null
             val named = items.associate { it.name to it.expression }
             // Each expression's [costly] asked once: it is compiled to see, and the same item or term was compiled again for each
             // place below that asks, a third of a compile's time over a sort by a moved moment (drivine-cypher-spec#561).
@@ -7543,9 +7541,9 @@ abstract class SqlCypherCompiler(
             var bound = false
             var sql = ""
             binds {
-                val was = sharedBindings
+                val was = statement.sharedBindings
                 val value = expression(expression, select.scope)
-                bound = sharedBindings > was
+                bound = statement.sharedBindings > was
                 // Its JSON only where [costly] is asked, as it was compiled for that alone.
                 if (!bound && keepsCostlyApart) sql = runCatching { json(value).sql }.getOrDefault("")
             }
@@ -7576,8 +7574,8 @@ abstract class SqlCypherCompiler(
                 // Each item compiled as `project` compiles it, with shared on where it does not aggregate, lest one nested deep be
                 // written out again at each level; what it binds is its own, not the term's.
                 val items = named.filterKeys { it in variablesIn(term) }.mapValues { (_, item) ->
-                    val was = sharedBindings
-                    aggregating(item) { expression(item, select.scope) }.also { sharedBindings = was }
+                    val was = statement.sharedBindings
+                    aggregating(item) { expression(item, select.scope) }.also { statement.sharedBindings = was }
                 }
                 val results = mutableMapOf<String, Value>()
                 val was = integerStandIns.toSet()
@@ -7643,24 +7641,24 @@ abstract class SqlCypherCompiler(
          * the statement with a column that is none.
          */
         private fun binds(work: () -> Unit): Boolean {
-            compiledToSee++
-            val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
-            val wasFunctions = functions.size
+            statement.compiledToSee++
+            val (wasCounter, wasShares, wasBindings) = Triple(counter, statement.shares, statement.sharedBindings)
+            val wasFunctions = statement.functions.size
             val wasAnchored = anchored.toSet()
             val wasOneRow = oneRowColumns.toMap()
-            val wasDepths = chainDepths.keys.toSet()
+            val wasDepths = statement.chainDepths.keys.toSet()
             try {
                 ungathered(work)
-                return sharedBindings > wasBindings
+                return statement.sharedBindings > wasBindings
             } finally {
                 counter = wasCounter
-                shares = wasShares
-                sharedBindings = wasBindings
-                functions.subList(wasFunctions, functions.size).clear()
+                statement.shares = wasShares
+                statement.sharedBindings = wasBindings
+                statement.functions.subList(wasFunctions, statement.functions.size).clear()
                 anchored.retainAll(wasAnchored)
                 // A name taken again later is another WITH's, which may give many rows.
                 oneRowColumns.keys.retainAll(wasOneRow.keys)
-                chainDepths.keys.retainAll(wasDepths)
+                statement.chainDepths.keys.retainAll(wasDepths)
             }
         }
 
@@ -7920,18 +7918,18 @@ abstract class SqlCypherCompiler(
             }
         }
 
-        /** [work], with no value bound in a subquery where [expression] aggregates: see [sharing]. */
+        /** [work], with no value bound in a subquery where [expression] aggregates: see [StatementState.sharing]. */
         private fun <T> aggregating(expression: Expression, work: () -> T): T =
             if (contains(expression, ::isAggregate)) unshared(work) else work()
 
-        /** [work], with no value bound in a subquery: see [sharing]. */
+        /** [work], with no value bound in a subquery: see [StatementState.sharing]. */
         private fun <T> unshared(work: () -> T): T {
-            val was = sharing
-            sharing = false
+            val was = statement.sharing
+            statement.sharing = false
             try {
                 return work()
             } finally {
-                sharing = was
+                statement.sharing = was
             }
         }
 
@@ -7945,30 +7943,30 @@ abstract class SqlCypherCompiler(
          * ([counter]) aren't given back, as the compile unbound took them too: the statement's aliases only skip them.
          */
         private fun <T> kindOnly(work: () -> T): T {
-            val (was, wasShares, wasBindings) = Triple(sharing, shares, sharedBindings)
-            sharing = true
+            val (was, wasShares, wasBindings) = Triple(statement.sharing, statement.shares, statement.sharedBindings)
+            statement.sharing = true
             try {
                 return work()
             } finally {
-                sharing = was
-                shares = wasShares
-                sharedBindings = wasBindings
+                statement.sharing = was
+                statement.shares = wasShares
+                statement.sharedBindings = wasBindings
             }
         }
 
         /**
-         * [work], its SQL only searched for a subquery of the statement's own: see [probing]. The functions it declares are given
+         * [work], its SQL only searched for a subquery of the statement's own: see [StatementState.probing]. The functions it declares are given
          * back, as [binds] gives them back: a `reduce`'s step written so would declare a function that reads no value it names.
          */
         private fun <T> probed(work: () -> T): T {
-            val was = probing
-            val wasFunctions = functions.size
-            probing = true
+            val was = statement.probing
+            val wasFunctions = statement.functions.size
+            statement.probing = true
             try {
                 return work()
             } finally {
-                probing = was
-                functions.subList(wasFunctions, functions.size).clear()
+                statement.probing = was
+                statement.functions.subList(wasFunctions, statement.functions.size).clear()
             }
         }
 
@@ -10380,40 +10378,40 @@ abstract class SqlCypherCompiler(
                 (operator == Operator.DIVIDE && right != null && givenLong(right).let { it != null && it != -1L }) ||
                 givenRanged(operator, left, right)
 
-        /** [work], with [absRanged] [ranged]. */
+        /** [work], with [StatementState.absRanged] [ranged]. */
         private fun <T> absRangedIf(ranged: Boolean, work: () -> T): T {
-            val was = absRanged
-            absRanged = ranged
+            val was = statement.absRanged
+            statement.absRanged = ranged
             try {
                 return work()
             } finally {
-                absRanged = was
+                statement.absRanged = was
             }
         }
 
-        /** [work], with [rangeOfCompared] [compared]. */
+        /** [work], with [StatementState.rangeOfCompared] [compared]. */
         private fun <T> rangeComparedIf(compared: Boolean, work: () -> T): T {
-            val was = rangeOfCompared
-            rangeOfCompared = compared
+            val was = statement.rangeOfCompared
+            statement.rangeOfCompared = compared
             try {
                 return work()
             } finally {
-                rangeOfCompared = was
+                statement.rangeOfCompared = was
             }
         }
 
-        /** [work], the arithmetic of [expression], with [rangeOverAggregate] where it reads an aggregate, or a trial compile's stand-in for one. */
+        /** [work], the arithmetic of [expression], with [StatementState.rangeOverAggregate] where it reads an aggregate, or a trial compile's stand-in for one. */
         private fun <T> rangedIn(expression: Expression, work: () -> T): T {
-            val was = rangeOverAggregate
-            rangeOverAggregate = contains(expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#over") }
+            val was = statement.rangeOverAggregate
+            statement.rangeOverAggregate = contains(expression) { isAggregate(it) || it is Expression.Variable && it.name.startsWith("#over") }
             try {
                 return work()
             } finally {
-                rangeOverAggregate = was
+                statement.rangeOverAggregate = was
             }
         }
 
-        /** Whether `abs()` of [written], compiled to [value], is within a long's range, as [absRanged] has it. */
+        /** Whether `abs()` of [written], compiled to [value], is within a long's range, as [StatementState.absRanged] has it. */
         private fun absWithin(written: Expression, scope: Map<String, Value>, value: Value): Boolean =
             knownKind(written, scope) == Value.Known.FLOAT || given(written).let { it is Double || it is Float } || numberless(value, written) || noNumber(written) ||
                 givenLong(written).let { it != null && it != Long.MIN_VALUE }
@@ -11670,12 +11668,12 @@ abstract class SqlCypherCompiler(
                 // A pattern is short: only the text is read as a long one where it is.
                 Operator.MATCHES -> {
                     val given = (known(binary.right) as? String)?.also(::checkPattern)
-                    patternGiven = given
+                    statement.patternGiven = given
                     // A pattern worked out as the statement runs is refused then where it writes a backreference (#236), or one the store
                     // refuses past it ([refusedComputed]: on Oracle, a group of its own syntax, #242).
                     // A pattern given is written as the store reads it, where it doesn't as Java does (#504, #506).
                     val written = given?.let(::writtenPattern)
-                    if (written != null) patternGiven = written
+                    if (written != null) statement.patternGiven = written
                     val pattern = if (written != null) writtenJson(binary.right, written) else if (binary.right is Expression.Literal || binary.right is Expression.Parameter) b else shared(b) { (x) ->
                         val construct = refusedComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_CONSTRUCT, text(x)))} " } ?: ""
                         val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_MISREAD, text(x)))} " } ?: ""
@@ -12299,18 +12297,18 @@ abstract class SqlCypherCompiler(
 
         /**
          * [compiled], the list or map literal [expression] as it compiles; but where it is one of the statement's
-         * [boundLiterals], and no literal is compiled around it, its SQL is a parameter bound to its value
+         * [StatementState.boundLiterals], and no literal is compiled around it, its SQL is a parameter bound to its value
          * ([Parameters.literal]), and what the compile knows of it, its items' kinds and that it is a list, is kept. Nothing
          * compiled within a literal is bound on its own. Nor in a body that reads its parameters from a map it is given
          * (Oracle's `reduce()` step, a function the query declares), which reads no bind.
          */
         private fun literal(expression: Expression, compiled: () -> Value): Value {
-            val bound = literalsAround == 0 && givenParameters == null && expression in boundLiterals
+            val bound = literalsAround == 0 && givenParameters == null && expression in statement.boundLiterals
             literalsAround++
             val written = try { compiled() } finally { literalsAround-- }
             if (!bound || written !is Value.Json || written.inflightItems != null || written.identity != null || written.temporals) return written
             val sql = parameters.literal(constantValue(expression))
-            return written.copy(sql = sql, ordered = written.ordered && (!procedural || procedureLiteralsOrdered))
+            return written.copy(sql = sql, ordered = written.ordered && (!statement.procedural || procedureLiteralsOrdered))
         }
 
         /**
@@ -13896,7 +13894,7 @@ abstract class SqlCypherCompiler(
          * ([sortValueView]). Else [counted] as it is, its keys written out over it.
          */
         private fun countViewed(counted: String): String {
-            val rows = countViewsBeside?.takeIf { !probing && !SUBQUERY.containsMatchIn(counted) } ?: return counted
+            val rows = countViewsBeside?.takeIf { !statement.probing && !SUBQUERY.containsMatchIn(counted) } ?: return counted
             val view = alias("gk")
             val source = containerCountView(counted, view) ?: return counted
             rows.source(source)
@@ -13949,7 +13947,7 @@ abstract class SqlCypherCompiler(
         /** A value as JSON, for a projection or a comparison. A node is its properties, its stamp among them, as drivine gives a node. */
         fun json(value: Value): Value.Json = when (value) {
             // A value carried with its number keys: the store reads them, not its column (see carriedKeys).
-            is Value.Json -> value.also { v -> v.keys?.let { carriedKeys[v.sql] = it } }
+            is Value.Json -> value.also { v -> v.keys?.let { statement.carriedKeys[v.sql] = it } }
             is Value.Bool -> Value.Json(boolJson(value.sql))
             // One the statement deleted has no properties, as in Neo4j (drivine4j#420).
             is Value.Node -> Value.Json(nodeJson(value).let { if (value.deletable) "CASE WHEN ${isDeleted(value)} THEN ${literalJson(emptyMap<String, Any>())} ELSE $it END" else it })
@@ -13989,9 +13987,9 @@ abstract class SqlCypherCompiler(
         /** The columns [names] of a statement's last `RETURN`, their values [read] as its outer query reads them: see [CompiledCypher.columns]. */
         private fun columnsReturned(names: List<String>, read: List<Value>): List<ResultColumn> {
             val columns = names.zip(read).map { (name, value) -> ResultColumn(name, columnKind(value)) }
-            columns.forEachIndexed { i, column -> if (column.kind.tagged) taggedReturned += i }
+            columns.forEachIndexed { i, column -> if (column.kind.tagged) statement.taggedReturned += i }
             // A UNION's columns are its first query's, of the kind every query's is, or a value.
-            val first = returned ?: return columns
+            val first = statement.returned ?: return columns
             return first.zip(columns).map { (named, other) -> if (named.kind == other.kind) named else named.copy(kind = ColumnKind.VALUE) }
         }
 
@@ -15641,7 +15639,7 @@ abstract class SqlCypherCompiler(
          * compiles as it did, and one over values it reads may work NaN out.
          *
          * With [finiteMath], NaN worked out of finite numbers too, for a store whose own float math gives null where Java gives
-         * NaN (SQLite's, liberation-data/drivine-cypher-spec#811), and for Oracle's [nanWorkedOut], whose `BINARY_DOUBLE` gives
+         * NaN (SQLite's, liberation-data/drivine-cypher-spec#811), and for Oracle's [StatementState.nanWorkedOut], whose `BINARY_DOUBLE` gives
          * NaN (liberation-data/drivine-cypher-spec#824): a product, sum or difference of two finite numbers may be an
          * infinity past a double's range, as `1e308 * 10` is, unless both are given and it is none; and a power of a base that
          * may be negative to an exponent not given whole is NaN, as `(-2.0) ^ 0.5` is.
@@ -16095,12 +16093,12 @@ abstract class SqlCypherCompiler(
      * under an aggregate, which binds none.
      */
     protected fun groupedNumberKeys(json: String): List<String> {
-        val was = sharing
-        sharing = false
+        val was = statement.sharing
+        statement.sharing = false
         try {
             return numberKeys(json)
         } finally {
-            sharing = was
+            statement.sharing = was
         }
     }
 

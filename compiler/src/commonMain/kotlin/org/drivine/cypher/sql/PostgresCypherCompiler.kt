@@ -23,7 +23,7 @@ import org.drivine.cypher.store.schema.SqlText
  * of ids is an array of `bigint`. A statement that writes carries its rows as `jsonb`, so a map carried
  * past a write has its keys in `jsonb`'s order.
  *
- * `jsonb` holds no NaN and no infinity. A statement given one ([nonFinite]) writes each as a number past any double's, which no
+ * `jsonb` holds no NaN and no infinity. A statement given one ([StatementState.nonFinite]) writes each as a number past any double's, which no
  * double is equal to: an infinity as [INFINITY], just past [INFINITE], and NaN as [NOT_A_NUMBER], past that.
  * So they are numbers, and order as Cypher orders them, NaN after the infinity; they are read as `numeric`'s NaN and infinities,
  * which arithmetic keeps, and a result that is one is written back so ([scalar]). NaN is equal to nothing and ordered with
@@ -80,7 +80,7 @@ class PostgresCypherCompiler(
      * Where the statement is given NaN or an infinity, a `numeric` or a `double precision` that is one, which `to_jsonb` writes as
      * a text, `"NaN"`, as the number that stands for it: see the class.
      */
-    override fun scalar(sql: String) = if (!nonFinite) "to_jsonb($sql)" else shared(sql) { (s) ->
+    override fun scalar(sql: String) = if (!statement.nonFinite) "to_jsonb($sql)" else shared(sql) { (s) ->
         "CASE WHEN pg_typeof($s) IN ('numeric'::regtype, 'double precision'::regtype) AND jsonb_typeof(to_jsonb($s)) = 'string' " +
             "THEN CASE to_jsonb($s) #>> '{}' WHEN 'NaN' THEN $NOT_A_NUMBER_JSON WHEN 'Infinity' THEN $INFINITY_JSON ELSE $NEGATIVE_INFINITY_JSON END " +
             "ELSE to_jsonb($s) END"
@@ -95,7 +95,7 @@ class PostgresCypherCompiler(
     /** Where the statement is given NaN or an infinity, a number past any double's is `numeric`'s NaN or infinity: see the class. */
     override fun number(json: String) = shared(json) { (x) ->
         val read = "CAST($x #>> '{}' AS numeric)"
-        if (!nonFinite) "CASE WHEN jsonb_typeof($x) = 'number' THEN $read END"
+        if (!statement.nonFinite) "CASE WHEN jsonb_typeof($x) = 'number' THEN $read END"
         else "CASE WHEN jsonb_typeof($x) = 'number' THEN CASE WHEN $x = $NOT_A_NUMBER_JSON THEN 'NaN'::numeric " +
             "WHEN $x >= '$INFINITE'::jsonb THEN 'Infinity'::numeric WHEN $x <= '-$INFINITE'::jsonb THEN '-Infinity'::numeric ELSE $read END END"
     }
@@ -106,15 +106,15 @@ class PostgresCypherCompiler(
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
     private fun isNaN(json: String) = "($json = $NOT_A_NUMBER_JSON)"
 
-    /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds none. */
-    override fun nanOf(json: String) = if (nonFinite) isNaN(json) else null
+    /** Only where the statement is given or works out NaN or an infinity ([StatementState.nonFinite]): Postgres's JSON holds none. */
+    override fun nanOf(json: String) = if (statement.nonFinite) isNaN(json) else null
 
     /** A number past any double's, which stands for an infinity, or for NaN, which [nanOf] reads first: see the class. */
     override fun infiniteOf(json: String) =
-        if (nonFinite) "(jsonb_typeof($json) = 'number' AND ($json >= '$INFINITE'::jsonb OR $json <= '-$INFINITE'::jsonb))" else null
+        if (statement.nonFinite) "(jsonb_typeof($json) = 'number' AND ($json >= '$INFINITE'::jsonb OR $json <= '-$INFINITE'::jsonb))" else null
 
-    /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds none. */
-    override val nonFiniteHeld get() = nonFinite
+    /** Only where the statement is given or works out NaN or an infinity ([StatementState.nonFinite]): Postgres's JSON holds none. */
+    override val nonFiniteHeld get() = statement.nonFinite
 
     /** By the numbers that stand for NaN and the infinities (see the class), NaN's first, as it is past an infinity's. */
     override fun nonFiniteName(json: String) = "CASE WHEN ${isNaN(json)} THEN 'NaN' WHEN jsonb_typeof($json) = 'number' AND $json >= '$INFINITE'::jsonb " +
@@ -123,8 +123,8 @@ class PostgresCypherCompiler(
     /** Whether the JSON [json] is or holds NaN, at any depth, as a statement given one writes it: see the class. */
     private fun holdsNaN(json: String) = "jsonb_path_exists($json, '\$.** ? (@ == \$n)', jsonb_build_object('n', $NOT_A_NUMBER_JSON))"
 
-    /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds no NaN. */
-    override fun bareNaN(json: String) = if (nonFinite) isNaN(json) else null
+    /** Only where the statement is given or works out NaN or an infinity ([StatementState.nonFinite]): Postgres's JSON holds no NaN. */
+    override fun bareNaN(json: String) = if (statement.nonFinite) isNaN(json) else null
 
     /** Postgres joins `x IN list` of a list read again as a semi-join, by its equality of JSON, which hashes alike what is equal. */
     override val rereadsOneRowLists get() = true
@@ -138,16 +138,30 @@ class PostgresCypherCompiler(
     override fun jsonEquals(x: String, y: String): String = exactEquals(x, y, scalar = scalarLiteral(x) || scalarLiteral(y), walk = false)
 
     /**
+     * What Postgres's own SQL knows of the statement or fragment being compiled, beside [SqlCypherCompiler.StatementState]: made
+     * anew as each starts ([started]), as that is (#976).
+     */
+    private class PostgresStatementState {
+        /**
+         * Whether [nullsEqual] is writing the comparison of two items it has reached, neither a list nor a map, which its walk
+         * compares itself: [containerEquals] then compares them as [jsonEquals] does, a number past 2^53 by its exact value.
+         */
+        var leaves = false
+    }
+
+    /** The statement or fragment being compiled: see [PostgresStatementState]. */
+    private var postgresStatement = PostgresStatementState()
+
+    override fun started() {
+        super.started()
+        postgresStatement = PostgresStatementState()
+    }
+
+    /**
      * As [jsonEquals], where either is known to be a list or a map the statement makes or is given: each number in it past
      * 2^53, at any depth, by its exact value ([exactValue]), so `[2^60]` is equal to `[2^60.0]` (drivine-cypher-spec#596).
      */
-    private fun containerEquals(x: String, y: String) = if (leaves) jsonEquals(x, y) else exactEquals(x, y, scalar = false, walk = true)
-
-    /**
-     * Whether [nullsEqual] is writing the comparison of two items it has reached, neither a list nor a map, which its walk
-     * compares itself: [containerEquals] then compares them as [jsonEquals] does, a number past 2^53 by its exact value.
-     */
-    private var leaves = false
+    private fun containerEquals(x: String, y: String) = if (postgresStatement.leaves) jsonEquals(x, y) else exactEquals(x, y, scalar = false, walk = true)
 
     /** As [jsonEquals], where one side is [scalar], known to be no list or map, and a list or a map is [walk]ed: see [spelledIn]. */
     private fun exactEquals(x: String, y: String, scalar: Boolean, walk: Boolean): String {
@@ -201,7 +215,7 @@ class PostgresCypherCompiler(
     }
 
     /** Equal as JSON, and where the statement is given NaN or an infinity, [nan] holding none: see [jsonEquals]. */
-    private fun plainEquals(x: String, y: String, nan: String = x) = if (!nonFinite) "$x = $y" else "($x = $y AND NOT ${holdsNaN(nan)})"
+    private fun plainEquals(x: String, y: String, nan: String = x) = if (!statement.nonFinite) "$x = $y" else "($x = $y AND NOT ${holdsNaN(nan)})"
 
     /**
      * As [jsonEquals] where the value given is a whole number past 2^53, which a float may be stored beside as another
@@ -211,7 +225,7 @@ class PostgresCypherCompiler(
      */
     override fun givenEquals(x: String, y: String, given: Any) = when {
         pastExactDoubles(given) -> (given is Iterable<*> || given is Map<*, *> || given is Array<*>).let { container -> exactEquals(x, y, scalar = !container, walk = container) }
-        !nonFinite || !holdsNonFinite(given, encoder) -> super.givenEquals(x, y, given)
+        !statement.nonFinite || !holdsNonFinite(given, encoder) -> super.givenEquals(x, y, given)
         else -> plainEquals(x, y)
     }
 
@@ -396,7 +410,7 @@ class PostgresCypherCompiler(
      * Of two integers, exactly, in `numeric`; where either is a float, in doubles, as Neo4j works it out ([inDoubles]): `0.1 * 3`
      * is `0.30000000000000004`, where `numeric` gave `0.3` (#793). A quotient is of a float, as an integer divided by an integer
      * is a whole number, worked out before this is reached: of two the statement makes integers ([integers]), never reached, so
-     * written as before, with nothing bound. Where the statement may work NaN or an infinity out ([nonFinite]), a
+     * written as before, with nothing bound. Where the statement may work NaN or an infinity out ([StatementState.nonFinite]), a
      * number divided by a float zero is one, as in Java: NaN for zero or NaN, else the infinity of the dividend's sign, where
      * `numeric` fails (#408), and so is a float, NaN or an infinity divided by an integer zero, as Neo4j 2026.11.0 works one out
      * as the statement runs (#899). A float has a scale, an integer none, and NaN and the infinities a null one ([floatZero]): an
@@ -404,7 +418,7 @@ class PostgresCypherCompiler(
      */
     override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean) = when {
         operator != "/" -> scalar(inDoubles(a, b, operator, integers = integers, checked = !ranged))
-        !nonFinite -> scalar(float(inDoubles(a, b, operator, floats = !integers, integers = integers)))
+        !statement.nonFinite -> scalar(float(inDoubles(a, b, operator, floats = !integers, integers = integers)))
         else -> scalar(float(shared(number(a), number(b)) { (x, y) ->
             "CASE WHEN ${floatZero(x, y)} THEN CASE WHEN $x = 'NaN' OR $x = 0 THEN 'NaN'::numeric WHEN $x > 0 THEN 'Infinity'::numeric " +
                 "WHEN $x < 0 THEN '-Infinity'::numeric END ELSE ${if (integers) "$x / $y" else inDoubles(x, y, "($x / $y)", ranged(a) to ranged(b)) { p, q -> "$p / $q" }} END"
@@ -539,13 +553,13 @@ class PostgresCypherCompiler(
 
     /**
      * The `numeric` [r], worked out exactly past a double's normal range, as the double Java gives of it where the statement is
-     * compiled to read NaN and the infinities ([nonFinite]), as one that reads a float it works out again is
+     * compiled to read NaN and the infinities ([StatementState.nonFinite]), as one that reads a float it works out again is
      * ([SqlCypherCompiler.worksOutPastRange]): past [OVERFLOWS] an infinity of its sign, below [UNDERFLOWS] 0.0, and between them
      * the double nearest it, through `float8`, which holds the doubles below its normal range too, so that `x * 10 / 10` of
      * `1e308` is an infinity, and `x * x = 0.0` of `1e-200` true, as on Neo4j (#809). NaN and the infinities stay as they are.
      * Elsewhere [r] as it is, a number past a double's, which the rows give back as an infinity, or within its least, as 0.0.
      */
-    private fun pastRange(r: String) = if (!nonFinite) r else shared("abs($r) BETWEEN $UNDERFLOWS AND $OVERFLOWS") { (double) ->
+    private fun pastRange(r: String) = if (!statement.nonFinite) r else shared("abs($r) BETWEEN $UNDERFLOWS AND $OVERFLOWS") { (double) ->
         // Null unless it is such a double, as [inDoubles]' sides are, so Postgres, which works out a CASE's branches as it plans
         // where they are constants, never casts one past a double's range.
         // One within a double's normal range, or 0, as it is: an integer, which no `float8` is to make a float of, reaches here
@@ -748,11 +762,11 @@ class PostgresCypherCompiler(
             "THEN (SELECT jsonb_agg(CASE WHEN CAST(wi.v AS text) ~ '[.eE]' THEN wi.v ELSE to_jsonb(CAST(CAST(wi.v AS text) || '.0' AS numeric)) END ORDER BY wi.n) " +
             "FROM jsonb_array_elements($json) WITH ORDINALITY wi (v, n)) ELSE $json END"
 
-    /** [nullsEqual]'s comparison of two items, neither a list nor a map: see [leaves]. */
+    /** [nullsEqual]'s comparison of two items, neither a list nor a map: see [PostgresStatementState.leaves]. */
     private fun leaf(equals: (String, String) -> String): String {
-        val outer = leaves
-        leaves = true
-        try { return equals("eqw.a", "eqw.b") } finally { leaves = outer }
+        val outer = postgresStatement.leaves
+        postgresStatement.leaves = true
+        try { return equals("eqw.a", "eqw.b") } finally { postgresStatement.leaves = outer }
     }
 
     /**
@@ -923,7 +937,7 @@ class PostgresCypherCompiler(
      */
     override fun ordered(x: String, operator: String, y: String) =
         "CASE WHEN jsonb_typeof($x) = 'string' THEN ${textOf(x)} COLLATE \"C\" $operator ${textOf(y)} " +
-            (if (nonFinite) "WHEN ${isNaN(x)} OR ${isNaN(y)} THEN FALSE " else "") + "ELSE $x $operator $y END"
+            (if (statement.nonFinite) "WHEN ${isNaN(x)} OR ${isNaN(y)} THEN FALSE " else "") + "ELSE $x $operator $y END"
 
     /**
      * The pairs of [x]'s and [y]'s items, and of their items' where both are lists, at any depth, walked together by place, as
@@ -935,7 +949,7 @@ class PostgresCypherCompiler(
         fun items(json: String, alias: String) = "SELECT ${alias}e.v, ${alias}e.n FROM unnest(ARRAY(SELECT jsonb_array_elements($json))) WITH ORDINALITY ${alias}e (v, n)"
         val kind = "jsonb_typeof(low.a)"
         // A pair with NaN in it, where the statement is given one, is not equal, nor ordered.
-        val nan = if (nonFinite) " OR ${isNaN("low.a")} OR ${isNaN("low.b")}" else ""
+        val nan = if (statement.nonFinite) " OR ${isNaN("low.a")} OR ${isNaN("low.b")}" else ""
         val unequal = "low.a IS NULL OR low.b IS NULL OR $kind <> jsonb_typeof(low.b) OR $kind = 'null' " +
             "OR $kind <> 'array' AND (low.a <> low.b OR $kind = 'object' AND ${holdsNull("low.a")})$nan"
         val order = "CASE WHEN low.a IS NULL THEN -1 WHEN low.b IS NULL THEN 1 WHEN $kind <> jsonb_typeof(low.b) OR $kind NOT IN ('number', 'string', 'boolean')$nan THEN NULL " +
@@ -975,7 +989,7 @@ class PostgresCypherCompiler(
     /**
      * A number the statement makes sorts as `jsonb` orders numbers, JSON's null as SQL's: no rank of its kind before it and no
      * test of its kind, which made an order by `CASE WHEN … THEN 1 ELSE 0 END` a fifth as long again (#379). The numbers that
-     * stand for NaN and the infinities in a statement given one ([nonFinite]) are past any double's, so they sort as Cypher sorts
+     * stand for NaN and the infinities in a statement given one ([StatementState.nonFinite]) are past any double's, so they sort as Cypher sorts
      * them: negative infinity before every other number, infinity after them, and NaN after that.
      */
     override fun numberSortKey(json: String) = nullIfJsonNull(json)
@@ -1013,11 +1027,11 @@ class PostgresCypherCompiler(
     /**
      * A list's text, as `toString()` writes it, by the store's function (`PostgresDdl.listText`), whose body is the compiler's
      * own ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 5,000 characters
-     * (drivine-cypher-spec#346). Not in a statement given NaN or an infinity ([nonFinite]): the numbers that stand for them
+     * (drivine-cypher-spec#346). Not in a statement given NaN or an infinity ([StatementState.nonFinite]): the numbers that stand for them
      * there are the statement's, which the function, one for every statement, can't tell from numbers, so the text is written
      * out where it is read, which writes them as Java does. Only where the host says the function is there and JIT won't compile it ([listTextStored]).
      */
-    override fun storedListText(x: String) = if (nonFinite || !listTextStored) null else "$storedListText($x)"
+    override fun storedListText(x: String) = if (statement.nonFinite || !listTextStored) null else "$storedListText($x)"
 
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)
@@ -1060,10 +1074,10 @@ class PostgresCypherCompiler(
      */
     private fun asText(json: String) = shared(json) { (x) ->
         val exact = "trim_scale(CAST($x #>> '{}' AS numeric))"
-        val nonFinite = if (!nonFinite) "" else "WHEN ${isNaN(x)} THEN 'NaN' WHEN jsonb_typeof($x) = 'number' AND $x >= '$INFINITE'::jsonb THEN 'Infinity' " +
+        val nonFinite = if (!statement.nonFinite) "" else "WHEN ${isNaN(x)} THEN 'NaN' WHEN jsonb_typeof($x) = 'number' AND $x >= '$INFINITE'::jsonb THEN 'Infinity' " +
             "WHEN jsonb_typeof($x) = 'number' AND $x <= '-$INFINITE'::jsonb THEN '-Infinity' "
         // A list or a map writes the number that stands for NaN or an infinity in it out in full: by Java's name instead.
-        val text = if (!this.nonFinite) "$x #>> '{}'" else listOf(NEGATIVE_INFINITY_TEXT to "-Infinity", INFINITY_TEXT to "Infinity", NOT_A_NUMBER_TEXT to "NaN")
+        val text = if (!this.statement.nonFinite) "$x #>> '{}'" else listOf(NEGATIVE_INFINITY_TEXT to "-Infinity", INFINITY_TEXT to "Infinity", NOT_A_NUMBER_TEXT to "NaN")
             .fold("$x #>> '{}'") { text, (standIn, name) -> "replace($text, '$standIn', '$name')" }
         "CASE ${nonFinite}WHEN jsonb_typeof($x) = 'number' AND NOT ${integral(x)} THEN ${shared(exact) { (n) -> floatText(n) }} ELSE $text END"
     }
@@ -1127,11 +1141,11 @@ class PostgresCypherCompiler(
     override fun idTokens(ids: String, key: String) = "CAST(regexp_replace(CAST($ids AS text), '(-?[0-9]+)', ${literal("{\"$key\": \\1}")}, 'g') AS jsonb)"
 
     /**
-     * Where the statement may work NaN or an infinity out ([nonFinite]), NaN for a number by a float zero, and for a float, NaN or
+     * Where the statement may work NaN or an infinity out ([StatementState.nonFinite]), NaN for a number by a float zero, and for a float, NaN or
      * an infinity by an integer zero, as in Java, where `numeric` fails (#408, #899): an integer by an integer zero fails still,
      * as on Neo4j. By an infinity, the number as a float, as in Java, where `numeric` keeps an integer's scale of 0 (drivine4j#555).
      */
-    override fun modulo(a: String, b: String) = if (!nonFinite) "($a % $b)" else shared(a, b) { (x, y) ->
+    override fun modulo(a: String, b: String) = if (!statement.nonFinite) "($a % $b)" else shared(a, b) { (x, y) ->
         "CASE WHEN $x IS NOT NULL AND ${floatZero(x, y)} THEN 'NaN'::numeric " +
             "WHEN $y IN ('Infinity'::numeric, '-Infinity'::numeric) THEN ${float("$x % $y")} ELSE $x % $y END"
     }
@@ -1168,7 +1182,7 @@ class PostgresCypherCompiler(
         "head" -> ofList(json) { "($it -> 0)" }
         "last" -> ofList(json) { "($it -> -1)" }
         // abs() of the least long is past a long's range (#822).
-        "abs" -> scalar("abs(${number(json)})".let { if (absRanged) it else longRanged(it, json, json, integers = false) })
+        "abs" -> scalar("abs(${number(json)})".let { if (statement.absRanged) it else longRanged(it, json, json, integers = false) })
         else -> null
     }
 
@@ -1186,7 +1200,7 @@ class PostgresCypherCompiler(
      * the float's whole number, which no long holds ([longOf], liberation-data/drivine-cypher-spec#698).
      */
     private fun toInteger(json: String, texts: Boolean) = shared(numeric(json, truths = true, longs = texts)) { (n) ->
-        if (!nonFinite) "to_jsonb(${longOf(n)})"
+        if (!statement.nonFinite) "to_jsonb(${longOf(n)})"
         else "to_jsonb(CASE $n WHEN 'NaN' THEN 0 WHEN 'Infinity' THEN ${Long.MAX_VALUE} WHEN '-Infinity' THEN ${Long.MIN_VALUE} ELSE ${longOf(n)} END)"
     }
 
@@ -1208,7 +1222,7 @@ class PostgresCypherCompiler(
      * function a statement names as it plans it, so on a store not yet ensured with it, a statement that names it fails,
      * whatever the row holds (drivine4j#696). A number past 2^53 is the double nearest it ([nearestDouble]).
      */
-    private fun toFloat(json: String, texts: Boolean) = scalar(float(nearestDouble(if (!nonFinite) numeric(json, cypher = true, texts = texts) else shared(json) { (x) ->
+    private fun toFloat(json: String, texts: Boolean) = scalar(float(nearestDouble(if (!statement.nonFinite) numeric(json, cypher = true, texts = texts) else shared(json) { (x) ->
         "CASE WHEN jsonb_typeof($x) = 'string' THEN CASE WHEN ($x #>> '{}') ~ ${literal(JAVA_NAN)} THEN 'NaN'::numeric " +
             "WHEN ($x #>> '{}') ~ ${literal(JAVA_INFINITY)} THEN 'Infinity'::numeric WHEN ($x #>> '{}') ~ ${literal(JAVA_NEGATIVE_INFINITY)} " +
             "THEN '-Infinity'::numeric ELSE ${numeric(x, cypher = true, texts = texts)} END ELSE ${numeric(x)} END"
@@ -1275,7 +1289,7 @@ class PostgresCypherCompiler(
      * The number is bound once ([sharedBound]), however short, so its `regexp_replace` runs once a row.
      */
     private fun textAsFloat(text: String) = sharedBound("CAST(${bounded(text)} AS numeric)") { (n) ->
-        val (infinity, negativeInfinity) = if (nonFinite) "'Infinity'::numeric" to "'-Infinity'::numeric" else INFINITE to "-$INFINITE"
+        val (infinity, negativeInfinity) = if (statement.nonFinite) "'Infinity'::numeric" to "'-Infinity'::numeric" else INFINITE to "-$INFINITE"
         "CASE WHEN $n >= $DOUBLE_OVERFLOW THEN $infinity WHEN $n <= -$DOUBLE_OVERFLOW THEN $negativeInfinity " +
             "WHEN abs($n) <= $DOUBLE_UNDERFLOW THEN 0 ELSE round($n, $MOST_PLACES) END"
     }
@@ -1418,10 +1432,10 @@ class PostgresCypherCompiler(
      * class that names no line break, as it is asked of it alone, is written to match one too, as [PatternWriter] writes a given one's (#504).
      */
     private fun lineStarts(pattern: String) =
-        if (patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
+        if (statement.patternGiven?.let(Patterns::mayAnchorLines) == false) pattern else shared(pattern) { (p) ->
             val lines = "$p ~ '^\\(\\?[a-z]*m[a-z]*\\)'"
             val classes = "$p ~ '\\[\\^' AND $p !~ '^\\(\\?[a-z]*s[a-z]*\\)'"
-            val (test, piece) = if (patternGiven != null) lines to "CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END" else
+            val (test, piece) = if (statement.patternGiven != null) lines to "CASE WHEN m[1] = '^' THEN '^(?!\\Z)' ELSE m[1] END" else
                 "($lines OR $classes)" to "CASE WHEN m[1] = '^' AND $lines THEN '^(?!\\Z)' WHEN m[1] LIKE '[^%' AND $classes AND chr(10) ~ m[1] THEN '(?:' || m[1] || '|\\n)' ELSE m[1] END"
             "CASE WHEN $test THEN (SELECT string_agg($piece, '' ORDER BY o) " +
                 "FROM regexp_matches($p, CASE WHEN $p ~ '^\\(\\?[a-z]*x[a-z]*\\)' THEN ${literal("($TOKEN_X)")} ELSE ${literal("($TOKEN)")} END, 'g') WITH ORDINALITY x (m, o)) ELSE $p END"
@@ -1594,7 +1608,7 @@ class PostgresCypherCompiler(
 
     /** Where the statement is given NaN or an infinity, 0 for NaN, as Neo4j casts Java's signum of it: `numeric`'s `SIGN` gives NaN. */
     override fun signOf(number: String) =
-        if (!nonFinite) super.signOf(number) else shared(number) { (n) -> "CASE WHEN $n = 'NaN' THEN 0 ELSE ${super.signOf(n)} END" }
+        if (!statement.nonFinite) super.signOf(number) else shared(number) { (n) -> "CASE WHEN $n = 'NaN' THEN 0 ELSE ${super.signOf(n)} END" }
 
     override fun roundTo(number: String, precision: String, mode: RoundingMode) = super.roundTo(number, heldPlaces(precision), mode)
 
@@ -1622,7 +1636,8 @@ class PostgresCypherCompiler(
     /**
      * Whether a failure ([failure], [failureOf]) calls the function the store keeps beside the graph's tables,
      * [FailFunction.name], whose error's text is the message alone, in place of casting the message to a whole number:
-     * `GraphOptions.failStored`, false where it is not set, as before (drivine-cypher-spec#400, #706). Set before [compile].
+     * `GraphOptions.failStored`, false where it is not set, as before (drivine-cypher-spec#400, #706). Set before [compile]:
+     * the graph's option, so kept across statements.
      */
     var failStored: Boolean = false
 

@@ -127,7 +127,7 @@ class OracleCypherCompiler(
     /**
      * The kind of each index over a label's property, as the store's catalog records it: see `GraphOptions.indexKinds`. Set
      * before [compile]; none by default, so a lookup compares the expressions of a range index and of a uniqueness constraint
-     * alike, as before #306 ([labelledHeld]).
+     * alike, as before #306 ([labelledHeld]). The graph's catalog, so kept across statements.
      */
     var indexKinds: Set<Triple<String, String, org.drivine.cypher.api.IndexKind>> = emptySet()
         set(value) {
@@ -136,7 +136,10 @@ class OracleCypherCompiler(
                 .mapValues { it.value.toSet() }
         }
 
-    /** [indexKinds] by the label and the key a node's `props` holds the property at, as [indexedKeys] has them. */
+    /**
+     * [indexKinds] by the label and the key a node's `props` holds the property at, as [indexedKeys] has them: worked out of
+     * [indexKinds] alone as it is set, so kept across statements as it is.
+     */
     private var kindsByKey: Map<Pair<String, String>, Set<org.drivine.cypher.api.IndexKind>> = emptyMap()
 
     /** [indexedProperties] by the keys a node's `props` holds them at ([SqlStoreDdl.storedKeys]), as a pattern's property is read. */
@@ -149,22 +152,6 @@ class OracleCypherCompiler(
     private val storedTextFloat = textFloatName(graph)
 
     /**
-     * Whether the statement compiled calls [nullsEqualName]'s function or [textFloatName]'s, which a store made by an earlier
-     * version, or by a user who may not make a function, does not have: compiled again with `nullsEqualStored = false`, it
-     * calls neither.
-     */
-    var callsStoredNullsEqual = false
-        private set
-
-    /**
-     * Whether the statement compiled calls [eraName]'s function, which a store made by an earlier version, or by a user who
-     * may not make a function, does not have: compiled again with `eraStored = false`, it calls none, and its text past the
-     * microsecond is tested inline, as it gives the same rows but takes Oracle longer to plan.
-     */
-    var callsStoredEra = false
-        private set
-
-    /**
      * How many timestamps the statements compiled read by the days Oracle counts from 2000, neither from 1600 on nor worked
      * out moved into 2000 to 2399: a test holds a statement that may work out a year about 1 BC to none (#779). See
      * `OracleTemporalSql.cycled`.
@@ -173,15 +160,6 @@ class OracleCypherCompiler(
 
     /** The function the store keeps that works out temporal arithmetic of a value read from it, where it keeps one: see [storedArithmetic]. */
     private val storedTemporalArithmetic = if (temporalArithmeticStored) TemporalArithmeticFunction.name(graph) else null
-
-    /**
-     * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function or [listTextName]'s, which a store made
-     * by an earlier version, or by a user who may not make a function, does not have: compiled again with
-     * `temporalArithmeticStored = false`, it calls neither, such arithmetic fails by name as it runs, and a list's text is
-     * written out where it is read (drivine-cypher-spec#346).
-     */
-    var callsStoredTemporalArithmetic = false
-        private set
 
     /**
      * A term carried for the query after to sort by that works out `+`, `-`, `*` or `/` of values of kinds the statement leaves
@@ -203,17 +181,17 @@ class OracleCypherCompiler(
         storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("$TEMPORAL_ARITHMETIC ") in sql
 
     override fun storedArithmetic(operator: String, x: String, y: String) =
-        storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
+        storedTemporalArithmetic?.let { name -> oracleStatement.callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
 
     /**
      * A list's text, as `toString()` writes it, by the store's function ([listTextName]), whose body is the compiler's own
      * ([listTextBody]): written out where it is read, it cost every `toString()` of a property some 9,000 characters
      * (drivine-cypher-spec#346). The store makes it beside the function of temporal arithmetic, so a session that may call
-     * that one ([callsStoredTemporalArithmetic], `temporalArithmeticStored`, whose probe calls both) calls it; else the text is
+     * that one ([OracleStatementState.callsStoredTemporalArithmetic], `temporalArithmeticStored`, whose probe calls both) calls it; else the text is
      * written out where it is read.
      */
     override fun storedListText(x: String) =
-        storedTemporalArithmetic?.let { callsStoredTemporalArithmetic = true; "$storedListText($x)" }
+        storedTemporalArithmetic?.let { oracleStatement.callsStoredTemporalArithmetic = true; "$storedListText($x)" }
 
     /** Oracle's own type of the JSON, which names a list as Cypher does: no need of [typeOf]'s renaming of the doubles. */
     override fun isArray(json: String) = "${kind(json)} = 'array'"
@@ -229,16 +207,7 @@ class OracleCypherCompiler(
      * A text that holds an extended JSON double is read as extended JSON, and only one: else a map of the parameter's whose
      * key is `${'$'}numberDouble` would be read as a double.
      */
-    override fun parameterJson(marker: String, text: String?) = if (text != null && extended.any { it === text }) "JSON($marker EXTENDED)" else "JSON($marker)"
-
-    /**
-     * The parameters' texts that hold a float as Oracle's extended JSON writes one: see [parameterText]. Kept by identity, as
-     * a map parameter `{"${'$'}numberDouble": "2.0"}` is written as the same text as the float 2.0.
-     */
-    private val extended: MutableList<String> = mutableListOf()
-
-    /** The names of a procedure's parameters that hold a float as Oracle's extended JSON writes one: see [propertyOf]. */
-    private val extendedParameters = mutableSetOf<String>()
+    override fun parameterJson(marker: String, text: String?) = if (text != null && oracleStatement.extended.any { it === text }) "JSON($marker EXTENDED)" else "JSON($marker)"
 
     /**
      * A float, `2.0` or `1.5`, written as Oracle's extended JSON writes a double, `{"${'$'}numberDouble": "2.0"}`, which
@@ -259,8 +228,8 @@ class OracleCypherCompiler(
         var doubled = false
         val written = StoreValues.oracleDoubles(tree) { doubled = true }
         // A procedure's parameters are one map: those of its entries with a double in them are read as extended JSON.
-        if (doubled && written is ObjectNode) extendedParameters += written.properties().filter { keyedAsExtended(it.value) }.map { it.key }
-        return CypherJson.writeValueAsString(written, encoder = encoder).also { if (doubled) extended += it }
+        if (doubled && written is ObjectNode) oracleStatement.extendedParameters += written.properties().filter { keyedAsExtended(it.value) }.map { it.key }
+        return CypherJson.writeValueAsString(written, encoder = encoder).also { if (doubled) oracleStatement.extended += it }
     }
 
     /**
@@ -278,7 +247,7 @@ class OracleCypherCompiler(
             if (keyedAsExtended(value)) continue
             var doubled = false
             tree.set<JsonNode>(key, StoreValues.oracleDoubles(value) { doubled = true })
-            if (doubled) extendedParameters += key
+            if (doubled) oracleStatement.extendedParameters += key
         }
         return CypherJson.writeValueAsString(tree, encoder = encoder)
     }
@@ -291,7 +260,7 @@ class OracleCypherCompiler(
     override fun comparable(value: Value.Json) = value.sql
 
     /** A CLOB that [texts] gives its body is null where it is empty, as a `VARCHAR2` is, and as Oracle's empty text is. */
-    override fun scalar(sql: String) = if (long) "JSON_SCALAR(CASE WHEN LENGTH($sql) > 0 THEN $sql END)" else "JSON_SCALAR($sql)"
+    override fun scalar(sql: String) = if (oracleStatement.long) "JSON_SCALAR(CASE WHEN LENGTH($sql) > 0 THEN $sql END)" else "JSON_SCALAR($sql)"
 
     /**
      * One `DECODE` of the kind, not an `IN` list: in a key a statement groups and sorts by, as `me.born + you.born + count(*)`'s,
@@ -342,7 +311,7 @@ class OracleCypherCompiler(
      * it, as before. Oracle's [listSortKey] is [sortKey]'s, which only `min` and `max` would read, and don't ([extremesByListKey]).
      */
     override fun listSortKeys(json: String) =
-        if (procedural) listOf(sortKey(json)) else listOf(listKey(json), "JSON_SERIALIZE($json RETURNING VARCHAR2(4000) TRUNCATE)")
+        if (statement.procedural) listOf(sortKey(json)) else listOf(listKey(json), "JSON_SERIALIZE($json RETURNING VARCHAR2(4000) TRUNCATE)")
 
     /** [LIST_KEY]'s key of the JSON [json], its function declared: see [listSortKeys]. */
     private fun listKey(json: String): String {
@@ -418,7 +387,7 @@ class OracleCypherCompiler(
      * past 4,000 bytes is null as a `VARCHAR2`, where Neo4j measures it, cuts it and searches it whole. [body] gives null
      * where a text it is given is null, and where what it gives would not fit in a `VARCHAR2`: see [replaceText] and
      * [split]. A short text is not read as a CLOB, which is slower: `COALESCE` reads its second value only where the first
-     * is null. [body] knows which it is given by [long].
+     * is null. [body] knows which it is given by [OracleStatementState.long].
      *
      * A property beside a long value, which is bound in a subquery, has its texts bound beside it, each read by the
      * property's own path (see [direct]): Oracle closed the session (ORA-03113) where a text past 32 KB was read as a
@@ -441,7 +410,7 @@ class OracleCypherCompiler(
             fun rest() = listOfNotNull(lengths?.let { textLengthOf(json) }, whereSecondEmpty?.let { writtenOf(json) })
             when {
                 !properties[i] -> listOf(json)
-                long -> listOf(textOf(json, clob = true)) + rest()
+                oracleStatement.long -> listOf(textOf(json, clob = true)) + rest()
                 else -> listOf(textOf(json, clob = false), textOf(json, clob = true)) + rest()
             }
         }
@@ -452,7 +421,7 @@ class OracleCypherCompiler(
                 fun written() = if (whereSecondEmpty != null) next.next() else "NULL"
                 when {
                     !properties[i] -> textsOf(next.next(), lengths != null)
-                    long -> next.next().let { whole -> Texts(whole, whole, length(), written()) }
+                    oracleStatement.long -> next.next().let { whole -> Texts(whole, whole, length(), written()) }
                     else -> Texts(next.next(), next.next(), length(), written())
                 }
             }
@@ -485,17 +454,17 @@ class OracleCypherCompiler(
             else -> "COALESCE($sql, CASE WHEN ${texts[1].length} = 0 AND ${texts[0].length} IS NOT NULL THEN $apart END)"
         }
         // Within a body given CLOBs, as CLOBs alone.
-        if (long) return guard(body(texts.map { it.whole }).let { whole -> if (empty == null) whole else "COALESCE($whole, $empty)" })
+        if (oracleStatement.long) return guard(body(texts.map { it.whole }).let { whole -> if (empty == null) whole else "COALESCE($whole, $empty)" })
         val read = body(texts.map { it.short })
         val whole = asClobs { body(texts.map { it.whole }) }
         return guard("COALESCE(${listOfNotNull(read, whole, empty).joinToString(", ")})")
     }
 
-    /** What [body] gives, the texts it is given being CLOBs: see [long]. */
+    /** What [body] gives, the texts it is given being CLOBs: see [OracleStatementState.long]. */
     private fun asClobs(body: () -> String): String {
-        val before = long
-        long = true
-        return try { body() } finally { long = before }
+        val before = oracleStatement.long
+        oracleStatement.long = true
+        return try { body() } finally { oracleStatement.long = before }
     }
 
     /** The JSON [json] as text, where it is a string: a CLOB where [clob], else as [text] reads it; a property by its own path (see [direct]). */
@@ -547,7 +516,7 @@ class OracleCypherCompiler(
      * skips a line break written as it is. A pattern given that starts with `^` under `(?m)` matches no empty text. Each `(?:` is written `(`, as [matches] writes it (#242). queries.yaml's "A regular
      * expression over the empty text" checks it against Neo4j.
      */
-    private fun matchesEmpty(pattern: String) = if (patternGiven?.let(Patterns::startsAtLine) == true) "FALSE" else shared(pattern) { (p) ->
+    private fun matchesEmpty(pattern: String) = if (statement.patternGiven?.let(Patterns::startsAtLine) == true) "FALSE" else shared(pattern) { (p) ->
         val flags = "REGEXP_SUBSTR($p, '^\\(\\?([a-z]+)\\)', 1, 1, NULL, 1)"
         val written = """REGEXP_REPLACE(REGEXP_REPLACE($p, '^\(\?[a-z]+\)', ''), '(^|[^\\])((\\\\)*)\\z', '\1\2\\Z')"""
         "REGEXP_LIKE(CHR(10), '\\A(' || ${backreferencesShifted(noncapturingAsGroups(written))} || ')[[:cntrl:]]\\z', NVL(REPLACE($flags, 's', 'n'), 'c'))"
@@ -647,42 +616,19 @@ class OracleCypherCompiler(
      */
     override fun sharedCompared(a: String, b: String, body: (List<String>) -> String): String {
         if (asJson) return shared(a, b, body = body)
-        if (propertyRead(a) != null || propertyRead(b) != null) readsCompared = true
+        if (propertyRead(a) != null || propertyRead(b) != null) oracleStatement.readsCompared = true
         return sharedSum(a, b, keyed = true) { sides ->
             // What each side stands for, where it is bound under a name: see [doubleFree].
             // Only while the body is written: a name is bound again for another value elsewhere.
-            val bound = sides.zip(listOf(a, b)).filter { (side, value) -> side != value && side !in boundSides }
-            bound.forEach { (side, value) -> boundSides[side] = value }
+            val bound = sides.zip(listOf(a, b)).filter { (side, value) -> side != value && side !in oracleStatement.boundSides }
+            bound.forEach { (side, value) -> oracleStatement.boundSides[side] = value }
             try {
                 sides.fold(body(sides)) { sql, side -> direct(sql, side) }
             } finally {
-                bound.forEach { (side, _) -> boundSides -= side }
+                bound.forEach { (side, _) -> oracleStatement.boundSides -= side }
             }
         }
     }
-
-    /** The value each name [sharedCompared] binds a side under stands for, so a value the statement writes is known by it. */
-    private val boundSides = mutableMapOf<String, String>()
-
-    /**
-     * Whether a comparison reads a property by its own path (see [sharedCompared]): the statement is then not rewritten by
-     * Oracle's JSON table transformation (see [planned]), which read the reads of one node's properties together, and lost
-     * them where a quantifier's subquery, bound as a comparison's side, read them: `all(x IN [1] WHERE p.born > 1962) = true`
-     * was null for each person (the spec's "Quantifiers of null"), and right with the hint, or with the property taken out
-     * as JSON first.
-     */
-    private var readsCompared = false
-
-    /**
-     * Whether an item of a list is read by its place, a path's `$i` passed in (see [element]): the statement is then not
-     * rewritten by Oracle's JSON table transformation (see [planned]), which read the item, its kind and the list's size
-     * from a stored column by one `JSON_TABLE` and lost the value passed in: `MATCH (n:Kept) RETURN labels(n)[0]` was
-     * null, and so was `WITH labels(n) AS ls RETURN ls[0]` and `labels(n)[$i]`, where `head(labels(n))`, of a path with
-     * no variable, and `labels(n)[-1]`, whose index was bound apart, gave the label (drivine4j#784). Seen on Oracle 23.26
-     * (gvenzl/oracle-free 23); the hint, or the column taken out as JSON first, gave the label. Only a query that reads the
-     * graph's tables is hinted so: one that reads none has no stored column to lose it from.
-     */
-    private var readsByPlace = false
 
     /**
      * Whether two values are compared as JSON, as [jsonEquals] and [ordered] compared them before #389: in a statement that
@@ -696,7 +642,7 @@ class OracleCypherCompiler(
      * CLOB and call no function the query declares, and so run in a block's queries and a `reduce()`'s function as elsewhere.
      * Keyed by its JSON there, `[1.0e-200]` was kept once with `[0]` (drivine-cypher-spec#587).
      */
-    private val asJson get() = procedural || folding
+    private val asJson get() = statement.procedural || oracleStatement.folding
 
     /**
      * As JSON, but where either is a text past 4,000 bytes, or empty, which a `VARCHAR2` doesn't hold: then two texts as
@@ -727,7 +673,7 @@ class OracleCypherCompiler(
     private fun jsonEquals(x: String, y: String, oneNaNFree: Boolean, numbers: Boolean = true, small: Boolean = false, containers: Boolean = true): String {
         fun guarded(equal: String, json: String) = if (oneNaNFree) equal else notNaN(equal, json)
         // Beside a value of one kind the statement writes, which may be bound under another name below, no list or map is equal.
-        val lists = containers && listOf(x, y).none { writtenScalar(boundSides[it] ?: it) == true }
+        val lists = containers && listOf(x, y).none { writtenScalar(oracleStatement.boundSides[it] ?: it) == true }
         fun scalarsEqual(a: String, b: String, held: Boolean = lists) = when {
             numbers -> valuesEqual(a, b, small, held)
             !held || writtenScalar(a) == true || writtenScalar(b) == true -> "$a = $b"
@@ -783,16 +729,16 @@ class OracleCypherCompiler(
         if (asJson && !container) return equal(x, y)
         if (!readShort(given)) {
             // A list or a map given whose numbers are all integers holds no double: it is not tested for one ([containersEqual]).
-            if (integral(given)) givenIntegral += y
-            if (container && pastExactDoubles(given)) pastExactSides += y
+            if (integral(given)) oracleStatement.givenIntegral += y
+            if (container && pastExactDoubles(given)) oracleStatement.pastExactSides += y
             try {
                 // In a statement that writes and a reduce()'s step, as JSON, or by the store's function where JSON finds the two
                 // equal and either holds a double, as beside a list or a map the statement writes (spec#537).
                 return if (asJson) containersEqual(x, y, scalars = false)
                 else jsonEquals(x, y, oneNaNFree = false, numbers = false, containers = container)
             } finally {
-                givenIntegral -= y
-                pastExactSides -= y
+                oracleStatement.givenIntegral -= y
+                oracleStatement.pastExactSides -= y
             }
         }
         if (written(x)) return equal(x, y)
@@ -839,7 +785,7 @@ class OracleCypherCompiler(
             else -> return null
         }
         // A property read by its own path, as [sharedCompared] reads one: the statement keeps its hint (#415).
-        readsCompared = true
+        oracleStatement.readsCompared = true
         return "COALESCE($read, CASE WHEN NVL(${kind(x)}, 'null') <> 'null' THEN FALSE END)"
     }
 
@@ -1019,7 +965,7 @@ class OracleCypherCompiler(
      * `collect(DISTINCT …)`'s items ([distinctItems]).
      */
     override fun numberKeys(json: String): List<String> {
-        carriedKeys[json]?.let { return it }
+        statement.carriedKeys[json]?.let { return it }
         val (x, path) = propertyRead(json) ?: keptRead(json) ?: (json to "'\$'")
         return listOf(doubleKey(x, path), numberRead(x, path))
     }
@@ -1032,8 +978,8 @@ class OracleCypherCompiler(
     private fun doubleKey(json: String, path: String = "'\$'") = carried(json, path, 0)
         ?: idColumn(json, path)?.let { "TO_BINARY_DOUBLE($it)" } ?: "JSON_VALUE($json, $path RETURNING BINARY_DOUBLE NULL ON ERROR TYPE(STRICT))"
 
-    /** The column a query carries the key at [index] of [json] in ([carriedKeys]), where [path] reads it whole. */
-    private fun carried(json: String, path: String, index: Int) = if (path != "'\$'") null else carriedKeys[json]?.get(index)
+    /** The column a query carries the key at [index] of [json] in ([StatementState.carriedKeys]), where [path] reads it whole. */
+    private fun carried(json: String, path: String, index: Int) = if (path != "'\$'") null else statement.carriedKeys[json]?.get(index)
 
     /**
      * The key column [json] is the id of, `JSON_SCALAR(n3.nid)`, as `id()` and `elementId()` give it, where [path] reads it
@@ -1187,8 +1133,6 @@ class OracleCypherCompiler(
 
     override val viewsSortValues get() = true
 
-    private val keyViews = mutableSetOf<String>()
-
     /**
      * The list or the map [json] worked out once for each row, `v`, beside its key's text, `t`, as [keyTexts] works them out, in
      * queries of their own that Oracle merges into none (`NO_MERGE`): each mention of the value's text worked it out again, and
@@ -1196,7 +1140,7 @@ class OracleCypherCompiler(
      * a `count(…)` of it six times; read of this source, a fifth less and a quarter more (drivine-cypher-spec#587).
      */
     override fun containerKeyView(json: String, alias: String): String {
-        keyViews += alias
+        oracleStatement.keyViews += alias
         return "LATERAL (${keyTexts(json, alias)}) $alias"
     }
 
@@ -1273,7 +1217,7 @@ class OracleCypherCompiler(
         else listOf(containerHash(json), "CASE WHEN ${extendedText(json, LONG_TEXT)} IS NULL THEN $json END")
 
     /** The source [containerKeyView] made whose `v` [json] reads, or null where it reads none. */
-    private fun keyView(json: String) = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in keyViews }
+    private fun keyView(json: String) = json.removeSuffix(".v").takeIf { json.endsWith(".v") && it in oracleStatement.keyViews }
 
     /** A list or a map of its group: the least JSON of the group, each of which its keys find equal ([groupedContainer]). */
     override fun groupedContainerItem(json: String) = "MIN($json)"
@@ -1310,12 +1254,10 @@ class OracleCypherCompiler(
      * Read of the source [containerCountView] made, where [counted] is its `v`: its hash `h` and its key's text `t`, worked out there.
      */
     override fun containerCount(json: String, counted: String): String {
-        val view = counted.removeSuffix(".v").takeIf { counted.endsWith(".v") && it in countViews }
+        val view = counted.removeSuffix(".v").takeIf { counted.endsWith(".v") && it in oracleStatement.countViews }
             ?: return "(count(DISTINCT ${containerHash(counted)}) + count(DISTINCT CASE WHEN ${extendedText(counted, LONG_TEXT)} IS NULL THEN $counted END))"
         return "(count(DISTINCT $view.h) + count(DISTINCT CASE WHEN $view.t IS NULL THEN $view.v END))"
     }
-
-    private val countViews = mutableSetOf<String>()
 
     /**
      * The list or the map [json] that `count(DISTINCT …)` counts ([containerCount]) worked out once for each row, `v`, beside its
@@ -1324,7 +1266,7 @@ class OracleCypherCompiler(
      * subquery (ORA-22818), which the text's integers written as doubles are ([wholeDoublesWritten], drivine-cypher-spec#587).
      */
     override fun containerCountView(json: String, alias: String): String {
-        countViews += alias
+        oracleStatement.countViews += alias
         val keyed = "${alias}k"
         return "LATERAL (SELECT /*+ NO_MERGE */ $keyed.v, $keyed.t, ${keyHash("$keyed.t")} AS h " +
             "FROM (${keyTexts(json, alias)}) $keyed) $alias"
@@ -1357,7 +1299,7 @@ class OracleCypherCompiler(
     /**
      * The double and the `NUMBER` of a value a `DISTINCT` keeps by its value in an order seen ([numberKeys]), read where the value
      * is, by a property's path: the query that numbers and groups the rows reads them as the keys carried beside it
-     * ([carriedKeys]), and works the item out of them ([groupedItem]). The `NUMBER` is read only where the value is one.
+     * ([StatementState.carriedKeys]), and works the item out of them ([groupedItem]). The `NUMBER` is read only where the value is one.
      */
     override fun distinctKeys(json: String) = if (groupedValue(json) == null) emptyList() else groupedNumberKeys(json)
 
@@ -1511,7 +1453,7 @@ class OracleCypherCompiler(
      */
     private fun keptRead(json: String): Pair<String, String>? {
         // Where rows are grouped, such a value is a group's key as it is: its keys are read of it (see groupedTerms).
-        if (groupedTerms) return null
+        if (statement.groupedTerms) return null
         if (!json.startsWith(KEPT_HEAD)) return null
         var keep = json.indexOf(KEPT_KEEP)
         while (keep > 0) {
@@ -1575,12 +1517,12 @@ class OracleCypherCompiler(
      * In a statement that writes, and in the step of a `reduce()` ([asJson]), whose queries call no function the query
      * declares, by the store's alone (spec#537), and null where a side that may hold a double is SQL's null, which no caller
      * there tests for first. In a fragment, whose SQL the library writes and declares no function in, by the store's too, as
-     * [nullsEqual] calls it there, and the answer says so ([callsStoredNullsEqual]): compared as JSON, a filter `n.l = $p` kept
+     * [nullsEqual] calls it there, and the answer says so ([OracleStatementState.callsStoredNullsEqual]): compared as JSON, a filter `n.l = $p` kept
      * a stored `[1.0e-200]` given `[0]` (drivine-cypher-spec#574). Where the store has none, in a write, a `reduce()`'s step
      * and a fragment, as JSON alone, as before.
      */
     private fun containersEqual(x: String, y: String, scalars: Boolean): String {
-        if (!nullsEqualStored && (fragmentary || asJson)) return "$x = $y"
+        if (!nullsEqualStored && (statement.fragmentary || asJson)) return "$x = $y"
         val tested = listOf(x, y).filter { !doubleFree(it) }
         if (tested.isEmpty()) return "$x = $y"
         val walked = walkedEqual(x, y)
@@ -1610,7 +1552,7 @@ class OracleCypherCompiler(
      */
     private fun walkedEqual(x: String, y: String): String {
         if (nullsEqualStored) {
-            callsStoredNullsEqual = true
+            oracleStatement.callsStoredNullsEqual = true
             return "($storedNullsEqual($x, $y) = 1)"
         }
         declare(nullsEqualFunction(NULLS_EQUAL))
@@ -1622,35 +1564,26 @@ class OracleCypherCompiler(
 
     /**
      * Whether [json] holds no double: a value the statement writes of literals alone, with no float among them ([nanFree]), or
-     * one it is given whose numbers are all integers ([givenIntegral]).
+     * one it is given whose numbers are all integers ([OracleStatementState.givenIntegral]).
      */
-    private fun doubleFree(json: String): Boolean = json in givenIntegral || boundSides[json]?.let(::doubleFree) == true ||
+    private fun doubleFree(json: String): Boolean = json in oracleStatement.givenIntegral || oracleStatement.boundSides[json]?.let(::doubleFree) == true ||
         nanFree(json) && "TO_BINARY_DOUBLE" !in withoutLiterals(json)
 
-    /** The JSON of a value given that [givenEquals] compares, while it does, where its numbers are all integers ([integral]). */
-    private val givenIntegral = mutableSetOf<String>()
-
-    /**
-     * The JSON of a list or a map given, or of an item of a list written or given, that may hold a whole number past 2^53
-     * ([pastExactDoubles]), while it is compared: see [mayHoldPastExact].
-     */
-    private val pastExactSides = mutableSetOf<String>()
-
-    /** [body], with [json] one of [pastExactSides] while it runs, where [past]. */
+    /** [body], with [json] one of [OracleStatementState.pastExactSides] while it runs, where [past]. */
     private fun <T> pastExactBeside(json: String, past: Boolean, body: () -> T): T {
-        if (!past || !pastExactSides.add(json)) return body()
-        try { return body() } finally { pastExactSides -= json }
+        if (!past || !oracleStatement.pastExactSides.add(json)) return body()
+        try { return body() } finally { oracleStatement.pastExactSides -= json }
     }
 
     /**
      * Whether [json] is a list or a map the statement is given or writes that may hold a whole number past 2^53: one of
-     * [pastExactSides], or written of literals one of which is such a number, or holding a value read as the statement runs.
+     * [OracleStatementState.pastExactSides], or written of literals one of which is such a number, or holding a value read as the statement runs.
      * Beside it JSON's `=` tells no two apart: it compares a float as the shortest decimal that is its double, so `[2^60]` and
      * `[2^60 as a float]` were unequal ([containersEqual], drivine-cypher-spec#684). Two values of no kind known as the
      * statement compiles, two properties among them, are compared as before.
      */
     private fun mayHoldPastExact(json: String): Boolean =
-        json in pastExactSides || boundSides[json]?.let(::mayHoldPastExact) == true || writtenScalar(json) == false && writtenPastExact(json)
+        json in oracleStatement.pastExactSides || oracleStatement.boundSides[json]?.let(::mayHoldPastExact) == true || writtenScalar(json) == false && writtenPastExact(json)
 
     /**
      * Whether the list or the map [json] the statement writes ([jsonArray], [jsonObject], [literalJson]) holds a whole number
@@ -1841,9 +1774,6 @@ class OracleCypherCompiler(
         }
         return depth == 0 && !quoted
     }
-
-    /** Whether the texts [texts] gives its body are CLOBs: see [scalar], [startsWith], [endsWith], [containsText], [split], [replaceText] and [reversedText], which read them otherwise. */
-    private var long = false
 
     override fun isTruth(json: String) = "${kind(json)} = 'boolean'"
 
@@ -2054,7 +1984,7 @@ class OracleCypherCompiler(
      * 32 KB from JSON it parsed, a `JSON` variable or `JSON(… EXTENDED)` of all the parameters, and not from the text.
      */
     override fun propertyOf(json: String, key: String) =
-        if (json == PARAMS && key in extendedParameters) "JSON(JSON_QUERY($PARAMS, ${OracleSql.path(key)} RETURNING CLOB) EXTENDED)"
+        if (json == PARAMS && key in oracleStatement.extendedParameters) "JSON(JSON_QUERY($PARAMS, ${OracleSql.path(key)} RETURNING CLOB) EXTENDED)"
         else "JSON_QUERY($json, ${OracleSql.path(key)} RETURNING JSON)"
 
     /**
@@ -2223,7 +2153,7 @@ class OracleCypherCompiler(
      * [parameterText]) and the value holds such a double.
      */
     override val parameterPath = { marker: String, text: String?, keys: List<String>, value: Any? ->
-        val readsExtended = if (marker == PARAMS) keys.first() in extendedParameters else text != null && extended.any { it === text }
+        val readsExtended = if (marker == PARAMS) keys.first() in oracleStatement.extendedParameters else text != null && oracleStatement.extended.any { it === text }
         val path = OracleSql.path(keys)
         if (readsExtended && doubled(value)) "JSON(JSON_QUERY($marker, $path RETURNING CLOB) EXTENDED)" else "JSON_QUERY($marker, $path RETURNING JSON)"
     }
@@ -2237,7 +2167,7 @@ class OracleCypherCompiler(
 
     /**
      * Counted from the end where negative: a JSON path counts from the start. Read as [listItem] reads an item, but for an
-     * item of a list of moments. The statement is then not rewritten by Oracle's JSON table transformation (see [readsByPlace]).
+     * item of a list of moments. The statement is then not rewritten by Oracle's JSON table transformation (see [OracleStatementState.readsByPlace]).
      */
     override fun element(json: String, index: String) = element(json, index, null)
 
@@ -2250,7 +2180,7 @@ class OracleCypherCompiler(
      * max of a list of moments worked out in the query, each read by index, 6.2 seconds where 0.53 without (#244).
      */
     override fun element(json: String, index: String, items: Temporal?) = shared(json, index) { (list, i) ->
-        readsByPlace = true
+        oracleStatement.readsByPlace = true
         val at = "JSON_VALUE($i, '$' RETURNING NUMBER)"
         val passing = " PASSING CASE WHEN $at < 0 THEN JSON_VALUE($list, '\$.size()' RETURNING NUMBER) + $at ELSE $at END AS \"i\""
         if (items != null) "JSON_QUERY($list, '\$[\$i]'$passing RETURNING JSON)" else listItem(list, "'\$[\$i]'", passing)
@@ -2324,11 +2254,11 @@ class OracleCypherCompiler(
      * once for each id had `UNWIND $ids AS i MATCH (n:L) WHERE id(n) = i` take 183 ms for 100 ids over 8,000 nodes (#580), and
      * once for each edge had `MATCH (x:A)-[:R]->(y:B)` take 1.3 s over 8,000 edges (#581): 1.6 ms and 7 ms in this form.
      *
-     * Each test so written is noted ([keyed]), and a query that holds one is planned without statistics feedback (see
+     * Each test so written is noted ([OracleStatementState.keyed]), and a query that holds one is planned without statistics feedback (see
      * [planned]).
      */
     override fun keyedLabels(labels: String, all: List<String>) =
-        all.joinToString(" AND ") { OracleSql.holdsLabel(labels, it) }.also { keyed += it }
+        all.joinToString(" AND ") { OracleSql.holdsLabel(labels, it) }.also { oracleStatement.keyed += it }
 
     /**
      * [FEW_ROWS] rows for the `JSON_TABLE` [alias]: Oracle (23.26) estimates one over a value given at 8,168, and so read every
@@ -2351,12 +2281,6 @@ class OracleCypherCompiler(
      */
     override fun groupedLabels(labels: String, all: List<String>) = all.joinToString(" AND ") { OracleSql.holdsLabel(labels, it) }
 
-    /**
-     * Each test of a node's labels [keyedLabels] wrote. Kept as text, and looked for in the query [planned] is given, so a
-     * trial compile that writes one and is thrown away, or a step of a procedure that holds none, is planned as before.
-     */
-    private val keyed = mutableSetOf<String>()
-
     /** A number, as the key's `NUMBER`; anything else, or a number past one, null. */
     override fun keyValue(json: String) = "JSON_VALUE($json, '\$' RETURNING NUMBER NULL ON ERROR)"
 
@@ -2371,12 +2295,12 @@ class OracleCypherCompiler(
      * A list that holds a subquery is read from a lateral view first, [listView]: a subquery in `JSON_TABLE`'s argument
      * reads no table beside it in the `FROM`.
      *
-     * The rows of a `FOREACH` or a `CALL { … }` written for each row alone ([rowAlone]) are noted ([oneRow]), and the query
+     * The rows of a `FOREACH` or a `CALL { … }` written for each row alone ([StatementState.rowAlone]) are noted ([OracleStatementState.oneRow]), and the query
      * that reads them is planned for one row: see [oneRowPlanned].
      */
     override fun elements(json: String, alias: String): String {
         val items = "COLUMNS (item_no FOR ORDINALITY, item JSON PATH '\$')) $alias"
-        if (json == ROWS && rowAlone > 0) oneRow += alias
+        if (json == ROWS && statement.rowAlone > 0) oracleStatement.oneRow += alias
         if (!json.contains("SELECT", ignoreCase = true)) return "JSON_TABLE($json, '\$[*]' $items"
         return "${listView(json, alias, hint = "")} ${alias}_l CROSS JOIN JSON_TABLE(${alias}_l.list, '\$[*]' $items"
     }
@@ -2516,7 +2440,7 @@ class OracleCypherCompiler(
     override fun percentileFloat(double: String) = scalar(double)
 
     /** Oracle's floats hold NaN and the infinities, so it compiles no statement as given one: wherever one may be worked out. */
-    override fun foldsWrittenDivisor() = nanWorkedOut
+    override fun foldsWrittenDivisor() = statement.nanWorkedOut
 
     /**
      * In `BINARY_DOUBLE` where either is one, so a float stays a float, as in Cypher: `NUMBER` keeps no such kind. Each is read as
@@ -2702,12 +2626,12 @@ class OracleCypherCompiler(
     }
 
     /**
-     * Only where the statement is given or may work out NaN or an infinity ([nanWorkedOut]), as on the other stores: a NaN stored
+     * Only where the statement is given or may work out NaN or an infinity ([StatementState.nanWorkedOut]), as on the other stores: a NaN stored
      * and read by a statement that works none out is kept once, where Neo4j keeps each apart, as testing every value read made
      * `count(DISTINCT …)` 2.6 times as slow (see writes.yaml, "MERGE of a null or NaN property"). None in what the statement
      * writes alone.
      */
-    override fun bareNaN(json: String) = if (!nanWorkedOut || nanFree(json)) null else isNaN(json)
+    override fun bareNaN(json: String) = if (!statement.nanWorkedOut || nanFree(json)) null else isNaN(json)
 
     /**
      * Whether the JSON [json] is or holds NaN, at any depth: a list or a map by its text as extended JSON writes it, where a
@@ -2828,7 +2752,7 @@ class OracleCypherCompiler(
      * `JSON_EQUAL` fail on one past about 32 KB (ORA-40180), so such a value is walked. Any other two are walked together by a
      * function, as Oracle's recursive queries take no `JSON`: the store's own ([nullsEqualName]), which the graph is made
      * with, so a procedure's queries and a `reduce`'s step's call it too. Where the store has none (see
-     * [callsStoredNullsEqual]), a query declares it (see [reduce]); a procedure's queries call no function it declares, nor
+     * [OracleStatementState.callsStoredNullsEqual]), a query declares it (see [reduce]); a procedure's queries call no function it declares, nor
      * do a `reduce`'s step's, so there two equal as JSON are null and any other two false, as before null was compared item
      * by item: `[null] = [1]` is false there, where Cypher's is null. Two of different kinds, a list beside a map or a
      * number, are false before either is walked: one that holds a null is a list or a map, and the function parses each
@@ -2849,8 +2773,8 @@ class OracleCypherCompiler(
      * lists are not compared there.
      */
     override fun listOrder(x: String, y: String): String {
-        if (procedural) throw CompilerException("Two lists compared with <, <=, > or >= do not run on Oracle in a statement that writes: its block calls no function of its own from SQL.")
-        if (folding) throw CompilerException("Two lists compared with <, <=, > or >= do not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.")
+        if (statement.procedural) throw CompilerException("Two lists compared with <, <=, > or >= do not run on Oracle in a statement that writes: its block calls no function of its own from SQL.")
+        if (oracleStatement.folding) throw CompilerException("Two lists compared with <, <=, > or >= do not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.")
         // Declared once, however often it is called; and again where a compile only to see gave its declaration back.
         declare(listOrderFunction(LIST_ORDER))
         return "$LIST_ORDER($x, $y)"
@@ -2953,11 +2877,11 @@ class OracleCypherCompiler(
 
     /** CLOBs, which `=` does not compare (ORA-22848), by `DBMS_LOB.COMPARE`: see [texts]. */
     override fun startsWith(a: String, b: String) = shared(b) { (x) ->
-        if (long) "(DBMS_LOB.COMPARE($a, $x, LENGTH($x), 1, 1) = 0)" else "(SUBSTR($a, 1, LENGTH($x)) = $x)"
+        if (oracleStatement.long) "(DBMS_LOB.COMPARE($a, $x, LENGTH($x), 1, 1) = 0)" else "(SUBSTR($a, 1, LENGTH($x)) = $x)"
     }
 
     override fun endsWith(a: String, b: String) =
-        if (long) shared(a, b) { (t, x) -> "(LENGTH($t) >= LENGTH($x) AND DBMS_LOB.COMPARE($t, $x, LENGTH($x), LENGTH($t) - LENGTH($x) + 1, 1) = 0)" }
+        if (oracleStatement.long) shared(a, b) { (t, x) -> "(LENGTH($t) >= LENGTH($x) AND DBMS_LOB.COMPARE($t, $x, LENGTH($x), LENGTH($t) - LENGTH($x) + 1, 1) = 0)" }
         else shared(b) { (x) -> "(SUBSTR($a, -LENGTH($x)) = $x)" }
 
     /**
@@ -2972,7 +2896,7 @@ class OracleCypherCompiler(
      * `COUNT(CASE …)` and a PL/SQL block.
      */
     override fun containsText(a: String, b: String) =
-        if (!long) "(INSTR($a, $b) > 0)"
+        if (!oracleStatement.long) "(INSTR($a, $b) > 0)"
         else bound(a, b) { (t, x) ->
             "(CASE WHEN $t IS NULL OR $x IS NULL THEN NULL WHEN LENGTH($x) <= $SEARCHED_TEXT THEN SIGN(INSTR($t, $x)) " +
                 "WHEN LENGTH($x) >= LENGTH($t) THEN CASE WHEN LENGTH($x) = LENGTH($t) AND DBMS_LOB.COMPARE($t, $x) = 0 THEN 1 ELSE 0 END " +
@@ -3094,7 +3018,7 @@ class OracleCypherCompiler(
         // off. A text with no N in it, a decimal, is read as before; so is any but a text.
         //
         // Any other text is read as Neo4j reads it (drivine4j#696) by the store's function ([textFloatName]), which a statement
-        // that writes calls too, or where the store has none (see [callsStoredNullsEqual]) by the same, [TEXT_FLOAT], that a
+        // that writes calls too, or where the store has none (see [OracleStatementState.callsStoredNullsEqual]) by the same, [TEXT_FLOAT], that a
         // query declares: a plain decimal, nearly every text read, without the call, and a text with no digit and no n, which
         // is no number, as null. Declared, its compile took Oracle some 150 ms more to hard-parse each statement, so a store
         // keeps it, as it keeps [nullsEqualName]'s, on the same flag. A statement that writes on a store with none, or a
@@ -3104,8 +3028,8 @@ class OracleCypherCompiler(
             val trimmed = "LTRIM(RTRIM($text, $JAVA_SPACES), $JAVA_SPACES)"
             val read = "TO_BINARY_DOUBLE($text DEFAULT NULL ON CONVERSION ERROR)"
             val function = when {
-                nullsEqualStored -> storedTextFloat.also { callsStoredNullsEqual = true }
-                fragmentary || asJson -> null
+                nullsEqualStored -> storedTextFloat.also { oracleStatement.callsStoredNullsEqual = true }
+                statement.fragmentary || asJson -> null
                 else -> TEXT_FLOAT.also { declare(textFloatFunction(it)) }
             }
             if (function == null) {
@@ -3122,7 +3046,7 @@ class OracleCypherCompiler(
         "last" -> ofList(json) { listItem(it, "'\$[last]'") }
         // A double is read as one, NaN and the infinities as they are, which its NUMBER, null for them, holds not (liberation-data/drivine-cypher-spec#627).
         // A NUMBER's is an integer's, which past a long's range, of the least long, fails (#822).
-        "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(${"ABS(${number(json)})".let { if (absRanged) it else longRanged(it, json, json, integers = false) }}) END"
+        "abs" -> "CASE WHEN ${kind(json)} = 'double' THEN JSON_SCALAR(ABS(JSON_VALUE($json, '\$' RETURNING BINARY_DOUBLE))) ELSE JSON_SCALAR(${"ABS(${number(json)})".let { if (statement.absRanged) it else longRanged(it, json, json, integers = false) }}) END"
         "keys" -> keys(json)
         else -> null
     }
@@ -3152,50 +3076,42 @@ class OracleCypherCompiler(
     override fun page(skip: String?, limit: String?) = listOfNotNull(skip?.let { "OFFSET $it ROWS" }, limit?.let { "FETCH NEXT $it ROWS ONLY" })
 
     /**
-     * How the statement compiled holds its lists of ids: as text, each id between commas (`,1,2,`), where its longest list
-     * fits in a `VARCHAR2`, else as a JSON list (`[1,2]`), which has no limit. One choice for the whole statement, made as it
-     * starts ([idsAtMost]), so that every list of it, and every helper over one, is of one form: a path joins a walk's lists
-     * to the ids of the pattern's other relationships, and is read back from a row by [storeIds].
-     */
-    private var idsAsJson = false
-
-    /**
      * Text where [most] ids fit in a `VARCHAR2(4000)`, as [ID_TEXT] bytes each after the first comma, so a walk past 4,000
      * bytes of ids does not fail (ORA-01489, drivine4j#177); JSON for a walk with no bound or one too long, and where
      * [jsonIdsForced]. Text is two to three times the faster to walk.
      */
     override fun idsAtMost(most: Long?) {
-        idsAsJson = jsonIdsForced || most == null || most > (SHORT_TEXT - 1) / ID_TEXT
+        oracleStatement.idsAsJson = jsonIdsForced || most == null || most > (SHORT_TEXT - 1) / ID_TEXT
     }
 
-    override fun ids(id: String) = if (idsAsJson) "JSON_ARRAY($id RETURNING JSON)" else "(',' || $id || ',')"
+    override fun ids(id: String) = if (oracleStatement.idsAsJson) "JSON_ARRAY($id RETURNING JSON)" else "(',' || $id || ',')"
 
     /** As JSON, each list's ids in turn, a list's in its order: JSON's path reads them in the order they are written. */
     override fun joinIds(lists: List<String>) = when {
-        idsAsJson && lists.size == 1 -> lists.single()
-        idsAsJson -> "JSON_QUERY(JSON_ARRAY(${lists.joinToString(", ")} RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER EMPTY ARRAY ON EMPTY)"
+        oracleStatement.idsAsJson && lists.size == 1 -> lists.single()
+        oracleStatement.idsAsJson -> "JSON_QUERY(JSON_ARRAY(${lists.joinToString(", ")} RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER EMPTY ARRAY ON EMPTY)"
         else -> "(${lists.first()}${lists.drop(1).joinToString("") { " || SUBSTR($it, 2)" }})"
     }
 
     /** As JSON, the list is the JSON list itself. */
-    override fun storeIds(json: String) = if (idsAsJson) json else shared(json) { (ids) ->
+    override fun storeIds(json: String) = if (oracleStatement.idsAsJson) json else shared(json) { (ids) ->
         val listed = "LISTAGG(x.id, ',') WITHIN GROUP (ORDER BY x.ord)"
         "CASE WHEN $ids IS NOT NULL THEN (SELECT NVL2($listed, ',' || $listed || ',', ',') FROM JSON_TABLE($ids, '\$[*]' COLUMNS (ord FOR ORDINALITY, id NUMBER PATH '\$')) x) END"
     }
 
-    override val noIds get() = if (idsAsJson) "JSON('[]')" else "','"
+    override val noIds get() = if (oracleStatement.idsAsJson) "JSON('[]')" else "','"
 
     override fun idIn(id: String, list: String) =
-        if (idsAsJson) "JSON_EXISTS($list, '\$[*]?(@ == \$id)' PASSING $id AS \"id\")" else "INSTR($list, ',' || $id || ',') > 0"
+        if (oracleStatement.idsAsJson) "JSON_EXISTS($list, '\$[*]?(@ == \$id)' PASSING $id AS \"id\")" else "INSTR($list, ',' || $id || ',') > 0"
 
     override fun idsOverlap(a: String, b: String) =
-        "EXISTS (${predicateQuery("SELECT 1 FROM ${idRows(a, "ov")} WHERE ${if (idsAsJson) idIn("ov.id", b) else "INSTR($b, ',' || ov.id || ',') > 0"}")})"
+        "EXISTS (${predicateQuery("SELECT 1 FROM ${idRows(a, "ov")} WHERE ${if (oracleStatement.idsAsJson) idIn("ov.id", b) else "INSTR($b, ',' || ov.id || ',') > 0"}")})"
 
     override fun idCount(list: String) =
-        if (idsAsJson) "JSON_SCALAR(JSON_VALUE($list, '\$.size()' RETURNING NUMBER))" else "JSON_SCALAR(REGEXP_COUNT($list, ',') - 1)"
+        if (oracleStatement.idsAsJson) "JSON_SCALAR(JSON_VALUE($list, '\$.size()' RETURNING NUMBER))" else "JSON_SCALAR(REGEXP_COUNT($list, ',') - 1)"
 
     override fun idRows(list: String, alias: String) =
-        "JSON_TABLE(${if (idsAsJson) list else "JSON('[' || TRIM(BOTH ',' FROM $list) || ']')"}, '\$[*]' COLUMNS (ord FOR ORDINALITY, id NUMBER PATH '\$')) $alias"
+        "JSON_TABLE(${if (oracleStatement.idsAsJson) list else "JSON('[' || TRIM(BOTH ',' FROM $list) || ']')"}, '\$[*]' COLUMNS (ord FOR ORDINALITY, id NUMBER PATH '\$')) $alias"
 
     /** Oracle's recursive queries read nothing of the row they are in. */
     override val walksReadRow = false
@@ -3205,27 +3121,27 @@ class OracleCypherCompiler(
 
     /**
      * A recursive query from each node that meets the seed, each row carrying the node it started from, and the lists of the
-     * ids of the nodes it reached and the relationships it took, in the form [idsAsJson] says.
+     * ids of the nodes it reached and the relationships it took, in the form [OracleStatementState.idsAsJson] says.
      */
     override fun walk(walk: Walk): Walked {
         val w = walk.step
         val n = "${walk.name}_n"
         val (joins, reached, distinct) = steps(walk, "$w.nid")
         val eids = walk.hops.map { "${it.edge}.eid" }
-        val unique = eids.map { if (idsAsJson) "NOT ${idIn(it, "$w.eids")}" else "INSTR($w.eids, ',' || $it || ',') = 0" }
+        val unique = eids.map { if (oracleStatement.idsAsJson) "NOT ${idIn(it, "$w.eids")}" else "INSTR($w.eids, ',' || $it || ',') = 0" }
         val conditions = unique + distinct + listOfNotNull(walk.max?.let { "$w.depth < $it" }) + walk.conditions
         // Oracle adapts a step's plan as the statement runs, and a second session that runs the statement then finds no
         // rows where a walk either way goes around a cycle (#182): no plan adapts.
         val select = "SELECT /*+ NO_ADAPTIVE_PLAN */"
-        val none = if (idsAsJson) "JSON('[]')" else "CAST(',' AS VARCHAR2(4000))"
+        val none = if (oracleStatement.idsAsJson) "JSON('[]')" else "CAST(',' AS VARCHAR2(4000))"
         // A JSON list grown in a recursive query is one only RETURNING JSON: without, it is text, and not the seed's JSON (ORA-01790).
         fun appended(list: String, ids: List<String>) = "JSON_TRANSFORM($list, ${ids.joinToString(", ") { "APPEND '\$' = $it" }} RETURNING JSON)"
         val step = when {
             // Walked backwards, each node it leaves goes first, so its nodes end with the one it started from.
-            walk.backwards && idsAsJson ->
+            walk.backwards && oracleStatement.idsAsJson ->
                 "$w.depth + 1, JSON_TRANSFORM($w.nids, INSERT '\$[0]' = $w.nid RETURNING JSON), JSON_TRANSFORM($w.eids, INSERT '\$[0]' = ${eids.single()} RETURNING JSON)"
             walk.backwards -> "$w.depth + 1, ',' || $w.nid || $w.nids, ',' || ${eids.single()} || $w.eids"
-            idsAsJson -> "$w.depth + 1, ${appended("$w.nids", reached)}, ${appended("$w.eids", eids)}"
+            oracleStatement.idsAsJson -> "$w.depth + 1, ${appended("$w.nids", reached)}, ${appended("$w.eids", eids)}"
             else -> "$w.depth + 1, $w.nids${reached.joinToString("") { " || $it || ','" }}, $w.eids${eids.joinToString("") { " || $it || ','" }}"
         }
         val text = listOf(
@@ -3241,7 +3157,7 @@ class OracleCypherCompiler(
             // quantified path pattern's walk of two hops a step among them): a step takes no relationship twice, so no row's
             // relationships are an earlier row's. A JSON list is no cycle column, so a JSON walk names its depth, which no
             // row has the same of as a row before it: its relationships are kept apart by JSON_EXISTS.
-            ") CYCLE ${if (idsAsJson) "depth" else "eids"} SET looped TO 'Y' DEFAULT 'N'",
+            ") CYCLE ${if (oracleStatement.idsAsJson) "depth" else "eids"} SET looped TO 'Y' DEFAULT 'N'",
             "SELECT src, nid, nids, eids FROM $w WHERE depth >= ${walk.min}",
         ).joinToString("\n")
         return Walked(
@@ -3269,16 +3185,16 @@ class OracleCypherCompiler(
         context: () -> String,
         contextStep: (accumulator: String, item: String, context: String) -> String,
     ): String {
-        if (procedural) throw CompilerException("reduce() does not run on Oracle in a statement that writes: its block calls no function of its own from SQL.")
-        if (folding || seeing) throw CompilerException("reduce() does not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.")
+        if (statement.procedural) throw CompilerException("reduce() does not run on Oracle in a statement that writes: its block calls no function of its own from SQL.")
+        if (oracleStatement.folding || oracleStatement.seeing) throw CompilerException("reduce() does not run on Oracle in the step of a reduce(): its function calls no function of the query's from SQL.")
         val function = "cy_$name"
-        seeing = true
-        val given = try { context() } finally { seeing = false }
-        folding = true
+        oracleStatement.seeing = true
+        val given = try { context() } finally { oracleStatement.seeing = false }
+        oracleStatement.folding = true
         val folded = try {
             contextStep("cy_value", "cy_step.item", "cy_context")
         } finally {
-            folding = false
+            oracleStatement.folding = false
         }
         declare(
             listOf(
@@ -3298,16 +3214,6 @@ class OracleCypherCompiler(
         return "$function($initial, $list, $given)"
     }
 
-    /** Whether the step of a `reduce` is being written, as its function's own: see [reduce]. */
-    private var folding = false
-
-    /**
-     * Whether the step of a `reduce` is being compiled only to see what it refuses, as its row's own SQL (its `context`): a
-     * `reduce` within it is refused as it is in the step ([folding]), and not compiled on, where a refusal of what its own step
-     * holds would be given in place of that one.
-     */
-    private var seeing = false
-
     /** As many rows as the range has numbers, from a hierarchical query of one row. */
     override fun range(from: String, to: String, step: String) = shared(from, to, step) { (first, last, by) ->
         val count = "FLOOR(($last - $first) / $by) + 1"
@@ -3315,8 +3221,8 @@ class OracleCypherCompiler(
             "FROM (SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= GREATEST($count, 1)) r WHERE r.n <= $count)"
     }
 
-    override val temporalSql = OracleTemporalSql(sharedList, { procedural }, if (eraStored) graph else null, { callsStoredEra = true }, boundList) {
-        if (procedural || folding) null else TEMPORAL_KEY
+    override val temporalSql = OracleTemporalSql(sharedList, { statement.procedural }, if (eraStored) graph else null, { oracleStatement.callsStoredEra = true }, boundList) {
+        if (statement.procedural || oracleStatement.folding) null else TEMPORAL_KEY
     }
 
     /** The query's own [TEMPORAL_KEY], where it calls it: see [OracleTemporalSql.storedKeyOf]. */
@@ -3393,7 +3299,7 @@ class OracleCypherCompiler(
      */
     override fun finished(compiled: CompiledCypher): CompiledCypher {
         val routed = finishedTerm(compiled.sql)
-        return compiled.copy(sql = if (readsAsText && !procedural && !typed) readAsText(routed) else routed)
+        return compiled.copy(sql = if (readsAsText && !statement.procedural && !statement.typed) readAsText(routed) else routed)
     }
 
     /**
@@ -3426,35 +3332,161 @@ class OracleCypherCompiler(
      */
     override fun fragmentHints(terms: List<String>): List<String> {
         val text = terms.joinToString("\n")
-        return listOfNotNull(NO_JSON_TABLE_TRANSFORM, NO_FEEDBACK.takeIf { keyed.any { it in text } })
+        return listOfNotNull(NO_JSON_TABLE_TRANSFORM, NO_FEEDBACK.takeIf { oracleStatement.keyed.any { it in text } })
     }
 
     /**
-     * Sets Oracle's per-statement reads back, so a compiler reused after a statement compiles the next as a fresh one does
-     * (drivine-cypher-spec#540): which of the graph's stored functions it calls ([callsStoredNullsEqual], [callsStoredEra],
-     * [callsStoredTemporalArithmetic], read back as [org.drivine.cypher.api.StoredFunctions]); its parameters read as extended
-     * JSON ([extended], [extendedParameters]), whose leak read a later write's same-named `{"${'$'}numberLong": …}` map as a float,
-     * the wrong value; and the reads it hints ([readsCompared], [readsByPlace], [keyed]) and plans for one row ([oneRow]).
+     * What Oracle's own SQL knows of the statement or fragment being compiled, beside [SqlCypherCompiler.StatementState]: made
+     * anew as each starts ([started]), so a compiler reused after a statement compiles the next as a fresh one does
+     * (drivine-cypher-spec#540, #976). Among it: which of the graph's stored functions it calls, read back as
+     * [org.drivine.cypher.api.StoredFunctions], whose leak said a statement after one that called them called them too; its
+     * parameters read as extended JSON ([OracleStatementState.extended]), whose leak read a later write's same-named
+     * `{"${'$'}numberLong": …}` map as a float, the wrong value; the reads it hints and plans for one row; and its `gk` views,
+     * named by the statement's own names.
      */
-    override fun started() {
-        super.started()
-        callsStoredNullsEqual = false
-        callsStoredEra = false
-        callsStoredTemporalArithmetic = false
-        extended.clear()
-        extendedParameters.clear()
-        readsCompared = false
-        readsByPlace = false
-        keyed.clear()
-        oneRow.clear()
+    private class OracleStatementState {
+        /**
+         * Whether the statement compiled calls [nullsEqualName]'s function or [textFloatName]'s, which a store made by an earlier
+         * version, or by a user who may not make a function, does not have: compiled again with `nullsEqualStored = false`, it
+         * calls neither.
+         */
+        var callsStoredNullsEqual = false
+
+        /**
+         * Whether the statement compiled calls [eraName]'s function, which a store made by an earlier version, or by a user who
+         * may not make a function, does not have: compiled again with `eraStored = false`, it calls none, and its text past the
+         * microsecond is tested inline, as it gives the same rows but takes Oracle longer to plan.
+         */
+        var callsStoredEra = false
+
+        /**
+         * Whether the statement compiled calls [TemporalArithmeticFunction.name]'s function or [listTextName]'s, which a store made
+         * by an earlier version, or by a user who may not make a function, does not have: compiled again with
+         * `temporalArithmeticStored = false`, it calls neither, such arithmetic fails by name as it runs, and a list's text is
+         * written out where it is read (drivine-cypher-spec#346).
+         */
+        var callsStoredTemporalArithmetic = false
+
+        /**
+         * Whether the statement compiled calls [FailFunction.name]'s function, which a store made by an earlier version, or by a
+         * user who may not make a function, does not have: compiled again with `failStored = false`, it calls none, and fails
+         * by reading the message as a number.
+         */
+        var callsStoredFail = false
+
+        /**
+         * The parameters' texts that hold a float as Oracle's extended JSON writes one: see [parameterText]. Kept by identity, as
+         * a map parameter `{"${'$'}numberDouble": "2.0"}` is written as the same text as the float 2.0.
+         */
+        val extended: MutableList<String> = mutableListOf()
+
+        /** The names of a procedure's parameters that hold a float as Oracle's extended JSON writes one: see [propertyOf]. */
+        val extendedParameters = mutableSetOf<String>()
+
+        /** The value each name [sharedCompared] binds a side under stands for, so a value the statement writes is known by it. */
+        val boundSides = mutableMapOf<String, String>()
+
+        /**
+         * Whether a comparison reads a property by its own path (see [sharedCompared]): the statement is then not rewritten by
+         * Oracle's JSON table transformation (see [planned]), which read the reads of one node's properties together, and lost
+         * them where a quantifier's subquery, bound as a comparison's side, read them: `all(x IN [1] WHERE p.born > 1962) = true`
+         * was null for each person (the spec's "Quantifiers of null"), and right with the hint, or with the property taken out
+         * as JSON first.
+         */
+        var readsCompared = false
+
+        /**
+         * Whether an item of a list is read by its place, a path's `$i` passed in (see [element]): the statement is then not
+         * rewritten by Oracle's JSON table transformation (see [planned]), which read the item, its kind and the list's size
+         * from a stored column by one `JSON_TABLE` and lost the value passed in: `MATCH (n:Kept) RETURN labels(n)[0]` was
+         * null, and so was `WITH labels(n) AS ls RETURN ls[0]` and `labels(n)[$i]`, where `head(labels(n))`, of a path with
+         * no variable, and `labels(n)[-1]`, whose index was bound apart, gave the label (drivine4j#784). Seen on Oracle 23.26
+         * (gvenzl/oracle-free 23); the hint, or the column taken out as JSON first, gave the label. Only a query that reads the
+         * graph's tables is hinted so: one that reads none has no stored column to lose it from.
+         */
+        var readsByPlace = false
+
+        /** The aliases of the views of a group's keys [containerKeyView] wrote, by the statement's own names (#975). */
+        val keyViews = mutableSetOf<String>()
+
+        /** The aliases of the views [containerCountView] wrote, which [containerCount] counts by, by the statement's own names (#975). */
+        val countViews = mutableSetOf<String>()
+
+        /** The JSON of a value given that [givenEquals] compares, while it does, where its numbers are all integers ([integral]). */
+        val givenIntegral = mutableSetOf<String>()
+
+        /**
+         * The JSON of a list or a map given, or of an item of a list written or given, that may hold a whole number past 2^53
+         * ([pastExactDoubles]), while it is compared: see [mayHoldPastExact].
+         */
+        val pastExactSides = mutableSetOf<String>()
+
+        /** Whether the texts [texts] gives its body are CLOBs: see [scalar], [startsWith], [endsWith], [containsText], [split], [replaceText] and [reversedText], which read them otherwise. */
+        var long = false
+
+        /**
+         * Each test of a node's labels [keyedLabels] wrote. Kept as text, and looked for in the query [planned] is given, so a
+         * trial compile that writes one and is thrown away, or a step of a procedure that holds none, is planned as before.
+         */
+        val keyed = mutableSetOf<String>()
+
+        /**
+         * How the statement compiled holds its lists of ids: as text, each id between commas (`,1,2,`), where its longest list
+         * fits in a `VARCHAR2`, else as a JSON list (`[1,2]`), which has no limit. One choice for the whole statement, made as it
+         * starts ([idsAtMost]), so that every list of it, and every helper over one, is of one form: a path joins a walk's lists
+         * to the ids of the pattern's other relationships, and is read back from a row by [storeIds].
+         */
+        var idsAsJson = false
+
+        /** Whether the step of a `reduce` is being written, as its function's own: see [reduce]. */
+        var folding = false
+
+        /**
+         * Whether the step of a `reduce` is being compiled only to see what it refuses, as its row's own SQL (its `context`): a
+         * `reduce` within it is refused as it is in the step ([folding]), and not compiled on, where a refusal of what its own step
+         * holds would be given in place of that one.
+         */
+        var seeing = false
+
+        /**
+         * The aliases of the `JSON_TABLE`s that read [ROWS] where a `FOREACH` or a `CALL { … }` is written for each row alone
+         * ([StatementState.rowAlone]): kept as text, as [keyed] is, and looked for in the query [planned] is given.
+         */
+        val oneRow = mutableSetOf<String>()
     }
 
-    override fun startHints(): Any? = (readsCompared to readsByPlace).also { readsCompared = false; readsByPlace = false }
+    /** The statement or fragment being compiled, or the one compiled last: see [OracleStatementState]. */
+    private var oracleStatement = OracleStatementState()
+
+    /**
+     * Whether the statement compiled last calls [nullsEqualName]'s function or [textFloatName]'s: see
+     * [OracleStatementState.callsStoredNullsEqual].
+     */
+    val callsStoredNullsEqual: Boolean get() = oracleStatement.callsStoredNullsEqual
+
+    /** Whether the statement compiled last calls [eraName]'s function: see [OracleStatementState.callsStoredEra]. */
+    val callsStoredEra: Boolean get() = oracleStatement.callsStoredEra
+
+    /**
+     * Whether the statement compiled last calls the store's temporal arithmetic or its list's text: see
+     * [OracleStatementState.callsStoredTemporalArithmetic].
+     */
+    val callsStoredTemporalArithmetic: Boolean get() = oracleStatement.callsStoredTemporalArithmetic
+
+    /** Whether the statement compiled last calls [storedFail]: see [OracleStatementState.callsStoredFail]. */
+    val callsStoredFail: Boolean get() = oracleStatement.callsStoredFail
+
+    override fun started() {
+        super.started()
+        oracleStatement = OracleStatementState()
+    }
+
+    override fun startHints(): Any? = (oracleStatement.readsCompared to oracleStatement.readsByPlace).also { oracleStatement.readsCompared = false; oracleStatement.readsByPlace = false }
 
     override fun endHints(saved: Any?) {
         val (compared, byPlace) = saved as Pair<*, *>
-        readsCompared = compared as Boolean
-        readsByPlace = byPlace as Boolean
+        oracleStatement.readsCompared = compared as Boolean
+        oracleStatement.readsByPlace = byPlace as Boolean
     }
 
     /**
@@ -3465,8 +3497,8 @@ class OracleCypherCompiler(
      * `MATCH (a:N1), (b:N2) RETURN a.n + b.n` gave a row for each two nodes, and so did `a.n - a.m`, `toUpper(a.s),
      * size(a.s)` and `a.l + b.l`. Seen on Oracle 23.26.3 (gvenzl/oracle-free 23). The hint is the statement's, whichever
      * query of it holds it, so the outermost one holds it. A query of one table reads as it did, none lost a test, but where
-     * a comparison reads a property by its own path (see [readsCompared]), or an item of a list is read by its place (see
-     * [readsByPlace]).
+     * a comparison reads a property by its own path (see [OracleStatementState.readsCompared]), or an item of a list is read by its place (see
+     * [OracleStatementState.readsByPlace]).
      *
      * A query that tests a node's labels as [keyedLabels] writes them, to read it by its key, is planned without statistics
      * feedback (`OPT_PARAM('_optimizer_use_feedback' 'false')`, [NO_FEEDBACK]). Oracle (23.26) estimates one row from the
@@ -3482,8 +3514,8 @@ class OracleCypherCompiler(
     override fun planned(query: String): String {
         val estimated = oneRowPlanned(query)
         val hints = listOfNotNull(
-            NO_JSON_TABLE_TRANSFORM.takeIf { readsCompared || graphTables(estimated).let { it >= 2 || readsByPlace && it == 1 } },
-            NO_FEEDBACK.takeIf { keyed.any { it in estimated } },
+            NO_JSON_TABLE_TRANSFORM.takeIf { oracleStatement.readsCompared || graphTables(estimated).let { it >= 2 || oracleStatement.readsByPlace && it == 1 } },
+            NO_FEEDBACK.takeIf { oracleStatement.keyed.any { it in estimated } },
         ).joinToString(" ")
         if (hints.isEmpty()) return estimated
         // SPIKE: MatchGroup.range is not in common Kotlin; group 1 of HINTED runs from after `SELECT /*+ ` to before ` */`.
@@ -3495,21 +3527,15 @@ class OracleCypherCompiler(
     }
 
     /**
-     * The aliases of the `JSON_TABLE`s that read [ROWS] where a `FOREACH` or a `CALL { … }` is written for each row alone
-     * ([rowAlone]): kept as text, as [keyed] is, and looked for in the query [planned] is given.
-     */
-    private val oneRow = mutableSetOf<String>()
-
-    /**
      * [query] with each query of it that reads the rows of a `FOREACH` or a `CALL { … }` written for each row alone
-     * ([oneRow]) told they are one row (`CARDINALITY(r 1)`), in its own query's hint, where Oracle reads it: one in the
+     * ([OracleStatementState.oneRow]) told they are one row (`CARDINALITY(r 1)`), in its own query's hint, where Oracle reads it: one in the
      * statement's outermost query left the plan as it was. Oracle estimates 8,168 rows for a `JSON_TABLE` over a variable,
      * and joined the node table to them by a hash join over all its nodes, so a `CALL (n) { SET … RETURN n.i AS j }`
      * read every node for each row (191 buffers a row over 10,000 nodes, 38 over 2,000), and took 20 s over 10,000 rows
      * where it took 1 s over 2,000 (#588). Told of one row, Oracle reads each node by its key: 3 buffers a row, at any size.
      */
     private fun oneRowPlanned(query: String): String =
-        oneRow.fold(query) { text, alias ->
+        oracleStatement.oneRow.fold(query) { text, alias ->
             val read = Regex("""FROM JSON_TABLE\(${Regex.escape(ROWS)}, '\$\[\*]' COLUMNS \(item_no FOR ORDINALITY, item JSON PATH '\$'\)\) ${Regex.escape(alias)}\b""")
             // An alias names one source of the statement, so one query reads it.
             val select = read.find(text)?.let { owningSelect(text, it.range.first) } ?: return@fold text
@@ -3656,7 +3682,7 @@ class OracleCypherCompiler(
      * after another, `(?:(?:a))`, is not found until the one before it is. A pattern that writes none is left as it is.
      */
     private fun noncapturingAsGroups(pattern: String) =
-        if (patternGiven?.let(Patterns::holdsNoncapturing) != true) pattern else (1..2).fold(pattern) { x, _ ->
+        if (statement.patternGiven?.let(Patterns::holdsNoncapturing) != true) pattern else (1..2).fold(pattern) { x, _ ->
             """REGEXP_REPLACE($x, '(^|[^\\])((\\\\)*)\(\?:', '\1\2(')"""
         }
 
@@ -3680,7 +3706,7 @@ class OracleCypherCompiler(
      * none, as most don't, is left as it is: the sixteen calls would triple the SQL of each `=~`.
      */
     private fun backreferencesShifted(pattern: String) =
-        if (patternGiven?.let(Patterns::holdsBackreference) != true) pattern else (8 downTo 1).fold(pattern) { x, n ->
+        if (statement.patternGiven?.let(Patterns::holdsBackreference) != true) pattern else (8 downTo 1).fold(pattern) { x, n ->
             (1..2).fold(x) { y, _ -> """REGEXP_REPLACE($y, '(^|[^\\])((\\\\)*)\\$n', '\1\2\\${n + 1}')""" }
         }
 
@@ -3699,10 +3725,10 @@ class OracleCypherCompiler(
      */
     override fun split(text: String, separator: String) = shared(text, separator) { (t, s) ->
         // A separator past 4,000 bytes is a CLOB too, and written as one (ORA-40478).
-        fun serialized(x: String) = if (long) "JSON_SERIALIZE(JSON_SCALAR($x) RETURNING CLOB)" else "JSON_SERIALIZE(JSON_SCALAR($x))"
+        fun serialized(x: String) = if (oracleStatement.long) "JSON_SERIALIZE(JSON_SCALAR($x) RETURNING CLOB)" else "JSON_SERIALIZE(JSON_SCALAR($x))"
         val written = serialized(t)
         val separatorWritten = "SUBSTR(${serialized(s)}, 2, LENGTH(${serialized(s)}) - 2)"
-        val fits = if (long) "" else " AND LENGTHB($t) <= ${(SHORT_TEXT - 2) / 6}"
+        val fits = if (oracleStatement.long) "" else " AND LENGTHB($t) <= ${(SHORT_TEXT - 2) / 6}"
         "CASE WHEN $t IS NOT NULL AND $s IS NOT NULL$fits THEN JSON('[' || REPLACE($written, $separatorWritten, '\",\"') || ']') END"
     }
 
@@ -3713,7 +3739,7 @@ class OracleCypherCompiler(
      */
     override fun replaceText(text: String, search: String, replacement: String, searchBytes: Int?, replacementBytes: Int?): String {
         val replaced = "REPLACE($text, $search, $replacement)"
-        if (long) return replaced
+        if (oracleStatement.long) return replaced
         if (searchBytes != null && replacementBytes != null) {
             return if (replacementBytes <= searchBytes) replaced else "CASE WHEN LENGTHB($text) * $replacementBytes <= ${SHORT_TEXT * searchBytes} THEN $replaced END"
         }
@@ -3755,7 +3781,7 @@ class OracleCypherCompiler(
      * pieces, as JSON: see [reversedPieces]. The CLOB is bound once, as each piece reads it, and bound as a CLOB by `TO_CLOB`:
      * of a literal, `reverse('Keanu')` or `reverse([1, 2, 3])`, Oracle otherwise finds no one `DBMS_LOB.SUBSTR` to call (PLS-307).
      */
-    override fun reversedText(text: String) = if (long) bound("TO_CLOB($text)") { (t) -> reversedPieces(t) } else super.reversedText(text)
+    override fun reversedText(text: String) = if (oracleStatement.long) bound("TO_CLOB($text)") { (t) -> reversedPieces(t) } else super.reversedText(text)
 
     /**
      * The kind of a property `reverse()` is given, read by the property's own path, `JSON_VALUE(n1.props, '$.t.type()')`, as
@@ -4005,24 +4031,16 @@ class OracleCypherCompiler(
      * Whether a failure ([failure], [textFailure]) calls the function the store keeps beside the graph's tables,
      * [FailFunction.name], which raises ORA-20419 with the message, in place of reading the message as a number, whose
      * ORA-01722 names only the first character it couldn't convert: `GraphOptions.failStored`, false where it is not set, as
-     * before (drivine-cypher-spec#400, #706). Set before [compile].
+     * before (drivine-cypher-spec#400, #706). Set before [compile]: the graph's option, so kept across statements.
      */
     var failStored: Boolean = false
-
-    /**
-     * Whether the statement compiled calls [FailFunction.name]'s function, which a store made by an earlier version, or by a
-     * user who may not make a function, does not have: compiled again with `failStored = false`, it calls none, and fails
-     * by reading the message as a number.
-     */
-    var callsStoredFail = false
-        private set
 
     /** The function [failStored] calls. */
     internal val storedFail = FailFunction.name(graph)
 
     /** [message] and [text], a SQL text, failing the statement: by the store's function with [failStored], else read as a number. */
     private fun failingText(message: String, text: String): String =
-        if (failStored) { callsStoredFail = true; "$storedFail(${literal("$message ")} || $text)" }
+        if (failStored) { oracleStatement.callsStoredFail = true; "$storedFail(${literal("$message ")} || $text)" }
         else "TO_NUMBER(${literal("$message ")} || $text)"
 
     /**
@@ -4073,7 +4091,7 @@ class OracleCypherCompiler(
         private const val DECLARED_END = "\nEND;\n"
 
         /**
-         * Whether every statement holds its lists of ids as JSON ([idsAsJson]), whatever its walks' bounds: for tests only, so
+         * Whether every statement holds its lists of ids as JSON ([OracleStatementState.idsAsJson]), whatever its walks' bounds: for tests only, so
          * that the JSON form is run over every walk and path a spec has, not only over a walk with no bound. False but in a
          * test, and the same for every compiler while it is set.
          */

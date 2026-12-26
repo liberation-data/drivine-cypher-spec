@@ -42,8 +42,8 @@ class Temporals(
      */
     private fun held(text: String, kinds: List<Temporal>): String {
         val refusing = refuse ?: return text
-        // A text the compiler writes holds six digits at most ([written]), and one written in the statement is read as it compiles.
-        if (text in written || text == "NULL") return text
+        // A text the compiler writes holds six digits at most ([StatementState.written]), and one written in the statement is read as it compiles.
+        if (text in statement.written || text == "NULL") return text
         LITERAL.matchEntire(text)?.let { quoted ->
             return if (SUB_MICRO_REGEX.containsMatchIn(quoted.groupValues[1].replace("''", "'"))) refusing(SUB_MICRO, text) else text
         }
@@ -55,52 +55,67 @@ class Temporals(
     }
 
     /**
-     * The texts this compiler writes of a store's timestamp ([format]) or of fields ([of], [over]) but a `nanosecond`'s: six
-     * digits of a second at most, so [held] reads them as they are, and a value worked out of another, as `(n.at + d) + d` is, is tested once, where
-     * it is read, not at each step.
+     * What the statement being written has been told of its texts, which are keyed by SQL that reads the names it binds: made
+     * anew as each statement or fragment starts ([started]), as the next binds its own values to the same names
+     * (`SqlCypherCompiler.StatementState`).
      */
-    private val written = mutableSetOf<String>()
+    private class StatementState {
+        /**
+         * The texts this compiler writes of a store's timestamp ([format]) or of fields ([of], [over]) but a `nanosecond`'s: six
+         * digits of a second at most, so [held] reads them as they are, and a value worked out of another, as `(n.at + d) + d` is, is tested once, where
+         * it is read, not at each step.
+         */
+        val written = mutableSetOf<String>()
 
-    /** Each of [names], bound to [values] by the compiler's own sharing, marked [written] where its value is. */
+        /**
+         * The duration texts [duration] of a map made with no years, quarters nor months, and the names they are bound to: of no
+         * months, whatever the rest are as the statement runs, so [parts] gives their months as 0 and a store adds none
+         * ([TemporalSql.addMonths]). Oracle worked months out of `duration({minutes: i})` as the statement ran, and moved the
+         * moment by the 400-year cycles of the proleptic Gregorian calendar to add them (#870).
+         */
+        val monthless = mutableSetOf<String>()
+    }
+
+    /** The statement or fragment being written: see [StatementState]. */
+    private var statement = StatementState()
+
+    /** Starts a statement or a fragment, as the compiler does: what the one before knew is dropped. */
+    internal fun started() {
+        statement = StatementState()
+    }
+
+    /** Each of [names], bound to [values] by the compiler's own sharing, marked [StatementState.written] where its value is. */
     fun carry(values: List<String>, names: List<String>) = values.zip(names).forEach { (value, name) -> mark(name, value) }
 
-    /** [sharing], each name a [written] text is bound to written too, so [held] reads it as it reads the text. */
+    /** [sharing], each name a [StatementState.written] text is bound to written too, so [held] reads it as it reads the text. */
     private fun shared(texts: List<String>, body: (List<String>) -> String): String = sharing(texts) { names ->
         names.zip(texts).forEach { (name, text) -> mark(name, text) }
         body(names)
     }
 
     /**
-     * [name] [written] where [value], the value it is bound to, is, and not otherwise: a name is taken again for another value
+     * [name] [StatementState.written] where [value], the value it is bound to, is, and not otherwise: a name is taken again for another value
      * where the compiler gives back the names a compile only to see took, or a probe's, so one marked for an earlier value
      * would leave a stored text bound to it untested.
      */
     private fun mark(name: String, value: String) {
-        if (value in written) written += name else written -= name
-        if (value in monthless) monthless += name else monthless -= name
+        if (value in statement.written) statement.written += name else statement.written -= name
+        if (value in statement.monthless) statement.monthless += name else statement.monthless -= name
     }
 
-    /**
-     * The duration texts [duration] of a map made with no years, quarters nor months, and the names they are bound to: of no
-     * months, whatever the rest are as the statement runs, so [parts] gives their months as 0 and a store adds none
-     * ([TemporalSql.addMonths]). Oracle worked months out of `duration({minutes: i})` as the statement ran, and moved the
-     * moment by the 400-year cycles of the proleptic Gregorian calendar to add them (#870).
-     */
-    private val monthless = mutableSetOf<String>()
+    /** [duration], the SQL of a duration of a map of [keys], noted [StatementState.monthless] where they name no years, quarters nor months. */
+    fun ofMap(duration: String, keys: Set<String>): String = duration.also { if (keys.none { it == "years" || it == "quarters" || it == "months" }) statement.monthless += it }
 
-    /** [duration], the SQL of a duration of a map of [keys], noted [monthless] where they name no years, quarters nor months. */
-    fun ofMap(duration: String, keys: Set<String>): String = duration.also { if (keys.none { it == "years" || it == "quarters" || it == "months" }) monthless += it }
-
-    private fun written(text: String) = text.also { written += it }
+    private fun written(text: String) = text.also { statement.written += it }
 
     /**
      * The text [text] cut to the microsecond, its fraction's seventh to ninth digits left out: what a truncation reads in
      * place of [held], as every unit it cuts to is a microsecond or coarser, so those digits change nothing it gives, as a
-     * conversion ([convert]) and a base that gives only a date ([over]) read it (drivine-cypher-spec#302). A text the compiler writes holds six digits at most ([written]), and one written in the
+     * conversion ([convert]) and a base that gives only a date ([over]) read it (drivine-cypher-spec#302). A text the compiler writes holds six digits at most ([StatementState.written]), and one written in the
      * statement is cut as it compiles.
      */
     private fun toMicros(text: String): String {
-        if (refuse == null || text in written || text == "NULL") return text
+        if (refuse == null || text in statement.written || text == "NULL") return text
         LITERAL.matchEntire(text)?.let { quoted -> return literal(PAST_MICROS.replace(quoted.groupValues[1].replace("''", "'"), "$1")) }
         return sql.replace(text, literal(sql.regex(PAST_MICROS.pattern)), "'\\1'")
     }
@@ -244,7 +259,7 @@ class Temporals(
 
     /**
      * [format] with [past] more nanoseconds past the timestamp's microsecond, a SQL number from 0 to 999, which no store's
-     * timestamp keeps: its fraction written in nine digits where [past] isn't 0 (drivine-cypher-spec#246). Not [written],
+     * timestamp keeps: its fraction written in nine digits where [past] isn't 0 (drivine-cypher-spec#246). Not [StatementState.written],
      * as it may hold more than six digits.
      */
     private fun formatPast(timestamp: String, kind: Temporal, offset: String?, past: String): String = formatted(timestamp, kind, offset, past)
@@ -304,7 +319,7 @@ class Temporals(
             // The wall clock kept is of the text's year, so is written as one from 1000 on where the text's is.
             sql.local(t, from).let { clock -> sql.asAd(t, listOf(clock)) { format(clock, to, offset(t, from, to)) } }
         }
-        if (!keepFraction || to == Temporal.DATE || from == Temporal.DATE || refuse == null || text in written || text == "NULL") return written(converted(text))
+        if (!keepFraction || to == Temporal.DATE || from == Temporal.DATE || refuse == null || text in statement.written || text == "NULL") return written(converted(text))
         LITERAL.matchEntire(text)?.let { quoted ->
             if (!SUB_MICRO_REGEX.containsMatchIn(quoted.groupValues[1].replace("''", "'"))) return written(converted(text))
         }
@@ -335,7 +350,7 @@ class Temporals(
         val year = fields["year"]
         // A year the statement gives is tested, bound once and the text made of the bound name, so the test writes no second
         // copy (#263). One read off a value the store holds, as a truncation or a date's own reads it, is held already.
-        // A value made of a `nanosecond` may hold one past the microsecond, so its text is not [written]: where a store's
+        // A value made of a `nanosecond` may hold one past the microsecond, so its text is not [StatementState.written]: where a store's
         // timestamp is read of it, it is read cut to the microsecond and the nanoseconds past it off its text (drivine-cypher-spec#302, #246).
         val mark: (String) -> String = if (fields["nanosecond"] != null) { text -> text } else ::written
         if (refuse != null && year != null && givenYear) return mark(yearHeld(year) { y -> nanosKept(fields + ("year" to y), timezone, kind, inYearOf, dayGiven) })
@@ -523,7 +538,7 @@ class Temporals(
         // fraction where no field lays one over it, so the nanoseconds past its microsecond are read off its text and laid over
         // as its `nanosecond`'s last three digits (#302, drivine-cypher-spec#246).
         val past = time?.takeIf { kind != Temporal.DATE && FRACTION.none { it in fields } }?.let { pastOf(it.text) }?.takeIf { it != "0" }
-        // A `nanosecond` laid over, or the base's, may go past the microsecond, so the value is not [written], as [of]'s is not.
+        // A `nanosecond` laid over, or the base's, may go past the microsecond, so the value is not [StatementState.written], as [of]'s is not.
         val mark: (String) -> String = if (("nanosecond" in fields || past != null) && kind != Temporal.DATE) { text -> text } else ::written
         return mark(shared(bases.map { cut(it.text) } + listOfNotNull(past)) { all ->
             val texts = all.take(bases.size)
@@ -611,7 +626,7 @@ class Temporals(
      * cut to the microsecond moved, and the nanoseconds past it written after (drivine-cypher-spec#246).
      */
     private fun moved(text: String, kind: Temporal, timezone: String): String = shared(listOf(text, timezone)) { (t, z) ->
-        // A text known to hold six digits at most ([pastKnown]) is moved as before, its text [written].
+        // A text known to hold six digits at most ([pastKnown]) is moved as before, its text [StatementState.written].
         val moment = sql.addTime(sql.utc(cut(t), kind), "0", zoneField(z, "offsetSeconds").sql)
         val past = pastOf(t)
         if (past == "0") format(moment, kind, offset(z)) else formatPast(moment, kind, offset(z), past)
@@ -813,8 +828,8 @@ class Temporals(
     /** The nanoseconds past the microsecond of the temporal text [text]: as it compiles where it is known ([pastKnown]), else read off it. */
     private fun pastOf(text: String): String = pastKnown(text) ?: pastMicros(text)
 
-    /** [pastOfLiteral], or 0 of a text the compiler wrote, which holds six digits at most ([written]): null where only the store can tell. */
-    private fun pastKnown(text: String): String? = pastOfLiteral(text) ?: if (text in written || text == "NULL") "0" else null
+    /** [pastOfLiteral], or 0 of a text the compiler wrote, which holds six digits at most ([StatementState.written]): null where only the store can tell. */
+    private fun pastKnown(text: String): String? = pastOfLiteral(text) ?: if (text in statement.written || text == "NULL") "0" else null
 
     /** The nanoseconds past the microsecond of the temporal text [text] where it is a SQL literal, worked out as it compiles: else null. */
     private fun pastOfLiteral(text: String): String? = LITERAL.matchEntire(text)?.let { quoted ->
@@ -907,7 +922,7 @@ class Temporals(
                 }
             })
         }
-        // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
+        // A `nanosecond` given may write one past the microsecond, so the value is not [StatementState.written], as [of]'s is not.
         val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
         return mark(shared(listOf(toMicros(text))) { (t) ->
             shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) -> overridden(cut, unit, to, overrides, overrides.timezone ?: offset(t, from, to)) }
@@ -1015,8 +1030,8 @@ class Temporals(
         fun part(name: String) = "COALESCE(${sql.number(group(name))}, 0)"
         val sign = "CASE WHEN SUBSTR($text, 1, 1) = '-' THEN -1 WHEN $text IS NOT NULL THEN 1 END"
         return Parts(
-            // A duration [monthless] holds none, so the store reads no months and adds none.
-            if (text in monthless) "0" else "($sign * (${part("years")} * 12 + ${part("months")}))",
+            // A duration [StatementState.monthless] holds none, so the store reads no months and adds none.
+            if (text in statement.monthless) "0" else "($sign * (${part("years")} * 12 + ${part("months")}))",
             "($sign * (${part("weeks")} * 7 + ${part("days")}))",
             "($sign * (${part("hours")} * 3600 + ${part("minutes")} * 60 + ${part("seconds")}))",
         )
