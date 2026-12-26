@@ -36,7 +36,7 @@ import org.drivine.cypher.time.CommonZones
  * - `check(zone, local, offset)`: `offset` where the wall clock `local` has it in the zone; else it fails, as Neo4j fails a
  *   text that writes an offset the zone doesn't have then (`2020-06-01T12:00+05:00[Europe/Stockholm]`, 22003).
  *
- * Null where any argument after the operation but `preferred` is null. A timestamp is read and written as `drivine_temporal`
+ * Null where any argument after the operation but `preferred`, `hint` and `unit` is null. A timestamp is read and written as `drivine_temporal`
  * reads and writes one ([SqliteTimestamps]); a zone that isn't an id the database holds fails, naming it.
  */
 internal object HostZone {
@@ -99,7 +99,7 @@ internal object HostZone {
                 }
                 result.long(offset.toLong())
             }
-            else -> throw IllegalArgumentException("${SqliteFunctions.ZONE} takes 'id', 'offset', 'utc', 'at', 'in' or 'check', not '$operation'.")
+            else -> throw IllegalArgumentException("${SqliteFunctions.ZONE} takes 'id', 'offset', 'utc', 'at', 'in', 'between' or 'check', not '$operation'.")
         }
     }
 

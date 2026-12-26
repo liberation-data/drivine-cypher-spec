@@ -331,7 +331,13 @@ class Temporals(
      * goes past the microsecond, the converted text takes the text's own fraction back: a conversion moves a value by whole
      * seconds at most, an offset's, so its fraction is the value's (drivine-cypher-spec#302).
      */
-    fun convert(text: String, from: Temporal, to: Temporal): String = convert(text, from, to, keepFraction = true)
+    fun convert(text: String, from: Temporal, to: Temporal): String {
+        // A moment in a time zone by name, made a moment, is itself, its zone kept: a text's read as a literal's is (#255).
+        if (from == Temporal.DATE_TIME && to == Temporal.DATE_TIME && mayBeZoned(text)) return shared(listOf(text)) { (t) ->
+            "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN ${sql.zonedAt(t)} ELSE ${convert(t, from, to, keepFraction = true)} END"
+        }
+        return convert(text, from, to, keepFraction = true)
+    }
 
     /** [convert], the fraction kept only where [keepFraction]: [made] writes a value's nanoseconds into it itself ([nanosKept]). */
     private fun convert(text: String, from: Temporal, to: Temporal, keepFraction: Boolean): String {
@@ -355,8 +361,18 @@ class Temporals(
         }
     }
 
-    /** The text of [to] the text [text] is, whatever kind its shape tells: null where it is none. */
-    fun convert(text: String, to: Temporal): String = byKind(text) { from, t -> convert(t, from, to) }
+    /**
+     * The text of [to] the text [text] is, whatever kind its shape tells: null where it is none. On a store that holds a moment
+     * in a time zone by name, a text that ends with one is made a moment as a literal's is ([TemporalSql.zonedAt]), with its
+     * offset or without, and fails where its offset or zone is none the zone database has, as Neo4j fails it (#255).
+     */
+    fun convert(text: String, to: Temporal): String {
+        // A text of a moment in a time zone by name, its offset written or not, is read as a literal's is, its zone kept (#255).
+        if (to == Temporal.DATE_TIME && sql.zonesHeld) return shared(listOf(text)) { (t) ->
+            "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN ${sql.zonedAt(t)} ELSE ${byKind(t) { from, x -> convert(x, from, to, keepFraction = true) }} END"
+        }
+        return byKind(text) { from, t -> convert(t, from, to) }
+    }
 
     /** The text of [kind] the statement runs at, in UTC. */
     fun now(kind: Temporal): String = format(sql.now, kind)
@@ -986,9 +1002,19 @@ class Temporals(
         }
         // A `nanosecond` given may write one past the microsecond, so the value is not [written], as [of]'s is not.
         val mark: (String) -> String = if ("nanosecond" in overrides.fields) { made -> made } else ::written
+        // A moment in a zone by name, with no zone given, keeps it: its fields laid over its wall clock, resolved in the zone
+        // again, as Neo4j makes a moment of the truncated one and the fields (`datetime({datetime: …, hour: 5})`, [over]) (#255).
+        if (from == Temporal.DATE_TIME && to == Temporal.DATE_TIME && overrides.timezone == null && mayBeZoned(text)) return shared(listOf(text)) { (whole) ->
+            val zoned = shared(listOf(toMicros(whole))) { (t) ->
+                shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) ->
+                    sql.zonedAt("${overridden(cut, unit, Temporal.LOCAL_DATE_TIME, overrides, null)} || ${sql.bracketed(zoneOf(whole))}")!!
+                }
+            }
+            "CASE WHEN ${zoneOf(whole)} IS NOT NULL THEN $zoned ELSE ${truncate(unit, offsetOnly(unzoned(whole)), from, to, overrides)} END"
+        }
         return mark(shared(listOf(toMicros(text))) { (t) ->
             shared(listOf(sql.truncate(unit, sql.local(t, from))!!)) { (cut) -> overridden(cut, unit, to, overrides, overrides.timezone ?: offset(t, from, to)) }
-        })
+        }).let { if (to == Temporal.DATE_TIME && overrides.timezone?.startsWith("'[") != true) offsetOnly(it) else it }
     }
 
     /** [truncate] with nothing laid over, of a value in no zone by name. */

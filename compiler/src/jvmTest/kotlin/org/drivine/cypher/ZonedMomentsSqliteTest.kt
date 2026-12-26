@@ -1,0 +1,50 @@
+package org.drivine.cypher
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * A moment in a time zone by name on SQLite keeps its zone through a conversion to its own kind and a truncation with fields
+ * laid over, as Neo4j keeps it (liberation-data/drivine-cypher-spec#255): each gave the moment at its offset alone, its zone lost.
+ * And a text of one is read as a literal's is, where one with no offset gave null.
+ */
+class ZonedMomentsSqliteTest {
+    @Test
+    fun `datetime() of a moment in a zone keeps the zone, stored, in a list or a text`() {
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z {d: datetime('2020-10-25T02:30+01:00[Europe/Stockholm]'), s: '2020-06-01T12:00+02:00[europe/stockholm]'})")
+            assertEquals(
+                "[[\"2020-10-25T02:30:00+01:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\"]]",
+                store.run("MATCH (n:Z) RETURN [toString(datetime(n.d)), toString(datetime(n.s))]"),
+            )
+            assertEquals(
+                "[[\"2020-10-25T02:30:00+01:00[Europe/Stockholm]\",\"2020-06-01T12:00:00Z\"]]",
+                store.run("UNWIND [datetime('2020-10-25T02:30+01:00[Europe/Stockholm]'), datetime('2020-06-01T12:00Z'), 1] AS x WITH x WHERE x <> 1 RETURN collect(toString(datetime(x)))"),
+            )
+            // Of its own kind, a moment in a zone is equal to itself.
+            assertEquals("[true]", store.run("MATCH (n:Z) RETURN datetime(n.d) = n.d"))
+            // A text with no offset, its wall clock resolved in the zone, as a literal's is; and one with an offset the zone hasn't then fails, as Neo4j fails it.
+            assertEquals(
+                "[[\"2020-03-29T03:30:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00\",null]]",
+                store.run("WITH ['2020-03-29T02:30[Europe/Stockholm]', '2020-06-01T12:00+02:00', 'hello'] AS l RETURN [x IN l | toString(datetime(x))]"),
+            )
+            assertEquals(true, store.run("WITH '2020-06-01T12:00+05:00[Europe/Stockholm]' AS s RETURN datetime(s)").startsWith("fails"))
+        }
+    }
+
+    @Test
+    fun `a truncation with fields laid over keeps the moment's zone, the offset worked out again`() {
+        SqliteStore().use { store ->
+            assertEquals(
+                "[[\"2020-03-29T05:00:00+02:00[Europe/Stockholm]\",\"2020-06-02T00:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T00:00:00.000000005+02:00[Europe/Stockholm]\",\"2020-01-15T00:00:00+01:00[Europe/Stockholm]\"]]",
+                store.run(
+                    "WITH datetime('2020-03-29T12:00[Europe/Stockholm]') AS spring, datetime('2020-06-03T12:00:00.123456789[Europe/Stockholm]') AS june " +
+                        "RETURN [toString(datetime.truncate('day', spring, {hour: 5})), toString(datetime.truncate('week', june, {dayOfWeek: 2})), " +
+                        "toString(datetime.truncate('month', june, {nanosecond: 5})), toString(datetime.truncate('year', june, {day: 15}))]",
+                ),
+            )
+            // A moment at an offset alone is truncated as it always was.
+            assertEquals("[\"2020-03-29T05:00:00Z\"]", store.run("RETURN toString(datetime.truncate('day', datetime('2020-03-29T12:00Z'), {hour: 5}))"))
+        }
+    }
+}
