@@ -4,6 +4,8 @@ import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.store.ddl.SqliteDdl
 import org.drivine.cypher.store.marker.LayoutGate
+import org.drivine.cypher.store.marker.MarkerStatements
+import org.drivine.cypher.store.marker.SchemaMarker
 import java.io.File
 import java.sql.DriverManager
 import java.sql.SQLException
@@ -15,7 +17,7 @@ import kotlin.test.assertTrue
 import org.junit.jupiter.api.assertThrows
 
 /**
- * A store that may hold a moment in a time zone by name refuses an earlier client's writes, which would write such a moment
+ * A store that may hold a moment in a time zone by name refuses an earlier client's updates, which would write such a moment
  * back with its zone lost, and keeps its reads (liberation-data/drivine-cypher-spec#255): a statement that writes and may make
  * one raises the store's floor first ([org.drivine.cypher.sql.CompiledCypher.raisesFloor]), and SQLite's floor is a trigger
  * that calls a function only a client of the write level registers.
@@ -67,6 +69,12 @@ class WriteFloorTest {
                 val refused = assertThrows<SQLException>(write) { old.createStatement().use { it.execute(write) } }
                 assertTrue(LayoutGate.SQLITE_FLOOR_REFUSAL in refused.message!!, "$write: ${refused.message}")
             }
+            // An insert that updates on a conflict is an update, refused as it is prepared, whether or not it would update: the
+            // schema marker's merge. The marker's read goes on.
+            val marker = MarkerStatements.of(ddl)
+            val merge = assertThrows<SQLException> { old.prepareStatement(marker.merge).close() }
+            assertTrue(LayoutGate.SQLITE_FLOOR_REFUSAL in merge.message!!, merge.message)
+            old.prepareStatement(marker.read(SchemaMarker.ITEMS)).use { s -> s.setString(1, "s"); s.executeQuery().use { assertTrue(!it.next()) } }
             // Its reads go on, and its inserts and deletes, which lose no zone: drivine4j's stamp of the store as it opens one,
             // an insert that inserts nothing, among them.
             assertEquals(3, old.createStatement().use { s -> s.executeQuery("SELECT count(*) FROM ${ddl.nodes}").use { it.next(); it.getInt(1) } })

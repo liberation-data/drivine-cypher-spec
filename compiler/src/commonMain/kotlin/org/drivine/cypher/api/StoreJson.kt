@@ -59,7 +59,7 @@ import org.drivine.schema.made
  *     `writesTransaction`; and `refusals`, the store's two refusals by their words, `version` and `migrating`, each its
  *     `sqlState` on Postgres and its `errorCode` and the codes it is `wrappedBy` on Oracle; on SQLite, `gate` too:
  *     `declaration`, `{"writes", "function"}`, the write level and the host function that declares it, and `refusals`,
- *     `version` alone, by the `message` SQLite refuses an earlier client's write with (#255);
+ *     `version` alone, by the `message` SQLite refuses an earlier client's update with (#255);
  *   - `stamp`, [StoreStampStatements.of] the store: `prepare`, `assignIfAbsent`, `readStamps`, `foreignNodes`,
  *     `restampLayout`, `layoutObjects` and `constraint`, the statements that make the stamp's uniqueness constraint after
  *     `prepare`, each null where the store has none;

@@ -187,7 +187,7 @@ class StoreJsonTest {
         )
         // Not yet one of the session's statements: until a gate reads it, a session that may not call DBMS_SESSION isn't refused for it.
         assertTrue(oracle["declaration"]!!["statement"]!!.textValue() !in OracleSession.STATEMENTS, "on $target")
-        // SQLite's write floor: its level is a function the host registers, and an earlier client's write is refused as SQLite prepares it (#255).
+        // SQLite's write floor: its level is a function the host registers, and an earlier client's update is refused as SQLite prepares it (#255).
         assertEquals(
             "{\"declaration\":{\"writes\":1,\"function\":\"drivine_writes_1\"},\"refusals\":{\"version\":{\"message\":\"no such function: drivine_writes_\"}}}",
             CypherJson.writeValueAsString(answer("{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\"}}")["gate"]!!),

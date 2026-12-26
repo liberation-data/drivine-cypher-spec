@@ -112,7 +112,7 @@ object SqliteFunctions {
     /**
      * The write level this module's hosts write at, [org.drivine.cypher.store.marker.LayoutGate.WRITES]: a function each
      * registers and no older one does. A store's write floor ([org.drivine.cypher.store.ddl.SqliteDdl.raiseFloor]) calls it in a
-     * trigger on every write, so a client that doesn't register it fails the write as SQLite prepares it ("no such function"),
+     * trigger on every update, so a client that doesn't register it fails the update as SQLite prepares it ("no such function"),
      * and its reads go on (liberation-data/drivine-cypher-spec#255).
      */
     const val WRITES_FUNCTION = "drivine_writes_1"

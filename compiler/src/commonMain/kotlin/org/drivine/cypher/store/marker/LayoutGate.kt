@@ -106,12 +106,12 @@ object LayoutGate {
     fun refusals(ddl: StoreDdl): Map<String, Map<String, Any>>? = when (ddl) {
         is PostgresDdl -> Refusal.entries.associate { it.word to mapOf("sqlState" to it.postgres) }
         is OracleDdl -> Refusal.entries.associate { it.word to mapOf("errorCode" to it.oracle, "wrappedBy" to listOf(ORACLE_WRAPPED)) }
-        // SQLite's write floor refuses an earlier client's write as SQLite prepares it: a function the client hasn't (#255).
+        // SQLite's write floor refuses an earlier client's update as SQLite prepares it: a function the client hasn't (#255).
         is org.drivine.cypher.store.ddl.SqliteDdl -> mapOf(Refusal.VERSION.word to mapOf("message" to SQLITE_FLOOR_REFUSAL))
         else -> null
     }
 
-    /** What SQLite's error says, as it prepares a write to a store whose write floor a client is below: see [refusals] (#255). */
+    /** What SQLite's error says, as it prepares an update of a store whose write floor a client is below: see [refusals] (#255). */
     const val SQLITE_FLOOR_REFUSAL = "no such function: drivine_writes_"
 
     /** What a library of [ddl]'s store declares, as `storeStatements` gives it: null on a store with no gate. */

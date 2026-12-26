@@ -2022,7 +2022,7 @@ cases:
         result: null
 
   - name: "drivine_writes_1"
-    description: "drivine_writes_1() is 1, the write level a host of this module writes at (LayoutGate.WRITES): a moment in a time zone by name, which an earlier client would write back at its offset with its zone lost. A store's write floor (store.yaml's SQLite raiseFloor) calls it in a trigger on each write, so a client that doesn't register it is refused its writes as SQLite prepares them, and keeps its reads (liberation-data/drivine-cypher-spec#255). No compiled statement calls it, so its case pairs no store case."
+    description: "drivine_writes_1() is 1, the write level a host of this module writes at (LayoutGate.WRITES): a moment in a time zone by name, which an earlier client would write back at its offset with its zone lost. A store's write floor (store.yaml's SQLite raiseFloor) calls it in a trigger on each update of the node and the relationship tables, so a client that doesn't register it is refused its updates (an insert that updates on a conflict among them) as SQLite prepares them, and keeps its reads, inserts and deletes (liberation-data/drivine-cypher-spec#255). No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_writes_1"

@@ -99,7 +99,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * write a moment in a time zone by name, which an earlier client would write back with its zone lost (#255): the floor's
      * table and row, and a trigger on each update of the node and the relationship tables that calls
      * [org.drivine.cypher.store.SqliteFunctions.WRITES_FUNCTION], which an earlier client hasn't, so its updates fail as SQLite
-     * prepares them ("no such function"), and its reads, inserts and deletes, which lose no zone, go on. Each is safe to run again; a library runs them once for each
+     * prepares them ("no such function"), an insert that updates on a conflict among them (the schema marker's `merge`), and its reads, inserts and deletes, which lose no zone, go on. Each is safe to run again; a library runs them once for each
      * store in each process. Made only as a store first may hold such a moment, so a store that never does is as it was, its
      * `made` and its read-only opens too.
      */
