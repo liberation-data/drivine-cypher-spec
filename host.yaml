@@ -1891,10 +1891,90 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_text"
+    description: "drivine_text(operation, text, ...) is SQLite's own length, substr and replace of a text, by its code points, as SQLite gives them, but past a NUL (U+0000), where SQLite's own stop, and Neo4j reads a NUL as any other character: length(text); substr(text, start) and substr(text, start, length), start from 1, from the end where negative, length to the start where negative, as SQLite's substr reads them; replace(text, search, replacement), the text as it is where search is empty. Null where the text or an argument is null. Compiled size(), substring(), left(), right() and replace() call it where a text holds a NUL, and SQLite's own where none does (liberation-data/drivine-cypher-spec#927)."
+    pairs:
+      queries.yaml: ["The empty text made", "A text past 4000 bytes"]
+    steps:
+      - function: "drivine_text"
+        args: ["length", "a\u0000b"]
+        result: 3
+      - function: "drivine_text"
+        args: ["length", "\u0000"]
+        result: 1
+      - note: "A text with no NUL counts as SQLite's own length does."
+        function: "drivine_text"
+        args: ["length", "abc"]
+        result: 3
+      - note: "A code point past U+FFFF is one."
+        function: "drivine_text"
+        args: ["length", "a😀b"]
+        result: 3
+      - function: "drivine_text"
+        args: ["length", ""]
+        result: 0
+      - note: "substr from 1, as SQLite's: the second character on."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 2]
+        result: "\u0000b"
+      - function: "drivine_text"
+        args: ["substr", "a\u0000b", 2, 1]
+        result: "\u0000"
+      - function: "drivine_text"
+        args: ["substr", "a\u0000b", 1, 2]
+        result: "a\u0000"
+      - note: "A negative start counts from the end, as right() reads it."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", -2]
+        result: "\u0000b"
+      - note: "A start past the text gives the empty text."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 5]
+        result: ""
+      - note: "A start of 0 takes one character fewer, as SQLite's substr does."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 0, 2]
+        result: "a"
+      - note: "A negative length takes the characters before the start."
+        function: "drivine_text"
+        args: ["substr", "a\u0000b", 3, -2]
+        result: "a\u0000"
+      - function: "drivine_text"
+        args: ["substr", "a😀\u0000b", 2, 2]
+        result: "😀\u0000"
+      - note: "Each NUL replaced, as any other character."
+        function: "drivine_text"
+        args: ["replace", "a\u0000b\u0000", "\u0000", "X"]
+        result: "aXbX"
+      - function: "drivine_text"
+        args: ["replace", "a\u0000b", "a\u0000", "Y"]
+        result: "Yb"
+      - function: "drivine_text"
+        args: ["replace", "ab", "a", "\u0000"]
+        result: "\u0000b"
+      - note: "What to replace being the empty text, the text as it is, as SQLite's REPLACE."
+        function: "drivine_text"
+        args: ["replace", "a\u0000b", "", "X"]
+        result: "a\u0000b"
+      - note: "Null of a null."
+        function: "drivine_text"
+        args: ["length", null]
+        result: null
+      - function: "drivine_text"
+        args: ["substr", "ab", null]
+        result: null
+      - function: "drivine_text"
+        args: ["replace", "ab", "a", null]
+        result: null
+      - note: "An operation it doesn't take fails, as the other functions fail."
+        function: "drivine_text"
+        args: ["upper", "ab"]
+        error: "drivine_text takes length, substr or replace, not upper."
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 13
+        result: 14

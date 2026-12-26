@@ -517,7 +517,7 @@ table:
     - form: "size(n.tags) = $c"
       parameters: {"c": 1}
       rows: [["p2"], ["p1", "p4"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["cbf5a1a41ed93ebf", "fffda3486586a01d", "0ca50a07e2168bc1", "2c4c6c9a2c66d42c"], "oracle": ["241a72e3de80ad61", "a0623a3e05b02670", "31f5c4bb0ab681de", "e198b42087424241"], "sqlite": ["22ad0999209952b2", "9aa87e03ab996cc3", "dbfa146b0bb2c221", "a25874e2c2353e89"]}
+      digests: {"postgres": ["cbf5a1a41ed93ebf", "fffda3486586a01d", "0ca50a07e2168bc1", "2c4c6c9a2c66d42c"], "oracle": ["241a72e3de80ad61", "a0623a3e05b02670", "31f5c4bb0ab681de", "e198b42087424241"], "sqlite": ["4b7e4cf52cc467a3", "4f09f9c530ab2372", "58f9a38d075e913b", "14666449c78beec2"]}
     - form: "floor(n.age / 7) = $f"
       parameters: {"f": 5}
       rows: [["p1", "p3"], ["p2"], ["p1", "p3", "p5"], ["p1", "p3"]]
@@ -576,7 +576,7 @@ table:
     - form: "size(n.bio) = $c"
       parameters: {"c": 2101}
       rows: [["p2"], ["p1"], ["p2", "p5"], ["p2"]]
-      digests: {"postgres": ["7dab33d364b33f45", "3500fbcd47bf498d", "7e65440c3828e17b", "558bc1c91440764f"], "oracle": ["2b21976f141efae9", "4c3ab9b896f9aeb4", "b5848a7545bb1a57", "2cba00343017122c"], "sqlite": ["97d0cbebba42d669", "3e7c3cad26aeb470", "8fee7c8e09131aa1", "785bb2c22b0ae0da"]}
+      digests: {"postgres": ["7dab33d364b33f45", "3500fbcd47bf498d", "7e65440c3828e17b", "558bc1c91440764f"], "oracle": ["2b21976f141efae9", "4c3ab9b896f9aeb4", "b5848a7545bb1a57", "2cba00343017122c"], "sqlite": ["30e98c5e8d5f0abe", "b17f7cb012a570b3", "d980a95f697a4382", "f2f3a5aa158fbf5a"]}
     - form: "n.bio ENDS WITH $s"
       parameters: {"s": "éz"}
       rows: [["p2"], ["p1"], ["p2", "p5"], ["p2"]]
