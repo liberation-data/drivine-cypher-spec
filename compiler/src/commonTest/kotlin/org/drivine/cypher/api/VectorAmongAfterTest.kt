@@ -96,7 +96,7 @@ class VectorAmongAfterTest {
         SearchStore.SQLITE to """
             |/* drivine:json */
             |WITH members AS MATERIALIZED (
-            |    SELECT c.nid, COALESCE(c.props ->> '${'$'}."id".v', (CASE json_type(c.props, '${'$'}."id"') WHEN 'text' THEN c.props ->> '${'$'}."id"' WHEN 'null' THEN NULL ELSE c.props -> '${'$'}."id"' END)) AS id, c.props, g.pos
+            |    SELECT c.nid, COALESCE(c.props ->> '${'$'}."id".v', (CASE json_type(c.props, '${'$'}."id"') WHEN 'text' THEN c.props ->> '${'$'}."id"' WHEN 'null' THEN NULL ELSE c.props -> '${'$'}."id"' END)) || COALESCE(char(91) || ((c.props -> '${'$'}."id"') ->> '${'$'}.z') || char(93), char()) AS id, c.props, g.pos
             |    FROM g_node c
             |    JOIN (
             |        SELECT COALESCE(v.value ->> '${'$'}."${'$'}t"', CASE json_type(v.value, '${'$'}') WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE json_type(v.value, '${'$'}') END) AS id_class, COALESCE(v.value ->> '${'$'}.s', v.value ->> '${'$'}.v', v.value ->> '${'$'}') AS id_key, v.key AS pos FROM json_each(${'$'}_cy_vec1) v

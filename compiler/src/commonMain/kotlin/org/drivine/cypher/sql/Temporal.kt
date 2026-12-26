@@ -68,6 +68,18 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
         /** The offset a zoned text ends with. */
         const val OFFSET = "(Z|[+-][0-9]{2}:?[0-9]{2})$"
 
+        /**
+         * [OFFSET] on a store that holds a moment in a time zone by name: the offset, its group 1, and after it the zone a moment
+         * is in, where it is in one, `[Europe/Stockholm]`, its group 2 (liberation-data/drivine-cypher-spec#255).
+         */
+        const val ZONED_OFFSET = "(Z|[+-][0-9]{2}:?[0-9]{2})(\\x5B[A-Za-z0-9_/+-]+\\x5D)?$"
+
+        /** [DATE_TIME]'s pattern on a store that holds a moment in a time zone by name: with the zone after its offset, where it has one (#255). */
+        val ZONED_DATE_TIME: String = DATE_TIME.pattern.removeSuffix("$") + "(\\x5B[A-Za-z0-9_/+-]+\\x5D)?$"
+
+        /** The time zone by name a moment's canonical text ends with, `[Europe/Stockholm]`: its id, group 1. */
+        val ZONE_REGEX = Regex("\\[([A-Za-z0-9_/+-]+)\\]$")
+
         /** [OFFSET], compiled once. */
         val OFFSET_REGEX = Regex(OFFSET)
 

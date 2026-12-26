@@ -552,7 +552,12 @@ abstract class SqlCypherCompiler(
             is SchemaDdlResult.Refused -> throw CompilerException(ddl.message)
             else -> throw CompilerException(SCHEMA_COMMAND)
         }
-        return compile(CypherReader.read(cypher), parameters)
+        return try {
+            compile(CypherReader.read(cypher), parameters)
+        } catch (e: Temporals.UnsupportedZone) {
+            // A time zone by name where the store or the operation doesn't take one yet (#255).
+            throw CompilerException("The time zone '${e.zone}' is Cypher, and is not compiled to SQL yet.", e)
+        }
     }
 
     /**
@@ -847,6 +852,8 @@ abstract class SqlCypherCompiler(
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
+        // A moment in a time zone by name given, on a store that holds none yet, which would keep its offset and lose its zone (#255).
+        if (!temporalSql.zonesHeld) parameters.values.firstNotNullOfOrNull(::zoneGiven)?.let { unsupported("The time zone '$it'") }
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
@@ -1319,14 +1326,37 @@ abstract class SqlCypherCompiler(
     /** The text `v` of the JSON [json], a temporal value's tag. */
     protected abstract fun tagText(json: String): String
 
+    /**
+     * The text `v` of the JSON [json], a tag in flight, which has no key `s`: its whole text, a moment's zone by name in it, as a
+     * tag in flight holds it, where a tag with its key holds the zone apart, as `z` ([tagText] reads both). Read as [tagText] is
+     * on a store that holds no zone (#255).
+     */
+    protected open fun inFlightText(json: String): String = tagText(json)
+
     /** The sort key `s` of the JSON [json], a temporal value's tag: null where it has none, a duration's. */
     protected abstract fun tagKey(json: String): String
 
     /** A tag of the JSON values [entries], in their order: the store's object of them, as [jsonObject] writes one by default. */
     protected open fun tagObject(entries: List<Pair<String, String>>): String = jsonObject(entries)
 
+    /**
+     * The tag [tag] with the time zone by name [zone], a SQL text, as its `z`, after its other keys: [tag] as it is where
+     * [zone] is null, so a moment in no zone is tagged as it always was (#255).
+     */
+    protected open fun withZone(tag: String, zone: String): String = tag
+
+
     /** A SQL text as a literal, of the store's type of text. */
     protected open fun textLiteralOf(text: String) = "'${text.replace("'", "''")}'"
+
+    /** The time zone by name of a moment [value] holds, at any depth of its lists and maps, as a parameter gives it: null where none is (#255). */
+    private fun zoneGiven(value: Any?): String? = when (value) {
+        null -> null
+        is Map<*, *> -> value.values.firstNotNullOfOrNull(::zoneGiven)
+        is List<*> -> value.firstNotNullOfOrNull(::zoneGiven)
+        is Array<*> -> value.firstNotNullOfOrNull(::zoneGiven)
+        else -> runCatching { CypherJson.temporalTag(value) }.getOrNull()?.let { it[ValueLayout.ZONE]?.textValue() }
+    }
 
     /**
      * The tag of the temporal value of [kind] whose canonical text the SQL [text] gives, worked out as the statement runs: its
@@ -1335,9 +1365,12 @@ abstract class SqlCypherCompiler(
     protected fun tagged(kind: Temporal, text: String): Value.Json {
         val key = temporals.sortKey(text, kind)
         val sql = shared(text) { (t) ->
-            val entries = listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(t)) +
-                listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) })
-            "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+            fun entries(v: String) = tagObject(
+                listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(v)) +
+                    listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) }),
+            )
+            val tag = if (kind == Temporal.DATE_TIME && temporals.mayBeZoned(text)) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
+            "CASE WHEN $t IS NOT NULL THEN $tag END"
         }
         val inflight = shared(text) { (t) ->
             "CASE WHEN $t IS NOT NULL THEN ${tagObject(listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(t)))} END"
@@ -1357,11 +1390,11 @@ abstract class SqlCypherCompiler(
      */
     protected fun completed(json: String): String = shared(json) { (j) ->
         "CASE WHEN ${tagKind(j)} IS NOT NULL AND ${tagKind(j)} <> '${Temporal.DURATION.function}' AND ${tagKey(j)} IS NULL " +
-            "THEN ${taggedOf(tagKind(j), tagText(j))} ELSE $j END"
+            "THEN ${taggedOf(tagKind(j), inFlightText(j))} ELSE $j END"
     }
 
     /** The sort key of the JSON [json], a tag that may be in flight: its key `s`, or where it has none, the key of its text. */
-    protected fun keyOf(json: String): String = "COALESCE(${tagKey(json)}, ${temporals.sortKeyOf(tagText(json), tagKind(json), compared = true)})"
+    protected fun keyOf(json: String): String = "COALESCE(${tagKey(json)}, ${temporals.sortKeyOf(inFlightText(json), tagKind(json), compared = true)})"
 
     /** [value] in flight, where the statement works it out as it runs (see [Value.Json.inflight]); else [value]. */
     protected fun inFlight(value: Value.Json): Value.Json = value.inflight?.let { value.copy(sql = it, inflight = null) } ?: value
@@ -1377,8 +1410,15 @@ abstract class SqlCypherCompiler(
      * statement runs: as [tagged], of a kind the statement doesn't know. Null where [text] is.
      */
     protected fun taggedOf(kind: String, text: String): String = shared(kind, text) { (k, t) ->
-        val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(t), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
-        "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+        if (!temporalSql.zonesHeld) {
+            val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(t), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
+            return@shared "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+        }
+        // A moment in a time zone by name holds its text without it, and the zone as its `z` (#255).
+        val datetime = "$k = '${Temporal.DATE_TIME.function}'"
+        val v = "CASE WHEN $datetime THEN ${temporals.unzoned(t)} ELSE $t END"
+        val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(v), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
+        "CASE WHEN $t IS NOT NULL THEN ${withZone(tagObject(entries), "CASE WHEN $datetime THEN ${temporals.zoneOf(t)} END")} END"
     }
 
     /** The tag of the canonical text [canonical] of [kind], a value the statement writes, worked out here. */
@@ -10647,6 +10687,9 @@ abstract class SqlCypherCompiler(
                 } catch (e: IsoTemporalText.OffsetWithSeconds) {
                     // And one in a form the extended form doesn't write it in, `+020559` (#737).
                     unsupported("The offset with seconds '${e.offset}'")
+                } catch (e: Temporals.Companion.ZoneOffsetOfSeconds) {
+                    // A moment in a zone by name at its local mean time, an offset of seconds, which no store's text holds yet (#255).
+                    unsupported("A moment in the time zone '${e.zone}' at an offset of seconds, its local mean time,")
                 } catch (e: NumberFormatException) {
                     throw CompilerException("'${written.value}' is no ${function.name}.", e)
                 } catch (e: IllegalArgumentException) {
@@ -10654,6 +10697,8 @@ abstract class SqlCypherCompiler(
                     throw CompilerException("'${written.value}' is no ${function.name}: ${e.message}", e)
                 }
                 if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
+                // A moment in a zone by name, on a store that holds none yet (#255).
+                Temporal.ZONE_REGEX.find(canonical)?.let { if (!temporalSql.zonesHeld) unsupported("The time zone '${it.groupValues[1]}'") }
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {
@@ -10694,7 +10739,7 @@ abstract class SqlCypherCompiler(
                 val zoneWritten = written.entries.firstOrNull { it.first == "timezone" }?.second
                 val zoneGiven = zoneWritten?.takeIf { it is Expression.Literal || it is Expression.Parameter }?.let { given(it) } as? String
                 val zoneJson = fields["timezone"]?.let { comparable(json(it)) }
-                val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { text(it) }
+                val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { zoneText(it) }
                 val guard = zoneGuard(function, zoneWritten, zoneJson)
                 if (fields.keys.any { it in Temporals.CALENDAR_FIELDS }) {
                     val date = calendarDate(function, written)
@@ -11042,7 +11087,7 @@ abstract class SqlCypherCompiler(
                     value == Expression.Literal(null) -> throw CompilerException("$name() takes a time zone, not null.")
                     value is Expression.Literal -> (value.value as? String)?.let { zone(it) } ?: throw CompilerException("$name() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(value.value)}.")
                     value is Expression.Parameter && given(value) is String -> zone(given(value) as String)
-                    else -> text(zoneJson!!)
+                    else -> zoneText(zoneJson!!)
                 }
             }
             val guard = zoneGuard(function, zoneRead, zoneJson)
@@ -11138,7 +11183,7 @@ abstract class SqlCypherCompiler(
          */
         private fun zone(zone: String): String {
             val id = offset(zone)
-            if (!Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
+            if (!id.startsWith("[") && !Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
             return "'$id'"
         }
 
@@ -11150,11 +11195,28 @@ abstract class SqlCypherCompiler(
         private fun offset(zone: String): String {
             val id = CommonTime.offsetId(zone)
             if (id == null) {
+                // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
+                // functions read a zone by name by (#255).
+                org.drivine.cypher.time.CommonZones.id(zone)?.let { region ->
+                    if (temporalSql.zonesHeld) return "[$region]"
+                    unsupported("The time zone '$zone'")
+                }
+                // A name ZoneId.of reads by its prefix (`UT`, `UTC+01:00`), which the database's ids don't hold: Neo4j reads some
+                // (`[UT]`, `{timezone: 'UTC+01:00'}`) and fails others (`GMT+2`, `UT+1`), so it is refused as not compiled (#255, #968).
                 if (CommonTime.isRegion(zone)) unsupported("The time zone '$zone'")
                 throw CompilerException("'$zone' is no time zone.")
             }
             if (id.count { it == ':' } == 2) unsupported("The offset with seconds '$zone'")
             return id
+        }
+
+        /**
+         * The text of the time zone the JSON [zone], an expression's, gives. On a store that holds a zone by name, the value made
+         * reads it before [zoneGuard] tests it, and failed parsing that value where it is no offset: it fails here, as the guard
+         * fails it, naming the zone (#255).
+         */
+        private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
+            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.OFFSET}")))} THEN $z ELSE ${textFailure(ZONE_NOT_COMPILED, z)} END"
         }
 
         /**

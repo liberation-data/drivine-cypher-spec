@@ -543,7 +543,8 @@ object VectorSearch {
     private fun sqliteAmong(ddl: SqliteDdl, request: VectorRequest, among: VectorAmong, scope: SearchParameters): String {
         val key = stored(request.property)
         val idKey = stored(among.idProperty)
-        val id = IdSql.keyText(Store.SQLITE, "c", idKey)
+        // A datetime id in a zone by name is reported with its zone, as it was given (#255).
+        val id = IdSql.zonedKeyText("c", idKey)
         val after = among.neighbours == AmongNeighbours.After
         val ids = scope.bound(among.ids)
         val has = listOf(

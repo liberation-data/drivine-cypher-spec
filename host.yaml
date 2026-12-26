@@ -1485,6 +1485,13 @@ cases:
       - function: "drivine_temporal"
         args: ["duration", "days", "5"]
         error: "drivine_temporal('duration', …) takes a number of days."
+      - note: "key(text, kind): the sort key s of a moment's canonical text, as Temporals.key works it out, the zone by name after it (#255): SQLite keys a moment so, as its inline SQL, written out at each read inside an aggregate, grew too long."
+        function: "drivine_temporal"
+        args: ["key", "2020-06-01T12:00:00+02:00", "DATE_TIME"]
+        result: "10000020200601100000000000000072000"
+      - function: "drivine_temporal"
+        args: ["key", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "DATE_TIME"]
+        result: "10000020200601100000000000000072000 Europe/Stockholm"
 
   - name: "drivine_trunc"
     description: "drivine_trunc(number) cuts the number's fraction off, as Postgres's and Oracle's TRUNC do, and gives a whole number where one holds it, where SQLite's own trunc gives a float, which JSON writes 2.0. A float within two units of its last place of a whole number is that whole number: SQLite works out a fraction of a second in binary, which misses it by that much (33.001 seconds times a million is 33000999.999999996, and those microseconds are 33001000). A float past a whole number's range, an infinity among them, is the float. Null of null."
@@ -1580,9 +1587,9 @@ cases:
         result: null
 
   - name: "drivine_temporal_arithmetic"
-    description: "drivine_temporal_arithmetic(operator, x, y) is Cypher's x + y, x - y, x * y or x / y where either is the tag of a temporal value read from the store, of a kind the statement doesn't know, or is a duration the statement scales by a number (#262), or two durations it adds or takes one from the other (#275): the tag the arithmetic makes, as JSON text, as Postgres and Oracle work it out by the function they keep (drivine4j#418). A moment moved by a duration's months, then its days and time, a date taking the time in whole days; two durations added or taken away; a duration times or divided by a number as Neo4j works it out, times a whole number each part exactly, by a float or divided by any number in doubles (#254), NaN and the infinities among them, as Java scales doubles, a part past a Long or of NaN failing, NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 made it 0 (host version 12, liberation-data/drivine-cypher-spec#899), and by an integer zero failing as Neo4j fails a number divided by zero. A moment of a nanosecond past the microsecond, or one but a date moved by a duration of one, fails by name, as the inline SQL fails it (drivine4j#421). x and y are JSON texts, or SQL numbers; null where either is SQL's or JSON's null. A pair Cypher has no arithmetic of fails, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263)."
+    description: "drivine_temporal_arithmetic(operator, x, y) is Cypher's x + y, x - y, x * y or x / y where either is the tag of a temporal value read from the store, of a kind the statement doesn't know, or is a duration the statement scales by a number (#262), or two durations it adds or takes one from the other (#275): the tag the arithmetic makes, as JSON text, as Postgres and Oracle work it out by the function they keep (drivine4j#418). A moment moved by a duration's months, then its days and time, a date taking the time in whole days; two durations added or taken away; a duration times or divided by a number as Neo4j works it out, times a whole number each part exactly, by a float or divided by any number in doubles (#254), NaN and the infinities among them, as Java scales doubles, a part past a Long or of NaN failing, NaN as Neo4j 2026.11.0 fails it, where 2026.10.1 made it 0 (host version 12, liberation-data/drivine-cypher-spec#899), and by an integer zero failing as Neo4j fails a number divided by zero. A moment of a nanosecond past the microsecond, or one but a date moved by a duration of one, fails by name, as the inline SQL fails it (drivine4j#421). x and y are JSON texts, or SQL numbers; null where either is SQL's or JSON's null. A pair Cypher has no arithmetic of fails, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263). A moment in a time zone by name is moved as Neo4j moves one, the months and the days on its wall clock, each resolved in the zone, and the time on its instant, and keeps its zone (liberation-data/drivine-cypher-spec#255)."
     pairs:
-      temporal.yaml: ["Adding durations", "Arithmetic on temporal values read from the store", "A duration divided, and its seconds written", "A nanosecond past the microsecond"]
+      temporal.yaml: ["Adding durations", "Arithmetic on temporal values read from the store", "A duration divided, and its seconds written", "A nanosecond past the microsecond", "Arithmetic and truncation of a moment in a zone across a change of its clocks"]
     steps:
       - function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"date","v":"2024-01-31","s":"10000020240131"}', '{"$t":"duration","v":"P1M"}']
@@ -1700,6 +1707,13 @@ cases:
         function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"duration","v":"PT0.000000001S"}']
         result: '{"$t":"date","v":"2024-01-01","s":"10000020240101"}'
+      - note: "A moment in a time zone by name, stored with its zone as z or in flight with it after its text, is moved in its zone (#255): a day on its wall clock, across the change of the clocks, keeps the time of day; 24 hours on its instant don't."
+        function: "drivine_temporal_arithmetic"
+        args: ['+', '{"$t":"datetime","v":"2020-03-28T12:00:00+01:00","s":"10000020200328110000000000000068400 Europe/Stockholm","z":"Europe/Stockholm"}', '{"$t":"duration","v":"P1D"}']
+        result: '{"$t":"datetime","v":"2020-03-29T12:00:00+02:00","s":"10000020200329100000000000000072000 Europe/Stockholm","z":"Europe/Stockholm"}'
+      - function: "drivine_temporal_arithmetic"
+        args: ['+', '{"$t":"datetime","v":"2020-03-28T12:00:00+01:00[Europe/Stockholm]"}', '{"$t":"duration","v":"PT24H"}']
+        result: '{"$t":"datetime","v":"2020-03-29T13:00:00+02:00","s":"10000020200329110000000000000072000 Europe/Stockholm","z":"Europe/Stockholm"}'
 
   - name: "drivine_lower"
     description: "drivine_lower(text) is a text lowered as Java's toLowerCase(Locale.ROOT) lowers it, which is what Neo4j's toLower() gives (each step's result was measured on Neo4j 2026.10.1), and how drivine_fts_words lowers a node's words. Null of null. Compiled toLower() calls it, a full-text search without an FTS5 index lowers each node's text by it, and a uniqueness constraint's sample lowers keys by it. The module's HostFunctions.lower gives it, and each library registers that, not its own language's lowering, so a search scores alike with the index and without it on every host (liberation-data/drivine-cypher-spec#916)."
@@ -1890,10 +1904,127 @@ cases:
         args: [null]
         result: null
 
+  - name: "drivine_zone"
+    description: "drivine_zone(operation, …) reads a time zone by name as Neo4j does, of the IANA database Neo4j's JVM holds (2026e, the module's ZoneTables; liberation-data/drivine-cypher-spec#255). id(name) is the zone's id as the database writes it, read in any case, a link its own id, null where it holds none. offset(zone, utc) is the zone's offset in seconds at the moment whose UTC wall clock is the timestamp. utc(zone, local, preferred) is the UTC wall clock of the moment whose wall clock in the zone is local, as java.time's ZonedDateTime.ofLocal resolves it, which Neo4j makes and moves a zoned moment by: of a wall clock the zone repeats, preferred, an offset in seconds, where it has it, else the earlier moment; of one it skips, the wall clock read at the offset before the change, so it comes out moved forward by the gap; a preferred offset it can't have is passed over. check(zone, local, offset) is the offset where the wall clock has it in the zone, and fails otherwise, as Neo4j fails a text that writes an offset the zone doesn't have then (22003). at(text, hint) is the canonical text of a moment's text in a zone, resolved as a literal's is, at the offset hint where the zone has it then; in(text, zone) the same instant in another zone; between(from, to, unit) the duration from a moment in a zone, counted on its wall clock, whole or by months, days or seconds. Null where an argument but preferred, hint and unit is null; a zone the database doesn't hold fails, naming it."
+    pairs:
+      temporal.yaml: ["A moment in a time zone by name", "A local moment a zone skips or repeats", "Arithmetic and truncation of a moment in a zone across a change of its clocks"]
+    steps:
+      - function: "drivine_zone"
+        args: ["id", "europe/stockholm"]
+        result: "Europe/Stockholm"
+      - function: "drivine_zone"
+        args: ["id", "US/Eastern"]
+        result: "US/Eastern"
+      - function: "drivine_zone"
+        args: ["id", "Mars/Olympus"]
+        result: null
+      - note: "An offset written as a zone's name is no zone: Neo4j refuses [GMT+2]."
+        function: "drivine_zone"
+        args: ["id", "GMT+2"]
+        result: null
+      - function: "drivine_zone"
+        args: ["offset", "Europe/Stockholm", "2020-06-01 10:00:00"]
+        result: 7200
+      - note: "Local mean time before standard time, an offset of seconds; and the yearly rules far ahead."
+        function: "drivine_zone"
+        args: ["offset", "Europe/Stockholm", "1800-07-01 11:06:32"]
+        result: 3208
+      - function: "drivine_zone"
+        args: ["offset", "Europe/Stockholm", "2500-07-01 10:00:00"]
+        result: 7200
+      - function: "drivine_zone"
+        args: ["offset", "America/New_York", "9999-12-31 12:00:00"]
+        result: -18000
+      - note: "The change in spring, 2020-03-29 01:00 UTC: the second before it and the second of it."
+        function: "drivine_zone"
+        args: ["offset", "Europe/Stockholm", "2020-03-29 00:59:59"]
+        result: 3600
+      - function: "drivine_zone"
+        args: ["offset", "Europe/Stockholm", "2020-03-29 01:00:00"]
+        result: 7200
+      - function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", "2020-06-01 12:00:00", null]
+        result: "2020-06-01T10:00:00.000000"
+      - note: "02:30 is skipped: read at +01:00, the offset before the change, so the moment is 03:30 at +02:00."
+        function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", "2020-03-29 02:30:00", null]
+        result: "2020-03-29T01:30:00.000000"
+      - note: "02:30 is repeated in autumn: the earlier moment, at +02:00, unless the later offset is given."
+        function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", "2020-10-25 02:30:00", null]
+        result: "2020-10-25T00:30:00.000000"
+      - function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", "2020-10-25 02:30:00", 3600]
+        result: "2020-10-25T01:30:00.000000"
+      - function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", "2020-06-01 12:00:00", 7200]
+        result: "2020-06-01T10:00:00.000000"
+      - note: "A preferred offset the wall clock can't have is passed over, as a moment moved by a day keeps its offset only where it can: 03:30 of the day the clocks go forward, preferring the +01:00 of the day before, is at +02:00."
+        function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", "2020-03-29 03:30:00", 3600]
+        result: "2020-03-29T01:30:00.000000"
+      - note: "check gives an offset the wall clock has in the zone, and fails one it can't have, as Neo4j fails datetime('2020-06-01T12:00+05:00[Europe/Stockholm]')."
+        function: "drivine_zone"
+        args: ["check", "Europe/Stockholm", "2020-10-25 02:30:00", 3600]
+        result: 3600
+      - function: "drivine_zone"
+        args: ["check", "Europe/Stockholm", "2020-06-01 12:00:00", 18000]
+        error: "The offset +05:00 is none the time zone Europe/Stockholm has at that moment, as in Neo4j (22003, numeric value out of range)."
+      - note: "at(text, hint): the canonical text of a wall clock in a zone, as a literal's is worked out: the earlier moment of an hour repeated, one skipped moved forward, and with a hint, the offset kept where the zone has it."
+        function: "drivine_zone"
+        args: ["at", "2020-06-01T12:00:00.000000[Europe/Stockholm]"]
+        result: "2020-06-01T12:00:00+02:00[Europe/Stockholm]"
+      - function: "drivine_zone"
+        args: ["at", "2020-03-29T02:30:00.000000[Europe/Stockholm]"]
+        result: "2020-03-29T03:30:00+02:00[Europe/Stockholm]"
+      - function: "drivine_zone"
+        args: ["at", "2020-10-25T02:30:00.000000[Europe/Stockholm]"]
+        result: "2020-10-25T02:30:00+02:00[Europe/Stockholm]"
+      - function: "drivine_zone"
+        args: ["at", "2020-10-25T02:00:00.000000[Europe/Stockholm]", "+01:00"]
+        result: "2020-10-25T02:00:00+01:00[Europe/Stockholm]"
+      - note: "A hint the wall clock can't have is passed over."
+        function: "drivine_zone"
+        args: ["at", "2020-06-01T12:00:00.000000[Europe/Stockholm]", "+05:00"]
+        result: "2020-06-01T12:00:00+02:00[Europe/Stockholm]"
+      - note: "in(text, zone): the same instant in another zone, nanoseconds kept."
+        function: "drivine_zone"
+        args: ["in", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "America/New_York"]
+        result: "2020-06-01T06:00:00-04:00[America/New_York]"
+      - function: "drivine_zone"
+        args: ["in", "2020-06-01T10:00:00.123456789Z", "Europe/Stockholm"]
+        result: "2020-06-01T12:00:00.123456789+02:00[Europe/Stockholm]"
+      - note: "in(text, zone) keeps the instant where the zone repeats the wall clock: the later 01:30 in London."
+        function: "drivine_zone"
+        args: ["in", "2020-10-25T01:30:00Z", "Europe/London"]
+        result: "2020-10-25T01:30:00Z[Europe/London]"
+      - note: "between(from, to, unit): the duration on the first moment's wall clock in its zone, as Neo4j counts it across a change of the clocks."
+        function: "drivine_zone"
+        args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T12:00:00+02:00[Europe/Stockholm]", null]
+        result: "P1D"
+      - function: "drivine_zone"
+        args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T12:00:00+02:00[Europe/Stockholm]", "seconds"]
+        result: "PT23H"
+      - function: "drivine_zone"
+        args: ["between", "2020-03-28T12:00:00+01:00[Europe/Stockholm]", "2020-03-29T11:00:00+02:00[Europe/Stockholm]", "days"]
+        result: "PT0S"
+      - function: "drivine_zone"
+        args: ["between", "2020-06-01T12:00:00+02:00[Europe/Stockholm]", "2020-06-02T12:00:00-04:00[America/New_York]", null]
+        result: "P1DT6H"
+      - function: "drivine_zone"
+        args: ["offset", "Mars/Olympus", "2020-06-01 10:00:00"]
+        error: "'Mars/Olympus' is no time zone Drivine knows: the IANA database 2026e holds none of that id."
+      - function: "drivine_zone"
+        args: ["offset", null, "2020-06-01 10:00:00"]
+        result: null
+      - function: "drivine_zone"
+        args: ["utc", "Europe/Stockholm", null, null]
+        result: null
+
   - name: "drivine_host_version"
     description: "drivine_host_version() is the version of the drivine_ functions' contract, the forms of their arguments and results this file pins, as the compiler's SqliteFunctions.HOST_VERSION is. A library checks it once on each connection it registers the functions on, and fails where it is not the compiler's, or the function is missing: then the functions are not those the compiled SQL calls. No compiled statement calls it, so its case pairs no store case."
     pairs: {}
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 13
+        result: 14

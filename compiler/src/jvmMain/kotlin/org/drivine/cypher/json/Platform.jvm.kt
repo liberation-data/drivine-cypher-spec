@@ -22,7 +22,9 @@ actual fun platformTree(value: Any): JsonNode? = when (value) {
     is java.math.BigInteger -> BigIntegerNode(com.ionspin.kotlin.bignum.integer.BigInteger.parseString(value.toString()))
     is LocalDate, is LocalTime, is LocalDateTime, is OffsetTime, is Duration, is Period, is Instant -> TextNode(value.toString())
     is OffsetDateTime -> TextNode(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value))
-    is ZonedDateTime -> TextNode(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value))
+    // A moment in a time zone by name keeps the zone after its offset, as Neo4j writes it (`…+02:00[Europe/Stockholm]`, #255);
+    // one at an offset alone is written as an OffsetDateTime is.
+    is ZonedDateTime -> TextNode(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value) + if (value.zone is java.time.ZoneOffset) "" else "[${value.zone.id}]")
     is Date -> TextNode(DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(value.toInstant().atOffset(java.time.ZoneOffset.UTC)))
     is UUID -> TextNode(value.toString())
     else -> null

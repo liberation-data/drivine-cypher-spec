@@ -214,7 +214,7 @@ object SqliteCypherValues {
         node.isTextual -> node.textValue()!!
         node.isArray -> if (depth < LIST_TEXT_DEPTH) listText(node, depth + 1) else throw ListTextHeld("a list $LIST_TEXT_DEPTH deep")
         isNaN(node) -> "NaN"
-        ValueLayout.isTag(node) -> node[ValueLayout.TEXT]!!.textValue()!!
+        ValueLayout.isTag(node) -> ValueLayout.text(node as ObjectNode)
         node is ObjectNode -> if (depth < LIST_TEXT_DEPTH) mapText(node, depth + 1) else throw ListTextHeld("a map $LIST_TEXT_DEPTH deep")
         node.isBoolean -> node.booleanValue().toString()
         node.isIntegralNumber -> node.bigIntegerValue().toString()

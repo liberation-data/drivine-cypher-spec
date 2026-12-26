@@ -808,13 +808,16 @@ class CompilerRefusalTest {
     fun `a temporal map from another temporal value that Neo4j fails on is refused`() {
         // #508: such maps were refused as not compiled before. The spec's refusals hold the rest; it hasn't these.
         val refused = listOf(
-            // A zone by name in the constructor of the value given, which Postgres and Oracle gave as null and SQLite failed on.
+            // A zone by name in the constructor of the value given, which Postgres and Oracle gave as null and SQLite failed on,
+            // till SQLite took a zone by name (#255).
             "WITH datetime({year: 1984, month: 10, day: 11, hour: 12, timezone: 'Europe/Stockholm'}) AS other RETURN time({time: other})" to "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet.",
             "RETURN datetime({year: 1984, month: 10, day: 11, timezone: 'Europe/Stockholm'})" to "The time zone 'Europe/Stockholm' is Cypher, and is not compiled to SQL yet.",
         )
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            // SQLite holds a moment in a zone by name, so takes these (#255); Postgres and Oracle refuse them till they do.
             refused.forEach { (cypher, message) ->
-                assertEquals(message, assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher)
+                if (compiler is SqliteCypherCompiler) compiler.compile(cypher)
+                else assertEquals(message, assertThrows<CompilerException>("${compiler::class.simpleName}: $cypher") { compiler.compile(cypher) }.message, cypher)
             }
             // A day of the week or of the quarter alone, beside a value that gives the date, and a number an expression gives, are the store's to check.
             listOf(

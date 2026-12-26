@@ -93,6 +93,9 @@ object SqliteFunctions {
     const val TRUNC = "drivine_trunc"
     const val TO_CHAR = "drivine_to_char"
     const val TEMPORAL = "drivine_temporal"
+
+    /** A time zone by name: its id, its offset at an instant, and the instant of a wall clock in it ([org.drivine.cypher.host.time.HostZone]). */
+    const val ZONE = "drivine_zone"
     const val FLOAT_TEXT = "drivine_float_text"
     const val SORT_KEY = "drivine_sort_key"
     const val LIST_ORDER = "drivine_list_order"
@@ -130,7 +133,8 @@ object SqliteFunctions {
      * and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, where 2026.10.1
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
-     * own language's rules (liberation-data/drivine-cypher-spec#919).
+     * own language's rules (liberation-data/drivine-cypher-spec#919). 14 adds `drivine_zone`, a time zone by name as Neo4j's
+     * JVM reads it, of the IANA database it holds (liberation-data/drivine-cypher-spec#255).
      */
-    const val HOST_VERSION = 13
+    const val HOST_VERSION = 14
 }

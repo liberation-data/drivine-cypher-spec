@@ -3,6 +3,7 @@ package org.drivine.cypher.host
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.host.regex.JavaPatterns
 import org.drivine.cypher.host.time.HostTemporal
+import org.drivine.cypher.host.time.HostZone
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.JsonNodeFactory
 import org.drivine.cypher.number.DecimalRound
@@ -260,6 +261,9 @@ object HostFunctions {
      */
     val temporal = HostFunction(SqliteFunctions.TEMPORAL, -1, deterministic = true) { args, count, result -> HostTemporal.temporal(args, count, result) }
 
+    /** `drivine_zone(operation, …)`: a time zone by name, as Neo4j reads it (#255): see [HostZone.zone]. */
+    val zone = HostFunction(SqliteFunctions.ZONE, -1, deterministic = true) { args, count, result -> HostZone.zone(args, count, result) }
+
     /**
      * `drivine_trunc(number)`: the number's fraction cut off, a whole number where one holds it, as Postgres's and Oracle's
      * `TRUNC` give it, where SQLite's own `trunc` gives a float: see [HostTemporal.trunc].
@@ -323,6 +327,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, zone, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
     )
 }
