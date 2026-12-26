@@ -53,11 +53,11 @@ class KeyOfListTest {
     }
 
     @Test
-    fun `the identity a key of a value holding a node keeps beside it is read only of an object, on Oracle`() {
+    fun `a key of a value holding a node is read only of an object, on Oracle`() {
         // v is a list of one map holding n, or a map: its key's identity, which `v.a = n` compares, was the map's entry's.
+        // v holds n's token in its one text (liberation-data/drivine-cypher-spec#931): its key is read as any key is, and compared with n's token.
         val sql = oracle("MATCH (n:T) WITH n, CASE WHEN n.x THEN [{a: n}] ELSE {a: n} END AS v RETURN v.a = n", emptyMap())
-        val identity = Regex("""THEN \w+\.v2 ELSE (.*?) END FROM""").find(sql)?.groupValues?.get(1) ?: error("no identity read: $sql")
-        assertTrue(identity.startsWith("CASE WHEN JSON_VALUE(") && "'\$.type()') = 'object' THEN JSON_QUERY(" in identity, identity)
+        assertTrue("'\$n'" in sql && guard.containsMatchIn(sql), sql)
     }
 
     @Test

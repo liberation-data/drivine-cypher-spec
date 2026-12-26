@@ -11185,3 +11185,15 @@ cases:
         rows: [3.0, 5.0, 1.0, 2.0, 4.0]
       - cypher: "UNWIND [1.0, 2.0, 3.0, 4.0, 5.0] AS x RETURN x ORDER BY CASE x WHEN 2.0 THEN 1.0 / 0.0 WHEN 3.0 THEN -1.0 / 0.0 WHEN 4.0 THEN 0.0 / 0.0 ELSE -x END DESC"
         rows: [4.0, 2.0, 1.0, 5.0, 3.0]
+
+  - name: "A sum of slices of lists, unwound"
+    description: "Lists the statement knows are lists, sliced and put together with +, then unwound after tail() or reverse(), or measured: each node keeps its identity beside the ids, so a node and its id are two values. On Oracle each + of two such lists, and reverse() of one, is written as a list's alone: written for every kind a value may be, the sum of four slices read each inner sum some fifty times, and Oracle took over half an hour to plan the UNWIND of it over two nodes (liberation-data/drivine-cypher-spec#931)."
+    steps:
+      - cypher: "MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x RETURN count(DISTINCT x)"
+        only: [neo4j, sql]
+        rows: [5]
+      - cypher: "MATCH (n:Movie) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND reverse(l) AS x RETURN count(DISTINCT x)"
+        only: [neo4j, sql]
+        rows: [6]
+      - cypher: "MATCH (n:Movie) WITH collect(n) AS ns WITH ns[0..1] + ns[0..1] + ns[1..] + ns[1..] AS l RETURN size(l)"
+        rows: [6]

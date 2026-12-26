@@ -121,10 +121,12 @@ class EntityOfAnyTest {
     }
 
     @Test
-    fun `labels() and type() of an item unwound, or carried past a write, are refused`() {
-        // Neo4j reads each as the row has it: an accepted gap, refused, not answered otherwise.
-        assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) UNWIND [a, 1] AS x RETURN labels(x)"))
-        assertEquals("fails: labels() takes a node.", run("MATCH (a:P {k: 'a'}) WITH a, [a, 1] AS l SET a.z = 1 RETURN labels(l[0])"))
+    fun `labels() and type() of an item unwound, or carried past a write, read the row`() {
+        // An item unwound holds the node's token (liberation-data/drivine-cypher-spec#931): read as the row reads it, as Neo4j reads it,
+        // and failing at the number.
+        assertContains(run("MATCH (a:P {k: 'a'}) UNWIND [a, 1] AS x RETURN labels(x)"), "labels() takes a node, as in Neo4j, not a number")
+        // Carried past a write, the row holds it with the node's token, so it is read as before the write.
+        assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) WITH a, [a, 1] AS l SET a.z = 1 RETURN labels(l[0])"))
         assertEquals("[[\"P\"]]", run("MATCH (a:P {k: 'a'}) SET a.z = 1 WITH a, [a, 1] AS l RETURN labels(l[0])"))
     }
 

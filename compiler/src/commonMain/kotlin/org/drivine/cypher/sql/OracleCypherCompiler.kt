@@ -1134,8 +1134,10 @@ class OracleCypherCompiler(
      * 2^53 and the float 2^53; apart for any two that are not, which Oracle's JSON, compared through a decimal `NUMBER`, found
      * equal: 1e200 and -1e200, 1e-200 and 0, the integer 2^53 + 1 and the float 2^53 (drivine-cypher-spec#547).
      */
-    private fun exactNumberKeys(json: String) =
-        groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d)} END") }
+    private fun exactNumberKeys(json: String, ordered: Boolean = false) =
+        // As `=` keys them ([exactOf]'s equality): a group, a DISTINCT and a UNION keep Long max and the float 2^63 as one, as Neo4j
+        // finds them equal (liberation-data/drivine-cypher-spec#931); an order keeps them apart, as Neo4j orders them.
+        groupedNumberKeys(json).let { (d, n) -> listOf(d, "CASE WHEN ${pastExactDoubles(d)} THEN ${exactOf(n, d, equality = !ordered)} END") }
 
     /**
      * A value that may be a number grouped by its value alone: a number by its [exactNumberKeys], any other value by its JSON,
@@ -1799,7 +1801,8 @@ class OracleCypherCompiler(
         val big = pastExactDoubles(d)
         val doubles = if (apart) "CASE WHEN $d IS NAN OR $big THEN NULL ELSE $d END" else "CASE WHEN $big THEN NULL ELSE $d END"
         return "($others + count(DISTINCT $doubles) + " +
-            "count(DISTINCT CASE WHEN $big THEN COALESCE($n, ${OracleSql.wholeNumber(d)}) END)" +
+            // The float 2^63 counted as Long max, as Neo4j finds the two equal ([exactOf]'s equality, liberation-data/drivine-cypher-spec#931).
+            "count(DISTINCT CASE WHEN $big THEN COALESCE($n, CASE WHEN $d = $LONG_BOUND THEN 9223372036854775807 ELSE ${OracleSql.wholeNumber(d)} END) END)" +
             "${if (apart) " + count(CASE WHEN $d IS NAN THEN 1 END)" else ""})"
     }
 
@@ -2410,6 +2413,8 @@ class OracleCypherCompiler(
             "FROM (SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= GREATEST(NVL($size, 0), 1)) $place WHERE $place.n <= $size) $alias"
     }
 
+    override fun aggregateMap(key: String, value: String) = "COALESCE(JSON_OBJECTAGG(KEY $key VALUE $value NULL ON NULL RETURNING JSON), JSON('{}'))"
+
     override fun aggregateList(value: String, order: String?) =
         "COALESCE(JSON_ARRAYAGG($value${order?.let { " ORDER BY $it" }.orEmpty()} NULL ON NULL RETURNING JSON), JSON('[]'))"
 
@@ -2452,11 +2457,6 @@ class OracleCypherCompiler(
             "ORDER BY $items.item_no) AS n FROM $elements) d WHERE d.n = 1)"
     }
 
-    override fun firstOfEach(list: String, identities: String) =
-        "(SELECT ${aggregateList("v.item", "v.item_no")} FROM ${elements(list, "v")} JOIN (SELECT d.item_no FROM (SELECT e.item_no, " +
-            "ROW_NUMBER() OVER (PARTITION BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()} ORDER BY e.item_no) AS n " +
-            "FROM ${elements(identities, "e")}) d WHERE d.n = 1) f ON f.item_no = v.item_no)"
-
     /** Of the values of the kind that comes first, or last, as [kindOrder] orders them; by [key] first where there is one. */
     override fun extreme(value: String, min: Boolean, key: String?): String {
         val direction = if (min) "ASC" else "DESC"
@@ -2466,7 +2466,7 @@ class OracleCypherCompiler(
         // ([pastExactDoubles]), by its exact key ([exactOf]), so an integer past 2^53 and a float of its double are told apart
         // (drivine-cypher-spec#547); of those still equal, MIN or MAX of the JSON, as before. The NUMBER is read of no other
         // value: read for each, the property was named five times, and min() and max() took 17% longer.
-        val order = if (key == null) (listOf(sortRank(value)) + exactNumberKeys(value)).joinToString(", ") { "$it $direction NULLS LAST" }
+        val order = if (key == null) (listOf(sortRank(value)) + exactNumberKeys(value, ordered = true)).joinToString(", ") { "$it $direction NULLS LAST" }
             else "${kindOrder(value)} $direction NULLS LAST, $key $direction NULLS LAST"
         return "${if (min) "MIN" else "MAX"}(${nullIfJsonNull(value)}) KEEP (DENSE_RANK FIRST ORDER BY $order)"
     }
@@ -2600,6 +2600,21 @@ class OracleCypherCompiler(
         a), b)
 
     /**
+     * A list the statement knows is one is written as only a list: its `+` and its `reverse()` read it once or twice, where
+     * written for each kind ([add] tests a number, a text, a list, a map) they read each side some fifty times. A `+` of
+     * `+`s so written reads the inner one's subquery as often again, and Oracle (23.26) took minutes to plan the `UNWIND`
+     * of one: `WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x` over two nodes never finished its
+     * `EXPLAIN PLAN` (half an hour), three sides took 29 s and two 49 ms; written as lists, 0.1 s (#931). No setting of the
+     * optimizer's (`NO_QUERY_TRANSFORMATION`, cost-based transformations off, the features of 11.2) nor `NO_MERGE` of
+     * the `WITH`'s views planned it faster: it is the statement's size.
+     */
+    override val knownListsAlone get() = true
+
+    /** Two lists put together, or null where either is null: [add]'s lists' branch alone. See [knownListsAlone]. */
+    override fun listSum(a: String, b: String) = direct(direct(
+        "CASE WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) END", a), b)
+
+    /**
      * [sql] with each value it reads out of the JSON [json] with `JSON_VALUE(json, '$…')` read from the properties by the
      * property's own path instead, where [json] is a property as [propertyOf] reads it, `JSON_QUERY(props, '$.a' RETURNING
      * JSON)`. Oracle closed the session (ORA-03113) on statements, one row each, that took a text past 32 KB out of a
@@ -2717,9 +2732,6 @@ class OracleCypherCompiler(
     private fun holdsNaN(json: String) = shared(json) { (x) ->
         "(${isNaN(x)} OR ${kind(x)} IN ('array', 'object') AND INSTR(JSON_SERIALIZE($x RETURNING CLOB EXTENDED), '$EXTENDED_NAN') > 0)"
     }
-
-    /** `JSON_EQUAL`, which compares values larger than `=` does, with ORA-40180 past about 32 KB. */
-    override fun identityEquals(x: String, y: String) = "JSON_EQUAL($x, $y)"
 
     override fun idTokens(ids: String, key: String) = "JSON(REGEXP_REPLACE(JSON_SERIALIZE($ids RETURNING CLOB), '(-?[0-9]+)', ${literal("{\"$key\": \\1}")}))"
 

@@ -1,0 +1,121 @@
+# Codehard's identity probe (#931): fixture for the #931 re-land and the v0.70.0 revert gate. Refreshed 2026-12-25.
+# Run in order on an empty graph, 'seed' first. Neo4j = neo4j:latest (2026.11.x).
+# Columns: id | statement | Neo4j's answer | v0.69.0 (4818569b) per store | must
+# must: ANSWER = give Neo4j's answer on every store; ANSWER-OR-NAMED = Neo4j's answer or a refusal by name, never another answer (v0.69.0 was wrong or refused on every store); ERROR-AS-NEO4J = Neo4j errors.
+# On v0.69.0, Oracle HANGS on t1 and t2 (30 min, timed out): the re-land must answer or refuse them by name, not hang.
+# Answers as drivine4j's probe prints them: [I:3] = one row holding the integer 3; ERR ... = an error or refusal.
+
+seed | CREATE (a:Start {k: 1})-[:R {w: 1}]->(:S {k: 1})-[:R {w: 1}]->(:S {k: 1}), (b:Start {k: 1})-[:R {w: 1}]->(:S {k: 1})-[:R {w: 1}]->(:S {k: 1}) RETURN 1 | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+g_rels_tail | MATCH p = (:Start)-[:R*1..2]->() WITH tail(relationships(p)) AS v, count(*) AS c RETURN count(*) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+d_rels_tail | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT tail(relationships(p))) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+e_rels_tail | MATCH p = (:Start)-[:R*1..2]->() WITH tail(relationships(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+g_rels_sl1 | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[1..] AS v, count(*) AS c RETURN count(*) | [I:3] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER
+d_rels_sl1 | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT relationships(p)[1..]) | [I:3] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER
+e_rels_sl1 | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[1..] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+g_rels_sl0 | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[0..1] AS v, count(*) AS c RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+d_rels_sl0 | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT relationships(p)[0..1]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+e_rels_sl0 | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[0..1] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+g_rels_neg | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[-1..] AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_rels_neg | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT relationships(p)[-1..]) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_rels_neg | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[-1..] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+g_rels_idx | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[0] AS v, count(*) AS c RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+d_rels_idx | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT relationships(p)[0]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+e_rels_idx | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p)[0] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+g_rels_rev | MATCH p = (:Start)-[:R*1..2]->() WITH reverse(relationships(p)) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+d_rels_rev | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT reverse(relationships(p))) | [I:4] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+e_rels_rev | MATCH p = (:Start)-[:R*1..2]->() WITH reverse(relationships(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_rels_cat | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p) + relationships(p) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_rels_cat | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT relationships(p) + relationships(p)) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_rels_cat | MATCH p = (:Start)-[:R*1..2]->() WITH relationships(p) + relationships(p) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_rels_comp | MATCH p = (:Start)-[:R*1..2]->() WITH [x IN relationships(p) | x] AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_rels_comp | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT [x IN relationships(p) | x]) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_rels_comp | MATCH p = (:Start)-[:R*1..2]->() WITH [x IN relationships(p) | x] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_rels_last | MATCH p = (:Start)-[:R*1..2]->() WITH last(relationships(p)) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+d_rels_last | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT last(relationships(p))) | [I:4] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+e_rels_last | MATCH p = (:Start)-[:R*1..2]->() WITH last(relationships(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+g_rels_htail | MATCH p = (:Start)-[:R*1..2]->() WITH head(tail(relationships(p))) AS v, count(*) AS c RETURN count(*) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+d_rels_htail | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT head(tail(relationships(p)))) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+e_rels_htail | MATCH p = (:Start)-[:R*1..2]->() WITH head(tail(relationships(p))) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_nodes_tail | MATCH p = (:Start)-[:R*1..2]->() WITH tail(nodes(p)) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+d_nodes_tail | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT tail(nodes(p))) | [I:4] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+e_nodes_tail | MATCH p = (:Start)-[:R*1..2]->() WITH tail(nodes(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_nodes_sl1 | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[1..] AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_nodes_sl1 | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT nodes(p)[1..]) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_nodes_sl1 | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[1..] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_nodes_sl0 | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[0..1] AS v, count(*) AS c RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+d_nodes_sl0 | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT nodes(p)[0..1]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+e_nodes_sl0 | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[0..1] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+g_nodes_neg | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[-1..] AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_nodes_neg | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT nodes(p)[-1..]) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_nodes_neg | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[-1..] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+g_nodes_idx | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[0] AS v, count(*) AS c RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+d_nodes_idx | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT nodes(p)[0]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+e_nodes_idx | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p)[0] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+g_nodes_rev | MATCH p = (:Start)-[:R*1..2]->() WITH reverse(nodes(p)) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+d_nodes_rev | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT reverse(nodes(p))) | [I:4] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+e_nodes_rev | MATCH p = (:Start)-[:R*1..2]->() WITH reverse(nodes(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_nodes_cat | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p) + nodes(p) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_nodes_cat | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT nodes(p) + nodes(p)) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_nodes_cat | MATCH p = (:Start)-[:R*1..2]->() WITH nodes(p) + nodes(p) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_nodes_comp | MATCH p = (:Start)-[:R*1..2]->() WITH [x IN nodes(p) | x] AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+d_nodes_comp | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT [x IN nodes(p) | x]) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+e_nodes_comp | MATCH p = (:Start)-[:R*1..2]->() WITH [x IN nodes(p) | x] AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+g_nodes_last | MATCH p = (:Start)-[:R*1..2]->() WITH last(nodes(p)) AS v, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+d_nodes_last | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT last(nodes(p))) | [I:4] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+e_nodes_last | MATCH p = (:Start)-[:R*1..2]->() WITH last(nodes(p)) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:1] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+g_nodes_htail | MATCH p = (:Start)-[:R*1..2]->() WITH head(tail(nodes(p))) AS v, count(*) AS c RETURN count(*) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+d_nodes_htail | MATCH p = (:Start)-[:R*1..2]->() RETURN count(DISTINCT head(tail(nodes(p)))) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+e_nodes_htail | MATCH p = (:Start)-[:R*1..2]->() WITH head(tail(nodes(p))) AS v WITH collect(v) AS vs RETURN size([a IN vs WHERE a = vs[0]]) | [I:2] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+c_g_tail | MATCH (n:S) WITH collect(n) AS l WITH tail(l) AS v, count(*) AS c RETURN count(*) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_d_tail | MATCH (n:S) WITH collect(n) AS l UNWIND [tail(l), tail(l)] AS v RETURN count(DISTINCT v) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_g_sl1 | MATCH (n:S) WITH collect(n) AS l WITH l[1..] AS v, count(*) AS c RETURN count(*) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_d_sl1 | MATCH (n:S) WITH collect(n) AS l UNWIND [l[1..], l[1..]] AS v RETURN count(DISTINCT v) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_g_idx | MATCH (n:S) WITH collect(n) AS l WITH l[0] AS v, count(*) AS c RETURN count(*) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_d_idx | MATCH (n:S) WITH collect(n) AS l UNWIND [l[0], l[0]] AS v RETURN count(DISTINCT v) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_g_rev | MATCH (n:S) WITH collect(n) AS l WITH reverse(l) AS v, count(*) AS c RETURN count(*) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_d_rev | MATCH (n:S) WITH collect(n) AS l UNWIND [reverse(l), reverse(l)] AS v RETURN count(DISTINCT v) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_g_comp | MATCH (n:S) WITH collect(n) AS l WITH [x IN l | x] AS v, count(*) AS c RETURN count(*) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+c_d_comp | MATCH (n:S) WITH collect(n) AS l UNWIND [[x IN l | x], [x IN l | x]] AS v RETURN count(DISTINCT v) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+u_tail | CALL { MATCH p = (:Start)-[:R*2]->() RETURN tail(relationships(p)) AS v UNION MATCH p = (:Start)-[:R*2]->() RETURN tail(relationships(p)) AS v } RETURN count(*) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+u_idx | CALL { MATCH p = (:Start)-[:R*1..2]->() RETURN nodes(p)[1] AS v UNION MATCH p = (:Start)-[:R*1..2]->() RETURN nodes(p)[1] AS v } RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+o_tail | MATCH p = (:Start)-[:R*1..2]->() WITH tail(nodes(p)) AS v ORDER BY v RETURN count(*) | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+i_tail | MATCH p = (:Start)-[:R*1..2]->() WITH p, tail(relationships(p)) AS t MATCH ()-[r:R]->() WHERE r IN t RETURN count(*) | [I:2] | sqlite: [I:8] | postgres: [I:8] | oracle: [I:8] | ANSWER-OR-NAMED
+q1 | MATCH p = (:Start)-[*0..4]->(x) WITH tail(relationships(p)) AS relationships, COUNT(*) AS c RETURN size(relationships) AS s, none(x IN relationships WHERE x.w = 2) AS result ORDER BY s | [[I:0,true],[I:1,true],[I:1,true]] | sqlite: [[I:0,true],[I:1,true]] | postgres: [[I:0,true],[I:1,true]] | oracle: [[I:0,true],[I:1,true]] | ANSWER-OR-NAMED
+m1 | MATCH (n:Start) UNWIND [n, 1] AS x RETURN count(DISTINCT x) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+m2 | MATCH (n:Start) UNWIND [n, id(n)] AS x WITH DISTINCT x RETURN count(*) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER-OR-NAMED
+m3 | MATCH (n:Start) WITH n, id(n) AS i UNWIND [n, i] AS x WITH x, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER-OR-NAMED
+m4 | MATCH (n:Start) UNWIND [n, id(n)] AS x WITH n, x WHERE x = n RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+m5 | MATCH (n:Start) UNWIND [n, id(n)] AS x WITH n, x WHERE x <> n RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+m6 | MATCH (n:Start) WITH collect(n) AS ns UNWIND ns + [id(ns[0])] AS x RETURN count(DISTINCT x) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+m7 | MATCH p = (:Start)-[:R*1..2]->() UNWIND relationships(p) + [1] AS x RETURN count(DISTINCT x) | [I:5] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+m8 | MATCH (n:Start) UNWIND [n, id(n)] AS x RETURN count(DISTINCT x) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER-OR-NAMED
+m9 | MATCH (n:Start) UNWIND [n, id(n), 'a', null] AS x WITH x ORDER BY x RETURN count(*) | [I:8] | sqlite: [I:8] | postgres: [I:8] | oracle: [I:8] | ANSWER
+m10 | MATCH (n:Start) WITH collect(n) AS ns UNWIND tail(ns + [id(ns[0])]) AS x WITH DISTINCT x RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+m11 | MATCH (n:Start) UNWIND [n, id(n)] AS x WITH x WHERE x IN [n] RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+m12 | MATCH (n:Start) UNWIND [n, id(n)] AS x RETURN count(*) AS c ORDER BY c | [I:4] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER
+m13 | MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids UNWIND ns + ids AS x RETURN count(DISTINCT x) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER-OR-NAMED
+m14 | MATCH ()-[r:R]->() WITH collect(r) AS rs, collect(id(r)) AS ids UNWIND rs + ids AS x RETURN count(DISTINCT x) | [I:8] | sqlite: [I:5] | postgres: [I:5] | oracle: [I:5] | ANSWER-OR-NAMED
+m15 | CALL { MATCH (n:Start) RETURN n AS x UNION MATCH (n:Start) RETURN id(n) AS x } RETURN count(*) | [I:4] | sqlite: ERR A UNION in CALL { … } whose queries return values of different kinds is Cypher, and is not compiled to SQL | postgres: ERR A UNION in CALL { … } whose queries return values of different kinds is Cypher, and is not compiled to SQL | oracle: ERR A UNION in CALL { … } whose queries return values of different kinds is Cypher, and is not compiled to SQL | ANSWER-OR-NAMED
+n1 | MATCH (n:Start) UNWIND {a: n} AS x RETURN count(DISTINCT x) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+n2 | MATCH (n:Start) UNWIND CASE WHEN true THEN n END AS x WITH DISTINCT x RETURN count(*) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+n3 | MATCH (n:Start) UNWIND n AS x WITH n, x WHERE x = n RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+n4 | MATCH (n:Start) UNWIND {a: n} AS x WITH x, count(*) AS c RETURN count(*) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+n5 | MATCH (n:Start) UNWIND [{a: n}] AS x RETURN count(DISTINCT x) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+n6 | MATCH (n:Start) UNWIND CASE WHEN n.k = 1 THEN [n] ELSE n END AS x RETURN count(DISTINCT x) | [I:2] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER-OR-NAMED
+o1 | MATCH (n:Start) UNWIND [n, id(n), 'a'] AS x WITH x ORDER BY x RETURN collect(valueType(x)) | [[NODE NOT NULL,NODE NOT NULL,STRING NOT NULL,STRING NOT NULL,INTEGER NOT NULL,INTEGER NOT NULL]] | sqlite: ERR The function valueType() is Cypher, and is not compiled to SQL yet. | postgres: ERR The function valueType() is Cypher, and is not compiled to SQL yet. | oracle: ERR The function valueType() is Cypher, and is not compiled to SQL yet. | ANSWER-OR-NAMED
+o2 | MATCH (n:Start) UNWIND [id(n), n] AS x WITH x ORDER BY x DESC LIMIT 2 RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+o3 | MATCH (n:Start) WITH collect(n) AS ns UNWIND ns + [1, 'a'] AS x WITH x ORDER BY x RETURN collect(x IS NULL) | [[false,false,false,false]] | sqlite: [[false,false,false,false]] | postgres: [[false,false,false,false]] | oracle: [[false,false,false,false]] | ANSWER
+t1 | MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND tail(l) AS x RETURN count(DISTINCT x) | [I:3] | sqlite: [I:3] | postgres: [I:3] | oracle: HANGS | ANSWER
+t2 | MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids WITH ns[0..1] + ids[0..1] + ns[1..] + ids[1..] AS l UNWIND reverse(l) AS x RETURN count(DISTINCT x) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: HANGS | ANSWER-OR-NAMED
+t3 | MATCH (n:Start) UNWIND reverse([n, id(n)]) AS x WITH n, x WHERE x = n RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+t4 | MATCH (n:Start) UNWIND tail([id(n), n, id(n)]) AS x WITH n, x WHERE x = n RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER
+t5 | MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids UNWIND tail(ids + ns) AS x WITH x, count(*) AS c RETURN count(*) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+t6 | MATCH (n:Start) WITH collect(n) AS ns, collect(id(n)) AS ids WITH reverse(ns + ids) AS l RETURN size([y IN l WHERE y = l[0]]) | [I:1] | sqlite: [I:1] | postgres: [I:1] | oracle: [I:1] | ANSWER
+r1 | MATCH (n:Start) UNWIND [n, 1e200, 1e200 + 1] AS x RETURN count(DISTINCT x) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+r2 | MATCH (n:Start) UNWIND [n, 1e200, 2e200] AS x WITH x, count(*) AS c RETURN count(*) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER-OR-NAMED
+r3 | MATCH (n:Start) UNWIND [n, 1e300, -1e300, 1.7976931348623157e308] AS x WITH DISTINCT x RETURN count(*) | [I:5] | sqlite: [I:4] | postgres: [I:4] | oracle: [I:4] | ANSWER-OR-NAMED
+r4 | MATCH (n:Start) UNWIND [n, id(n) * 1.0, id(n)] AS x RETURN count(DISTINCT x) | [I:4] | sqlite: [I:3] | postgres: [I:3] | oracle: [I:3] | ANSWER-OR-NAMED
+r5 | MATCH (n:Start) UNWIND [n, 1e200, 1e-200, 0.0, -0.0] AS x WITH x ORDER BY x RETURN count(*) | [I:10] | sqlite: [I:10] | postgres: [I:10] | oracle: [I:10] | ANSWER
+r6 | MATCH (n:Start) WITH collect(n) AS ns UNWIND ns + [1e200, 1e200] AS x RETURN count(DISTINCT x) | [I:3] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER-OR-NAMED
+r7 | MATCH (n:Start) UNWIND [n, 9223372036854775807, 9.223372036854775807e18] AS x RETURN count(DISTINCT x) | [I:3] | sqlite: [I:3] | postgres: [I:2] | oracle: [I:3] | ANSWER
+r8 | MATCH (n:Start) UNWIND [n, 1e200] AS x WITH n, x WHERE x = n RETURN count(*) | [I:2] | sqlite: [I:2] | postgres: [I:2] | oracle: [I:2] | ANSWER

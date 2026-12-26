@@ -774,6 +774,8 @@ class PostgresCypherCompiler(
 
     override fun aggregateList(value: String, order: String?) = "COALESCE(json_agg($value${order?.let { " ORDER BY $it" }.orEmpty()}), '[]'::json)"
 
+    override fun aggregateMap(key: String, value: String) = "COALESCE(json_object_agg($key, $value), '{}'::json)"
+
     override fun collect(value: String, order: String?) =
         "COALESCE(json_agg($value${order?.let { " ORDER BY $it" }.orEmpty()}) FILTER (WHERE $value IS NOT NULL), '[]'::json)"
 
@@ -880,11 +882,6 @@ class PostgresCypherCompiler(
         return "(SELECT COALESCE(json_agg(d.item ORDER BY d.first), '[]'::json) FROM (SELECT min(e.item_no) AS first, $item AS item FROM ${elements(list, "e")} " +
             "GROUP BY $key${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) d)"
     }
-
-    override fun firstOfEach(list: String, identities: String) =
-        "(SELECT ${aggregateList("v.item", "v.item_no")} FROM ${elements(list, "v")} " +
-            "JOIN (SELECT min(e.item_no) AS first FROM ${elements(identities, "e")} " +
-            "GROUP BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) f ON f.first = v.item_no)"
 
     /**
      * Postgres has no min or max of jsonb, which orders: the first of the values in order is the least. Texts are first ordered
