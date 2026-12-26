@@ -12,7 +12,9 @@ import org.drivine.DrivineInternalApi
  * - [DELETE] deletes the nodes a statement selected, and counts them: see [SqliteDeleteFunction].
  * - [LOWER_COPIES] fills in the lowercased copies of a property, and counts the nodes it wrote: see
  *   [SqliteLowerCopiesFunction].
- * - [SIMILARITY] scores an embedding against a vector: see [SqliteSimilarityFunction].
+ * - [SIMILARITY] scores an embedding against a vector, each packed or a JSON array of numbers, and [VECTOR_PACK] packs one
+ *   for SQLite's vector side table: the module's alone (`org.drivine.cypher.host.HostFunctions.similarity` and
+ *   `vectorPack`, liberation-data/drivine-cypher-spec#834), so every host scores alike.
  * - [REGEXP_COUNT] counts the matches of a regular expression, and [REGEXP] is SQLite's `REGEXP`
  *   operator: see [SqliteRegexpCountFunction] and [SqliteRegexpFunction].
  * - [EPOCH] reads a moment as nanoseconds since the epoch: see [SqliteEpochFunction].
@@ -24,6 +26,9 @@ import org.drivine.DrivineInternalApi
  *   `[1.0]`, for SQL that groups by it: the module's alone (`org.drivine.cypher.host.HostFunctions.valueKey`).
  * - [SPLIT], [REVERSE] and [UUID] are Cypher's `split`, `reverse` and `randomUUID`: see [SqliteSplitFunction],
  *   [SqliteReverseFunction] and [SqliteUuidFunction].
+ * - [TEXT] is SQLite's own `length`, `substr` and `replace` past a NUL (U+0000), where SQLite's own stop: compiled `size()`,
+ *   `substring()`, `left()`, `right()` and `replace()` call it where a text holds one. The module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.text`, liberation-data/drivine-cypher-spec#927).
  * - [UPPER] is Cypher's `toUpper`, uppering a text as Java's `toUpperCase(Locale.ROOT)` does, as Neo4j's `toUpper()` does:
  *   the module's alone (`org.drivine.cypher.host.HostFunctions.upper`, liberation-data/drivine-cypher-spec#919).
  * - [MATH] and [ROUND] work out Cypher's functions of numbers, `exp`, `log`, `sin` …, and `round` by a mode, as
@@ -33,6 +38,8 @@ import org.drivine.DrivineInternalApi
  * - [FLOAT_TEXT] writes a float as Java does, for `toString`, [SORT_KEY] orders a list as Cypher does, and [LIST_ORDER]
  *   compares two lists as Cypher does: see [SqliteFloatTextFunction], [SqliteSortKeyFunction] and [SqliteListOrderFunction].
  *   [LIST_TEXT] writes a list as `toString` does, `[1, a]`: the module's alone (`org.drivine.cypher.host.HostFunctions.listText`).
+ *   [KEY_TEXT] writes a map's key as `toString` does, between backticks where it is no identifier: the module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.keyText`, liberation-data/drivine-cypher-spec#966).
  * - [TO_FLOAT] reads a text as `toFloat` does, Java's `Double.parseDouble` then a number Cypher writes: the module's alone
  *   (`org.drivine.cypher.host.HostFunctions.toFloat`, drivine4j#696).
  * - [TO_INTEGER] reads a decimal text as `toInteger` does, exactly, and fails one past a long's range: the module's alone
@@ -70,6 +77,7 @@ object SqliteFunctions {
     const val DELETE = "drivine_delete"
     const val LOWER_COPIES = "drivine_lower_copies"
     const val SIMILARITY = "drivine_similarity"
+    const val VECTOR_PACK = "drivine_vector_pack"
     const val REGEXP_COUNT = "drivine_regexp_count"
     const val LOWER = "drivine_lower"
 
@@ -85,6 +93,7 @@ object SqliteFunctions {
     const val VALUE_KEY = "drivine_value_key"
     const val CYPHER = "drivine_cypher"
     const val UPPER = "drivine_upper"
+    const val TEXT = "drivine_text"
     const val SPLIT = "drivine_split"
     const val REVERSE = "drivine_reverse"
     const val UUID = "drivine_uuid"
@@ -97,6 +106,9 @@ object SqliteFunctions {
     const val SORT_KEY = "drivine_sort_key"
     const val LIST_ORDER = "drivine_list_order"
     const val LIST_TEXT = "drivine_list_text"
+
+    /** `drivine_key_text(key)`: a map's key as `toString()` writes it in a map's text, between backticks where it is no identifier (drivine-cypher-spec#966). */
+    const val KEY_TEXT = "drivine_key_text"
     const val TO_FLOAT = "drivine_to_float"
     const val TO_INTEGER = "drivine_to_integer"
     const val PERCENTILE = "drivine_percentile"
@@ -131,6 +143,12 @@ object SqliteFunctions {
      * picked the first value and made the part 0 (liberation-data/drivine-cypher-spec#899). 13 makes `drivine_upper` the
      * module's, uppering as Java's `toUpperCase(Locale.ROOT)` and Neo4j's `toUpper()` do, where each library uppered by its
      * own language's rules (liberation-data/drivine-cypher-spec#919).
+     * 14 adds `drivine_text`, SQLite's own `length`, `substr` and `replace` past a NUL, which compiled `size()`, `substring()`,
+     * `left()`, `right()` and `replace()` call where a text holds one (liberation-data/drivine-cypher-spec#927), makes
+     * `drivine_similarity` the module's, its arithmetic pinned, reading a packed embedding as well as a JSON one, and adds
+     * `drivine_vector_pack`, which packs one for SQLite's vector side table (liberation-data/drivine-cypher-spec#834), and adds `drivine_key_text`,
+     * which a map's text writes each key by, between backticks where it is no identifier, as Neo4j writes it, and
+     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966).
      */
-    const val HOST_VERSION = 13
+    const val HOST_VERSION = 14
 }

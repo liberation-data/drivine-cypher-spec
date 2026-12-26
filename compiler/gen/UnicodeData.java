@@ -105,6 +105,22 @@ public class UnicodeData {
         return flags;
     }
 
+    /**
+     * Whether Neo4j writes [text] as a map's key without backticks: its own `UnicodeHelper.isIdentifierInAllVersions`, which
+     * `toString()` of a map asks (`Stringifier.backtick`), read from the Neo4j image's own classes, which `unicode-data.sh` puts
+     * on the class path. Asked by reflection, so this compiles without them.
+     */
+    private static boolean identifier(String text) {
+        try {
+            if (IDENTIFIER == null) IDENTIFIER = Class.forName("org.neo4j.util.UnicodeHelper").getMethod("isIdentifierInAllVersions", String.class);
+            return (Boolean) IDENTIFIER.invoke(null, text);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("org.neo4j.util.UnicodeHelper isn't on the class path: run this through gen/unicode-data.sh, in the Neo4j image", e);
+        }
+    }
+
+    private static java.lang.reflect.Method IDENTIFIER;
+
     private static String unicodeTables(String source) {
         String jvm = System.getProperty("java.vendor") + " " + System.getProperty("java.runtime.version") + " in " + source;
         StringBuilder lower = new StringBuilder();
@@ -155,6 +171,8 @@ public class UnicodeData {
             + "package org.drivine.cypher.text\n\n"
             + "/** What a full-text query's reading asks of Java's Unicode, as " + jvm + " answers it: see CommonUnicode. */\n"
             + "internal object UnicodeTables {\n"
+            + "    /** The feature release of the JDK the tables were written on, which orders them: a later JDK's Unicode is later. */\n"
+            + "    const val JDK_RELEASE: Int = " + Runtime.version().feature() + "\n\n"
             + "    /** The characters a word holds: Java's Alphabetic, its Nd and `_`, as ranges. */\n"
             + "    val WORD: String =\n" + chunks(ranges(cp -> Character.isAlphabetic(cp) || Character.getType(cp) == Character.DECIMAL_DIGIT_NUMBER || cp == '_')) + "\n\n"
             + "    /** What Oracle's `[[:alnum:]]` was measured to hold: Java's letters, digits, letter numbers and marks, as ranges. */\n"
@@ -168,7 +186,15 @@ public class UnicodeData {
             + "    /** The characters `String.toLowerCase` counts as cased before a final sigma, as ranges. */\n"
             + "    val CASED: String =\n" + chunks(ranges(cased)) + "\n\n"
             + "    /** Each code point's classes to the word breaks a final sigma is read by, from where they change: `cp:flags`. */\n"
-            + "    val BREAK_CLASSES: String =\n" + chunks(classes.toString()) + "\n"
+            + "    val BREAK_CLASSES: String =\n" + chunks(classes.toString()) + "\n\n"
+            + "    /**\n"
+            + "     * The characters a map's key may start with and still be written without backticks by `toString()`, as\n"
+            + "     * `org.neo4j.util.UnicodeHelper.isIdentifierInAllVersions` of the Neo4j these tables were measured in answers it\n"
+            + "     * for the character alone, as ranges: see `MapKeyText`.\n"
+            + "     */\n"
+            + "    val IDENTIFIER_START: String =\n" + chunks(ranges(cp -> identifier(text(cp)))) + "\n\n"
+            + "    /** The characters a map's key may hold after its first and still be written without backticks: `a` and the character, as ranges. */\n"
+            + "    val IDENTIFIER_PART: String =\n" + chunks(ranges(cp -> identifier("a" + text(cp)))) + "\n"
             + "}\n";
     }
 }

@@ -87,6 +87,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     private fun isNumber(json: String) = "json_type($json) IN ('integer', 'real')"
 
     /**
+     * The number [number], an `INTEGER` or a `REAL` as SQLite reads it, as a key: itself, but the float 2^63, which Neo4j finds
+     * equal to the greatest long, 2^63 - 1, as it reads a float past a long's range as that long (liberation-data/drivine-cypher-spec#931):
+     * the greatest long. SQLite compares an integer with a float exactly, so the two were kept apart.
+     */
+    private fun numberKey(number: String) = "CASE WHEN $number = 9.2233720368547758E18 THEN 9223372036854775807 ELSE $number END"
+
+    /**
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
      * text: SQLite groups a value by its text, where `1` and `1.0`, and `0`, `0.0` and `-0.0`, are equal numbers, as in Neo4j,
      * and other stores, keep them (drivine-cypher-spec#309). SQLite compares an integer with a float exactly, so an integer
@@ -95,7 +102,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * key a number so too ([distinctByValue], [unionKeys], [distinctItems]; drivine-cypher-spec#315).
      */
     override fun groupedValue(json: String) =
-        listOf("CASE WHEN ${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $json END", "CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END")
+        listOf("CASE WHEN ${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $json END", "CASE WHEN ${isNumber(json)} THEN ${numberKey("$json ->> '\$'")} END")
 
     /** Lists and maps are keyed by [SqliteFunctions.VALUE_KEY], each number in them by its value: see [groupedValue]. */
     override val keysContainers = true
@@ -131,7 +138,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun distinctCount(json: String, counted: String): String {
         val nan = bareNaN(counted)
         val others = "CASE WHEN ${nan?.let { "$it OR " }.orEmpty()}${isNumber(json)} THEN NULL ${keyedContainer(json)} ELSE $counted END"
-        return "(count(DISTINCT $others) + count(DISTINCT CASE WHEN ${isNumber(json)} THEN $json ->> '\$' END)" +
+        return "(count(DISTINCT $others) + count(DISTINCT CASE WHEN ${isNumber(json)} THEN ${numberKey("$json ->> '\$'")} END)" +
             "${nan?.let { " + count(CASE WHEN $it THEN 1 END)" }.orEmpty()})"
     }
 
@@ -293,7 +300,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
                 else -> return null
             }
             val key = if (binds(value)) sharedBound(value) { (x) -> SqliteSql.valueKey(x) } else SqliteSql.valueKey(value)
-            "${SqliteSql.indexClass(props, path)} = $kind AND ${SqliteSql.indexKey(props, path)} $bound $key"
+            "${likely("${SqliteSql.indexClass(props, path)} = $kind")} AND ${likely("${SqliteSql.indexKey(props, path)} $bound $key")}"
         }
 
     /**
@@ -306,8 +313,20 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         SqlText.arrowRead(property)?.let { (props, path) ->
             val key = SqliteSql.indexKey(props, path)
             val low = if (binds(value)) sharedBound(value) { (x) -> SqliteSql.valueKey(x) } else SqliteSql.valueKey(value)
-            "${SqliteSql.indexClass(props, path)} = 'text' AND $key >= $low" + (prefixEnd(prefix)?.let { " AND $key < ${if ('\u0000' in it) "(${literalJson(it)} ->> '\$')" else literal(it)}" } ?: "")
+            "${likely("${SqliteSql.indexClass(props, path)} = 'text'")} AND ${likely("$key >= $low")}" +
+                (prefixEnd(prefix)?.let { " AND ${likely("$key < ${if ('\u0000' in it) "(${literalJson(it)} ->> '\$')" else literal(it)}")}" } ?: "")
         }
+
+    /**
+     * A range's or a prefix's index test, marked to SQLite as leaving out few rows: it holds wherever the comparison beside it
+     * does, so it narrows no more than that, and SQLite, which with no `sqlite_stat1` guesses a term's narrowing from the
+     * index's shape alone, would otherwise take a class and a range over its key to narrow more than the equalities another index
+     * answers, and read nearly every node of the label for each row where those equalities read a few. So marked, a range with
+     * no equality beside it is still read from its index, and where equalities beside it have an index, theirs is, unless
+     * another index answers some of them with the range's property after them, which SQLite still takes to narrow more
+     * (liberation-data/drivine-cypher-spec#972).
+     */
+    private fun likely(term: String): String = "likely($term)"
 
     /**
      * The least text past every one that starts with [prefix]: the prefix with its last code point one higher, or, where that
@@ -374,12 +393,14 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The key is tested as a range, from the value's key to itself, or for a list from the empty text to the empty blob, which
      * holds every text: SQLite reads the index by a range as by an equality, where an `OR` beside the key had it read every node
      * of the label for each row. Where the value is known to be no list or map ([scalar]) the key is compared as it is, and a
-     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]).
+     * number's also with the one other number Neo4j finds equal to it ([pairedLow], [pairedHigh]), unless it is known to be
+     * neither of the two ([paired] false), when its key alone is (drivine-cypher-spec#972).
      * A value [shared] would bind is bound beside each side of the test, in a subquery of its own, as in [indexedEquality]:
      * SQLite splits no row compared as a range, so the class and each end of the range are each read from the value apart.
      */
     override fun indexedEqualityOfAny(property: String, value: String, of: IndexedProperty?, scalar: Boolean, numbers: Boolean, paired: Boolean, containers: Boolean): String? {
-        if (scalar && !numbers) return indexedEquality(property, value, of)
+        // A value known to be no list and no number, or neither number SQLite keys apart from its equal, is compared by its key alone.
+        if (scalar && (!numbers || !paired)) return indexedEquality(property, value, of)
         return SqlText.arrowRead(property)?.let { (props, path) ->
             val held = SqliteSql.indexKey(props, path)
             val side: (String, (String) -> String) -> String = { x, read -> if (binds(x)) sharedBound(x) { (v) -> read(v) } else read(x) }
@@ -430,6 +451,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun itemNo(alias: String) = "($alias.key + 1)"
 
     override fun mapEntries(json: String, alias: String) = "json_each($json) AS $alias"
+
+    /** The module's `drivine_key_text` ([SqliteFunctions.KEY_TEXT]), by `MapKeyText`. */
+    override fun mapKeyText(key: String) = "${SqliteFunctions.KEY_TEXT}($key)"
 
     /** `json_each` gives a value as [item] reads an item. */
     override fun entryValue(alias: String) = item(alias)
@@ -660,6 +684,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun aggregateList(value: String, order: String?) = "json_group_array(json($value)${order?.let { " ORDER BY $it" }.orEmpty()})"
 
+    override fun aggregateMap(key: String, value: String) = "json_group_object($key, json($value))"
+
     override fun collect(value: String, order: String?) =
         "json_group_array(json($value)${order?.let { " ORDER BY $it" }.orEmpty()}) FILTER (WHERE $value IS NOT NULL)"
 
@@ -676,17 +702,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun distinctItems(list: String, temporal: Boolean, numbers: Boolean, containers: Boolean): String {
         val number = "e.type IN ('integer', 'real')"
         val keys = if (!numbers) "${SqliteFunctions.CANONICAL}(${item("e")})"
-        else "CASE WHEN $number THEN NULL ${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN e.value END"
+        else "CASE WHEN $number THEN NULL ${keyedContainer("e.value", "e.type")} ELSE ${SqliteFunctions.CANONICAL}(${item("e")}) END, CASE WHEN $number THEN ${numberKey("e.value")} END"
         return "(SELECT json_group_array(json(d.item) ORDER BY d.first) FROM (SELECT min(${itemNo("e")}) AS first, ${item("e")} AS item " +
             "FROM ${elements(list, "e")} GROUP BY $keys" +
             "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) d)"
     }
-
-    /** Each item read at its place: `json_each` is no table a join can look a place up in, so a join reads it whole for each. */
-    override fun firstOfEach(list: String, identities: String) =
-        "(SELECT json_group_array(json($list -> ('\$[' || f.first || ']')) ORDER BY f.first) " +
-            "FROM (SELECT min(e.key) AS first FROM ${elements(identities, "e")} GROUP BY ${SqliteFunctions.CANONICAL}(${item("e")})" +
-            "${bareNaN(item("e"))?.let { ", CASE WHEN $it THEN ${itemNo("e")} END" }.orEmpty()}) f)"
 
     /** The first of the values in order, the nulls left out: SQLite's `min` and `max` order no JSON. */
     override fun extreme(value: String, min: Boolean, key: String?): String {
@@ -764,7 +784,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun function(name: String, json: String): String? = when (name) {
         "keys" -> shared(json) { (x) -> keysOrFailure(x, typeOf(x), "(SELECT json_group_array(u.k ORDER BY u.k) FROM (SELECT ${unescapedKey("k.key")} AS k FROM json_each($x) k) u)") }
-        "size" -> shared(json) { (x) -> "CASE json_type($x) WHEN 'array' THEN json_quote(json_array_length($x)) WHEN 'text' THEN json_quote(length($x ->> '$')) END" }
+        "size" -> shared(json) { (x) ->
+            "CASE json_type($x) WHEN 'array' THEN json_quote(json_array_length($x)) WHEN 'text' THEN json_quote(${shared("$x ->> '$'") { (t) -> nulGuarded(t, "length", "length($t)") }}) END"
+        }
         "tolower" -> scalar("${SqliteFunctions.LOWER}(${text(json)})")
         "toupper" -> scalar("${SqliteFunctions.UPPER}(${text(json)})")
         "trim" -> scalar("trim(${text(json)}, $WHITESPACE)")
@@ -1055,8 +1077,37 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     }
 
     override fun rightText(text: String, count: String) = shared(text, count) { (t, n) ->
-        "CASE WHEN $t IS NULL OR $n IS NULL THEN NULL WHEN $n >= length($t) THEN $t WHEN $n > 0 THEN substr($t, -$n) ELSE '' END"
+        "CASE WHEN $t IS NULL OR $n IS NULL THEN NULL WHEN $n <= 0 THEN '' WHEN instr($t, char(0)) > 0 THEN ${SqliteFunctions.TEXT}('substr', $t, -$n) " +
+            "WHEN $n >= length($t) THEN $t ELSE substr($t, -$n) END"
     }
+
+    /**
+     * SQLite's `SUBSTR`, which counts a text's characters to its first NUL (U+0000) alone, where Neo4j reads a NUL as any other
+     * character: of a text that holds one, `drivine_text`'s, which counts past it (liberation-data/drivine-cypher-spec#927). With
+     * a [length], only a NUL before the end of what is taken changes it, so only the bytes up to there are searched: four for
+     * each character at most.
+     */
+    override fun substr(text: String, start: String, length: String?) = shared(text, start, *listOfNotNull(length).toTypedArray()) { args ->
+        val (t, s) = args
+        val n = args.getOrNull(2)
+        val held = if (n == null) "instr($t, char(0)) > 0" else "instr(substr(CAST($t AS BLOB), 1, 4 * ($s + $n)), X'00') > 0"
+        val each = listOfNotNull(t, s, n).joinToString(", ")
+        "CASE WHEN $held THEN ${SqliteFunctions.TEXT}('substr', $each) ELSE substr($each) END"
+    }
+
+    /**
+     * SQLite's `REPLACE`, which reads the text, what to replace and what with to their first NUL alone: where one holds a NUL,
+     * `drivine_text`'s (liberation-data/drivine-cypher-spec#927).
+     */
+    override fun replaceText(text: String, search: String, replacement: String, searchBytes: Int?, replacementBytes: Int?) =
+        shared(text, search, replacement) { (t, s, r) ->
+            "CASE WHEN instr($t, char(0)) > 0 OR instr($s, char(0)) > 0 OR instr($r, char(0)) > 0 " +
+                "THEN ${SqliteFunctions.TEXT}('replace', $t, $s, $r) ELSE REPLACE($t, $s, $r) END"
+        }
+
+    /** [native], SQLite's own [operation] of the SQL text [t], or `drivine_text`'s where [t] holds a NUL, which SQLite's own stops at. */
+    private fun nulGuarded(t: String, operation: String, native: String) =
+        "CASE WHEN instr($t, char(0)) > 0 THEN ${SqliteFunctions.TEXT}('$operation', $t) ELSE $native END"
 
     override val temporalSql = SqliteTemporalSql(sharedList)
 

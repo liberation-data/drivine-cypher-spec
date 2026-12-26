@@ -124,6 +124,14 @@ interface StoreDdl {
     fun completeIndex(spec: IndexSpec, existing: CatalogItem?): List<DdlStatement> = createIndex(spec, existing)
 
     /**
+     * What makes [spec] in this version's form where [found], its record of an earlier form, is all the store has of it, and
+     * the store can build the rest in place, keeping what it holds; null where it can't, and the item is kept and used as it
+     * is ([org.drivine.cypher.store.schema.ItemForm.Stale]). On SQLite a vector index was a record alone till form 3: its
+     * side table is made, and its record moved to form 3, at the next ensure, with no recreate (liberation-data/drivine-cypher-spec#834).
+     */
+    fun builtInPlace(spec: IndexSpec, found: CatalogItem): List<DdlStatement>? = null
+
+    /**
      * What drops the index of [spec], an index or a uniqueness constraint, that an online build left invalid under its
      * name, which no statement reads and `IF NOT EXISTS` would pass over (Postgres): before it is built again, and after a
      * build the data refuses. Nothing on a store whose builds leave nothing so.
@@ -135,6 +143,22 @@ interface StoreDdl {
      * records: not where another session has built it since. Null on a store whose builds leave nothing so.
      */
     fun forgottenUnbuilt(item: CatalogItem): String? = null
+
+    /**
+     * Whether the store's lowercased copies are lowered by the module's lowering, Java's `Locale.ROOT` one, as compiled
+     * `toLower()` lowers ([org.drivine.cypher.store.LowerCopies.LOWERING]), so their record holds the version they were
+     * lowered by, and one recorded with another, or with none, is filled in again (liberation-data/drivine-cypher-spec#960).
+     * True on SQLite, whose `drivine_lower_copies` lowers by `drivine_lower`, and on Postgres and Oracle, whose copies the
+     * store's `<graph>_lower` lowers, the module's `PostgresCasing` and `OracleCasing` (liberation-data/drivine-cypher-spec#953).
+     * False on the graph engines, whose copies `toLower()` lowers. The copies Postgres and Oracle lowered in the database
+     * before #953 were recorded with no stamp, so they read as stale and are filled in again at the next ensure.
+     *
+     * So a store's record holds the stamp, `{"lowering": "<LOWERING>"}` in its catalog row's `details`, only where this
+     * is true, and holds none otherwise. A record stamped while the store still lowered by its own rules would read as
+     * current once this flips, and its copies would never be filled in again: lookups would miss nodes, silently.
+     */
+    val copiesLoweredByModule: Boolean
+        get() = false
 
     /** Whether a build the data refuses can leave its index behind, invalid ([droppedIncomplete]): Postgres's online builds. */
     val buildsLeaveInvalidIndexes: Boolean

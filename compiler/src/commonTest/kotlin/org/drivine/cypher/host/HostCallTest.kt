@@ -18,6 +18,7 @@ import kotlin.test.assertTrue
  * (liberation-data/drivine#757): its arguments written as [HostCall] reads them, and the answer the function's own, a value
  * or its failure's message, as the call made directly gives it, on every target.
  */
+@OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
 class HostCallTest {
 
     private val host: JsonNode = CypherJson.readTree(oracleFile("host.json"))
@@ -32,6 +33,7 @@ class HostCallTest {
             is Long -> item('i', value.toString())
             is Double -> item('r', if (value.isNaN() || value.isInfinite()) value.toString() else jsText(value))
             is String -> item('t', value)
+            is Blob -> item('b', kotlin.io.encoding.Base64.encode(value.bytes))
             else -> error("no step gives ${value::class.simpleName}")
         }
     }
@@ -49,6 +51,7 @@ class HostCallTest {
         'i' -> answer.substring(1).toLong()
         'r' -> answer.substring(1).toDouble()
         't' -> answer.substring(1)
+        'b' -> Blob.of(kotlin.io.encoding.Base64.decode(answer.substring(1)))
         else -> error("no value: $answer")
     }
 

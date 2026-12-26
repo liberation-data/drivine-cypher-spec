@@ -36,10 +36,12 @@ import org.drivine.schema.made
  *   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, in order; `ensuring`, the
  *     block that makes them only where the store's version is not the module's, and on Postgres then the function of
  *     failure where the session finds none (`PostgresDdl.fail`, not in `ddl`) (null on SQLite, whose `ddl` is all
- *     `IF NOT EXISTS`); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
+ *     `IF NOT EXISTS`); on SQLite, `indexes`, the index of each of Drivine's own two labels, not in `ddl`, which a library
+ *     runs after it where `indexesMade` counts fewer and carries on where SQLite refuses the write ([SqliteDdl.openIndexes],
+ *     #936); and on Oracle, `functions`, each function's own statement, and `versions`, each function's
  *     `-- drivine:<hash>` by name, which `ensuring` reads to make again a function of another version; and `storedFunctions`, `{"probes": {…}, "noFunction": […]}`:
  *     in `probes`, the statement that finds whether the session may call the functions each compiler flag names, by the
- *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`); in `functions`, for each flag, each function
+ *     flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`, `casingStored`); in `functions`, for each flag, each function
  *     it gates by its name and a statement that calls that one alone, so a library names the one a session may not call; and
  *     in `noFunction`, the error numbers a probe fails with where it finds none
  *     ([OracleFunctionProbes]); on Postgres, `storedFunctions` alike, for the flag `listTextStored`, with `noFunction` the
@@ -65,8 +67,14 @@ import org.drivine.schema.made
  * - The same request with `stampParameters: {"storeId": …, "assignedAt": …}`, `restamp: true` or
  *   `markerParameters: {"scope": …, "version": …, "items": …, "appliedAt": <ms>}` is answered `{"parameters": {…}}`, what
  *   the stamp's `assignIfAbsent`, its `restampLayout` or the marker's `merge` binds ([StoreStamp.assignParameters],
- *   [StoreStamp.restampParameters], [MarkerStatements.mergeParameters]), so a host binds them as drivine4j does. A request
- *   that gives more than one of the three is an error.
+ *   [StoreStamp.restampParameters], [MarkerStatements.mergeParameters]), so a host binds them as drivine4j does.
+ * - On Oracle, the same request with `lowering: {"value": "<SQL>", "casingStored": …}` is answered `{"lowering": "<SQL>"}`,
+ *   the CLOB `value` lowered as compiled `toLower()` lowers it, by `<graph>_lower` where `casingStored`, else by the lowering
+ *   written out; with `"into": "<variable>"` too, the PL/SQL statement that sets that CLOB variable to it ([OracleDdl.lowered],
+ *   [OracleDdl.loweredInto], liberation-data/drivine-cypher-spec#919). A library's fill of the lowercased copies and its write
+ *   block lower by it, so they never write the lowering themselves.
+ *
+ * A request that gives more than one of `stampParameters`, `restamp`, `markerParameters` and `lowering` is an error.
  */
 @DrivineInternalApi
 internal object StoreJson {
@@ -88,6 +96,7 @@ internal object StoreJson {
                 parameters(StoreStamp.restampParameters(StoreStamp.engine(ddl)))
             }
             given.has("markerParameters") -> parameters(markerParameters(ddl, given["markerParameters"]))
+            given.has("lowering") -> lowering(ddl, given["lowering"])
             else -> statements(ddl)
         }
     } catch (e: Exception) {
@@ -137,7 +146,7 @@ internal object StoreJson {
                 answer["session"] = OracleSession.STATEMENTS
                 answer["labelled"] = ddl.labelledIndexesQuery()
             }
-            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null }
+            is SqliteDdl -> { answer["ddl"] = ddl.ddl; answer["ensuring"] = null; answer["indexes"] = ddl.openIndexes; answer["indexesMade"] = ddl.indexesMade }
             else -> {}
         }
         LayoutGate.declaration(ddl)?.let { declaration -> answer["gate"] = linkedMapOf("declaration" to declaration, "refusals" to LayoutGate.refusals(ddl)) }
@@ -194,10 +203,24 @@ internal object StoreJson {
         return MarkerStatements.of(ddl).mergeParameters(scope, version, items, appliedAt)
     }
 
+    /**
+     * The answer to a request's `lowering`, `{"value": "<SQL>", "casingStored": true|false, "into": "<variable>"}`, on Oracle:
+     * `{"lowering": "<SQL>"}`, the CLOB `value` lowered as compiled `toLower()` lowers it ([OracleDdl.lowered]), or with `into`
+     * the PL/SQL statement that sets that variable to it ([OracleDdl.loweredInto]).
+     */
+    private fun lowering(ddl: StoreDdl, given: JsonNode?): String {
+        require(ddl is OracleDdl) { "lowering is asked of an Oracle store." }
+        require(given is ObjectNode) { "lowering gives {\"value\": …, \"casingStored\": …}, and \"into\" where it is a statement." }
+        val value = given["value"]?.takeIf { it.isTextual }?.textValue() ?: throw IllegalArgumentException("lowering gives value as SQL text.")
+        val stored = given["casingStored"]?.takeIf { it.isBoolean }?.booleanValue() ?: throw IllegalArgumentException("lowering gives casingStored as true or false.")
+        val into = given["into"]?.takeUnless { it.isNull }?.let { it.textValue() ?: throw IllegalArgumentException("lowering gives into as a variable's name, or leaves it out.") }
+        return PlanJson.writePlain(mapOf("lowering" to if (into == null) ddl.lowered(value, stored) else ddl.loweredInto(into, value, stored)))
+    }
+
     private fun parameters(parameters: Map<String, Any?>): String =
         PlanJson.writePlain(mapOf("parameters" to parameters))
 
-    private val PARAMETER_SETS = listOf("stampParameters", "restamp", "markerParameters")
+    private val PARAMETER_SETS = listOf("stampParameters", "restamp", "markerParameters", "lowering")
 
     private val STORES = listOf("postgres", "oracle", "sqlite", "neo4j", "memgraph", "falkordb")
 

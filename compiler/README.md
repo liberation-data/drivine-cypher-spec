@@ -61,6 +61,25 @@ a host tells it from a text (liberation-data/drivine-cypher-spec#483). A path is
 comes back as its properties (#164). Each library decodes the rows itself. Untyped, a statement compiles byte for byte
 as it did before, and the corpus checks that.
 
+### Nodes a value holds
+
+Within the SQL, a list, a map or any other value the statement builds holds each node or relationship in it as its token,
+`{"$n": id}` or `{"$r": id}`, in the value's one JSON text (`Value.Held`, liberation-data/drivine-cypher-spec#931). A
+user's map key that begins with `$` is held with another `$` before it, so no map a statement writes or is given spells a
+token. Every operation on the value (an index, `head()`, `last()`, a slice, `tail()`, `reverse()`, `+`, a comprehension,
+a quantifier, `reduce()`, an `UNWIND`, `collect()`) moves each token with its item, and `=`, `IN`, `DISTINCT`, a group and a
+`UNION` key the value as any JSON value is keyed, a token by its kind and its id, so two nodes with equal properties stay
+apart. An order sorts a value that may itself be a token as Cypher orders kinds, a map before a node and a node before a
+relationship, each by its id; an order, or `<` and the like of two values, by a list or a map that holds a token is refused
+by name, as a store would order the token as a map, and so are `min()` and `max()` of any value built that is or holds one.
+A list of nodes alone is a list of their ids, which becomes tokens where it meets other values. A property, a map
+projection, `keys()`, `properties()`, `labels()` or `type()` of an item that may be a node reads the node's by its id;
+`id()`, `elementId()`, `startNode()`, `endNode()`, a label's test, a pattern, a `SET` or a `REMOVE` of it, and a `DELETE`
+of it but where it is built of nodes and relationships alone (`m.a` of `{a: n}`), are refused by name, as of any value that
+isn't a node or a relationship the statement binds. The statement's last `RETURN` writes each token as the node's or the
+relationship's properties, read as the statement ends, so a host never sees one: to the depth the compiler knows a token
+may be at, so a `reduce()` whose step nests what it gathers deeper than three lists or maps is refused by name.
+
 ### Long constant literals
 
 A list or a map literal that is constant (texts, truth values and numbers, in lists and maps, and no null) and holds
@@ -139,7 +158,8 @@ JavaScript registers each as a call of the module's own, rather than keeping a c
 ```
 
 `store` is `postgres`, `oracle` or `sqlite`. `graph` has the graph's `name`; the rest of it is Oracle's, and may be left
-out: `nullsEqualStored`, `eraStored` and `temporalArithmeticStored` (true where left out), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
+out: `nullsEqualStored`, `eraStored`, `temporalArithmeticStored` and `casingStored` (true where left out, see
+[Upper and lower case on Postgres and Oracle](#upper-and-lower-case-on-postgres-and-oracle) for the last), `indexedProperties`, `oracleRowsAsText`, `oracleReencodeJson` and
 `oracleReadsAsText` (false where left out, see [Oracle's rows as text](#oracles-rows-as-text),
 [Oracle's documents encoded again](#oracles-documents-encoded-again) and [Oracle's reads as text](#oracles-reads-as-text)). On Postgres,
 `listTextStored`, false where left out, has `toString()` of a list of open kind call the graph's `<graph>_list_text` where
@@ -153,16 +173,20 @@ not the other's, which Oracle would evaluate over `props` as a filter on each ro
 (liberation-data/drivine-cypher-spec#306): an indexed lookup of 100 nodes took 4.18 ms on Oracle 23.26.4 with both, 1.37 ms
 with the one. Given no kind, as before #306, both are compared, and Oracle reads through whichever index is there. On every store,
 `vectorIndexes`, the graph's vector indexes as its catalog records them, `[{name, label, property, dimensions, similarity}, …]`
-(`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name:
+(`GraphOptions.vectorIndexes`, `SqlCypherCompiler.vectorIndexes`), is what `db.index.vector.queryNodes` finds by name, and
+on SQLite `vectorTables`, `{<index name>: <side table>, …}`, the table each index's record names, which the search reads
+(`GraphOptions.vectorTables`; an index left out is searched by each node's JSON, liberation-data/drivine-cypher-spec#834):
 see [Vector search in the module](#vector-search-in-the-module). `typed`, false where left out, asks for the rows' nodes and
 relationships tagged and for the columns: see [Columns and typed rows](#columns-and-typed-rows). The answer is one of:
 
 - `{"sql": …, "parameters": {…}, "setup": […], "warnings": […], "nonFinite": false}`, and on Oracle
-  `"storedFunctions": {"nullsEqual": …, "era": …, "temporalArithmetic": …}`. Run `setup` first (on Postgres, the function a statement that
+  `"storedFunctions": {"nullsEqual": …, "era": …, "temporalArithmetic": …}`, with `"fail": true` after them where the
+  statement calls `<graph>_fail` and `"casing": true` where it calls the functions of casing. Run `setup` first (on Postgres, the function a statement that
   writes is), then `sql`, binding `parameters`, each as given: the compiler names them, and binds some of its own, a long
   constant literal's `_cyl_<n>` among them (see [Long constant literals](#long-constant-literals)). `nonFinite` says NaN or an infinity may come back in the rows as
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
-  without them is compiled for again with `nullsEqualStored`, `eraStored` or `temporalArithmeticStored` false.
+  without them is compiled for again with `nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored` or
+  `casingStored` false.
   With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin.
 - `{"error": "<message>"}`: the request is no request.
@@ -239,7 +263,8 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      three libraries ship SQLite 3.53 or later, drivine4j refusing compiled Cypher below 3.53.2), keep the label's
      count and length and queue each node written (`<table>_q`), and
      `catchUp` writes the queued nodes' words into the table (`SqliteSql.fullTextCatchUp`). The library runs the plan's
-     `behind` first, a read that gives 1 where the queue holds a node, and `catchUp` only where it does, then `sql`, in
+     `behind` first, a read that gives 1 where the queue holds a node, or where the index's words were read by other
+     tables than the module's (#940), and `catchUp` only where it does, then `sql`, in
      the search's transaction: a statement that writes takes SQLite's write lock even where it writes nothing, so a
      `catchUp` run before every search would make each one a writer. Where `catchUp` can't run, on a connection that
      can't write or where SQLite is busy, the library plans the search again with `fts5` null, which reads no part of the
@@ -382,7 +407,7 @@ order (numbers by value, text by code point, temporals by time), and every store
   embedding is tested for a length as it is matched, so one of no length is no root: Neo4j's index refuses to be asked by
   one, and Memgraph's and FalkorDB's give one as a neighbour (#409). A neighbour the index doesn't give a root is
   missed, and the plan warns so: for `All` that a root's neighbours can be incomplete, for `After` that pairs can be
-  missed. SQLite makes no index, and measures every pair either way.
+  missed. SQLite reads no side table among ids yet (#834), and measures every pair either way.
 
 Of two neighbours that score exactly alike, the one placed first among the ids comes first (#412): on a SQL store by each
 root's place, then its `nid`; on a graph engine by `_next` where every pair is measured; and through the index by
@@ -400,7 +425,8 @@ under, `$$e` for a name `$e` that begins with `$` (`ValueLayout.escape`), as the
 - On a SQL store a nearest search's `sql` is one `SELECT` of the ranked candidates, each node's row (`nid`, `labels`,
   `props` and `stamp`) and its `score`: the nearest
   `searchK` (or `topK`) nodes of the root's labels, through Postgres's HNSW index or Oracle's side table and its vector
-  index, or measured one by one (and on SQLite always so, by the library's `drivine_similarity`). By cosine, a node whose
+  index, or measured one by one (on SQLite by the module's `drivine_similarity`, each node the index's side table holds by its
+  packed embedding and each queued since by its JSON, #834). By cosine, a node whose
   embedding has no length, all zeros, is left out, as Neo4j's cosine index leaves it out (#160). The search reads the
   embedding by the expression the module's DDL makes the index over, so the index answers it. The library reads its
   projection from the candidates' own columns, with no second join of its node table: on Oracle 23.26 such a join, on
@@ -448,7 +474,11 @@ Over JSON it is the same entry, `CompileJson.compile`: a request with `vector` i
 
 The answer is `{"sql": …, "parameters": {…}, "vector": …, "labelCheck": …, "indexK": …, "warnings": […]}`, with `cypher`
 in place of `sql` on a graph engine, `"timeoutMillis": …` after the warnings where the plan gives one, and on a graph
-engine's search among ids `"places": […]` last; or
+engine's search among ids `"places": […]` last; on SQLite, where the request's `index` gives `{"table": …}`, the side table
+the index's record names (its `object_name`; liberation-data/drivine-cypher-spec#834), `"catchUp": […]` and `"behind": …`
+last. The library runs `behind`, and `catchUp` where it gives 1, then `sql`, in the search's transaction, as a full-text
+search's, with the same lock rules; but where `catchUp` can't run the library runs `sql` as it is, which reads each queued
+node's embedding from its JSON, so the search is right either way and only slower; or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
@@ -617,6 +647,111 @@ The rows are the same. drivine4j's live suite runs the case on a session that al
 before it, so its two such parses brought the instance within tens of MB of `PGA_AGGREGATE_LIMIT` (2 GB), and the few MB
 more that numbering a group's rows first added to those statements (#721) failed the case with ORA-04036. Measure a
 statement's PGA before taking the hint out.
+
+### Oracle's hard parse and a + of lists
+
+A `+` whose sides' kinds the statement leaves open is written for each kind they may be (a number, a text, a list, a map),
+and reads each side some fifty times. A `+` of `+`s reads the inner one's subquery as often again, and Oracle's hard parse
+grows combinatorially with it: of the `UNWIND` of `ns[0..1] + ids[0..1] + ns[1..] + ids[1..]` over two nodes, two sides
+parsed in 49 ms, three in 29 s, and four never: `EXPLAIN PLAN` of it ran 27 minutes before it was killed. Neither
+`NO_QUERY_TRANSFORMATION`, cost-based transformations turned off, `OPTIMIZER_FEATURES_ENABLE = '11.2.0.4'` nor `NO_MERGE`
+of the `WITH`s' views planned it. So on Oracle a `+` of two values the statement knows are lists, and `reverse()` of one,
+is written as a list's alone (`knownListsAlone` in `OracleCypherCompiler`): the same rows from narrower SQL, parsed in
+0.12 s (#931). Postgres and SQLite write each kind as before. The SQL Oracle never planned is kept as a repro in
+`src/jvmTest/resources/oracle/list-sum-unwind/` (`OracleListSumTest`).
+
+### Upper and lower case on Postgres and Oracle
+
+`toUpper()` and `toLower()` give Java's `toUpperCase(Locale.ROOT)` and `toLowerCase(Locale.ROOT)`, as Neo4j's do, on every
+store (#919). SQLite calls the module's `drivine_upper` and `drivine_lower`. Postgres and Oracle compile them to their own
+`upper` and `lower`, which map a code point to one or none and know no final sigma, so the compiled SQL writes Java's cases
+around them. A text that holds none of the characters below is cased by the store's function alone, as before, so it pays
+one test of a character class.
+
+- **Uppered to several.** The 102 code points Java uppers to several, as Unicode's unconditional special casing has them
+  (`ß` to `SS`, `ﬁ` to `FI`, `ΐ` to three code points), come from the module's `UPPER` table
+  (`CommonUnicode.upperedToSeveral`). Postgres uppers a text that holds one a character at a time, by a JSON map of them
+  or by `upper`. Oracle, which can't split a text so where it may be a CLOB, replaces each before `UPPER`.
+- **Later than the store's tables.** Some letters are cased in Unicode 16.0, Neo4j's JDK 25's, but not in the store's
+  tables, as measured on every code point. On Postgres (17, as the test container runs it) that's the 27 pairs of
+  letters 16.0 gave a case. On Oracle 23.26 it's 20 letters (`ɐ` to `Ɐ` …), `Ⱥ` and `Ⱦ`. Each is mapped as Java maps it.
+  Oracle's `UPPER` also maps U+A7D3 and U+A7D5, which have no upper case, to code points Unicode leaves unassigned:
+  those are put back.
+- **İ** lowers to `i` and a combining dot above, as Java lowers it, where both stores lower it to `i`.
+- **The final sigma.** A capital sigma lowers to `ς` where a cased character is before it in its word and none after,
+  and to `σ` elsewhere. Java reads a word by its legacy `BreakIterator`: letters joined across one character that may
+  stand between them (`'`, `.`, `-` …), digits across one that may stand between digits, letters and digits in turn, and
+  a mark with the letter before it. The SQL reads those runs in two regular-expression steps (`FinalSigma`): the last `Σ`
+  of a run with a cased character before it is marked; then a mark with a cased character after it in its run is `σ`,
+  and any other `ς`. Oracle's regular expressions have no lookaround and are capped at 512 bytes (ORA-12733), so Oracle
+  reads the common characters that join letters and the combining diacritical marks alone. `FinalSigmaTest` holds both
+  sets to Java's rule on Greek and Latin text, and the spec's case "Upper and lower case as Neo4j writes them" holds each
+  store to Neo4j's rows.
+
+  It differs from Java's rule only on texts no real word is in, and so is documented, not exact. Measured on 100,000
+  texts of characters chosen to break it, 6.1% on Postgres and 8.5% on Oracle lower a sigma otherwise. Of 200,000 texts of
+  Greek and Latin words, digits, accents and punctuation, and of every code point alone, none does, on either store. The
+  classes it differs on:
+  - a character Java counts as cased that its word breaks don't read as a letter (`ⒶΣ`, `ᴬΣ`, U+0345);
+  - kana and ideographs, which Java reads as words of their own (`アΣ`, `一‧Σ`);
+  - a titlecase letter after the sigma (`AΣǅ`), which the stores' `[:upper:]` and `[:lower:]` don't hold;
+  - a joiner (U+200C, U+200D) after a character that stands between letters (`ΣΣ.`, U+200D, `a`);
+  - a mark the stores read as a letter (U+0345, U+0363 to U+036F, the combining letters of U+1AB0 to U+1AFF and
+    U+1DC0 to U+1DFF) after a character that stands between letters (`a.`, U+0363, `Σ`), which Java's word breaks read
+    with that character.
+
+  A text that already holds U+E000, the private use character that marks a sigma between the two steps, has its sigmas
+  lowered by the store's `lower` alone, to `σ`, so that the U+E000 is kept.
+
+  An exact sigma would need a function each store keeps (#951).
+- **A text that grows past 4,000 bytes on Oracle.** A `VARCHAR2` is cut off past 4,000 bytes where `REPLACE` makes it
+  longer, so a short text that holds one of these characters is cased as a `VARCHAR2` only where it can't grow past them:
+  up to 1,333 bytes for `toUpper()` (`ΐ` takes 2 bytes, its upper case 6) and 2,666 for `toLower()` (`Ⱦ` takes 2, `ⱦ` 3).
+  A longer one is cased as a CLOB.
+- **The SQL's size.** A call site of `toUpper()` writes about 1.7 KB more SQL on Postgres, and `toLower()` about 2.3 KB.
+  On Oracle each calls the store's functions of casing (`OracleCypherCompiler.casingFunctions`): `<graph>_upper_short`
+  and `<graph>_lower_short` of the text as a `VARCHAR2`, and where that gives null, as it does past the bytes above,
+  `<graph>_upper` and `<graph>_lower` of it as a CLOB, the forms the text takes there. Each function is `OracleCasing`'s
+  SQL over its argument, run as a query, so its text, its null and its type are what that SQL written out gives; and
+  `DETERMINISTIC`. Written out, the casing was about 8.6 KB for `toUpper()` and 4.4 KB for `toLower()` at each of
+  those forms, and a statement that groups by `toUpper(p.name)` and orders by it beside `count(*)`, as queries.yaml's
+  "Implicit grouping key" and "Order by a key's expression beside an aggregate" do, took Oracle past
+  `PGA_AGGREGATE_LIMIT` to parse (ORA-04036), every time, as a sort term did (#774). `casingStored`, true where left out,
+  says the session may call them; `storeStatements`' probe of it calls each (below). A store whose user may not make a
+  function has none, and a library compiles with `casingStored` false there, which writes the casing out as before: such
+  a statement may meet ORA-04036 there still. A statement that calls them says `"casing": true` in its
+  `storedFunctions`. A fragment takes the same flag, and says the same ([Fragments](#fragments)). And the schema plan's
+  sample of the keys a refill would make lowers each by `<graph>_lower_short` where the plan is asked with
+  `casingStored` (true where left out), else written out as before: it reads each key four times, so a key of three
+  properties wrote some 15 KB of the lowering, about 1.3 KB with the calls (`OracleSchema(ddl, casingStored)`, `schemaPlan`'s `casingStored`, below).
+- **The lowercased copies, by the same lowering.** A `@CaseInsensitive` property's copy (`__drivine.lower.<property>`)
+  is compared with `toLower($p)` by a lookup, so it is written by the same SQL, from one source on each store:
+  `PostgresCasing.lower` and `OracleCasing.lower` (#953). Compiled `toLower()` writes it where it is read on Postgres. The
+  store keeps it as a function, `<graph>_lower(text)`, made with its functions (Postgres's `drivine:23`, an Oracle function
+  versioned by its body, which compiled `toLower()` calls with `casingStored`), and every copy is written through that: Postgres's `<graph>_lowered`, which a save and a bulk import write
+  copies by; each library's Oracle write block; each library's fill of the copies on both stores, which writes
+  `<graph>_lower(<property>)` and compares the copy a node holds with that; and a uniqueness constraint's sample of the
+  keys a refill would make (on Oracle by `<graph>_lower_short`, the same lowering over the `VARCHAR2` a key is grouped
+  as, null past 2,666 bytes as written out, or written out with `casingStored` false). On Oracle a library writes neither by hand: its fill writes and compares each copy by
+  `OracleDdl.lowered(value, casingStored)` and its write block sets the copy by `OracleDdl.loweredInto(target, value,
+  casingStored)` (through the JSON entry, `storeStatements`' `lowering`, below), with `casingStored` as its probe finds it,
+  so a store whose session may not call `<graph>_lower` lowers its copies by the same SQL written out, and a lookup
+  compiled with `casingStored` false lowers its value so too. A copy written by the store's own `lower`, before #953, differs from it on `İ`, a final sigma
+  and the later letters, and a lookup would miss its node: those copies' records hold no lowering, so the next `ensure`
+  fills them in again (#960), and until then a lookup lowers the property itself. `LowerCopies.LOWERING`, the version a
+  record holds, is the digest of the SQL of both stores too, so a change to either fills the copies in again.
+  An ensure makes `<graph>_lower` before anything calls it (on Postgres in the one block that replaces `<graph>_lowered`),
+  so on a store not yet ensured to it a write that calls it fails, naming it, and writes no copy. An earlier version
+  doesn't refuse a store a later one made: while both run, as in a rolling deploy, its Oracle write block lowers by
+  `LOWER`, and its Postgres ensure makes the store `drivine:22` again, `<graph>_lowered` lowering by `lower` for every
+  process until a later version ensures again, and the copies it writes so are under a record already current. On
+  Postgres the later version heals them: its `ensuring` (on a provider's first connection, or the plan's `prepare`)
+  finds the store at another layout and runs the `ddl`, whose last statement but the mark takes the lowering off every
+  record of the copies (`PostgresDdl.staleLowerCopies`), so its next `ensure` fills each in again, and until then its
+  lookups lower the property themselves. Neither Oracle nor SQLite keeps a mark an earlier version moves back: there
+  the copies an earlier version writes are under a record already current, which no `ensure` fills in again, and a
+  lookup misses their nodes. Once no earlier version runs, `recreate()` each item over the copies, or
+  `SchemaManager.recreateAll`, which fills every copy in again, recorded or not.
 
 ### A chain of WITHs
 
@@ -797,12 +932,19 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
   - on a SQL store, `ddl`, the statements that make the graph's tables, indexes and functions, and `ensuring`, the block
     that makes them where the store's version is not the module's, and on Postgres then `<graph>_fail` where the session
     finds none, which `ddl` doesn't hold (null on SQLite; see [A refusal as a statement runs](#a-refusal-as-a-statement-runs));
+  - on SQLite, `indexes`, an index of each of Drivine's own labels, the store stamp's and the schema marker's, so opening
+    the store reads them and not every node (liberation-data/drivine-cypher-spec#936), and `indexesMade`, how many of them
+    are there. They are not in `ddl`, so a store made before them is made still and a connection that may only read the
+    file opens it: the library runs them after the store is made or found where `indexesMade` is fewer, and carries on
+    where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
-    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`), the statement
+    in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`, `casingStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
     and `<graph>_text_float`, which `toFloat()` reads a text by on the same flag, drivine4j#696; `temporalArithmeticStored`'s calls the function of
-    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346;
-    `failStored`'s calls `<graph>_fail(NULL)`, which gives null, #400); in `functions`, by the same flag's name, each function it gates by its name and the
+    temporal arithmetic and `<graph>_list_text`, which `toString()` of a list of open kind calls on the same flag, #346, and
+    `<graph>_key_text`, which a map's text writes each key by on that flag, and `<graph>_list_text` in turn, #966;
+    `failStored`'s calls `<graph>_fail(NULL)`, which gives null, #400; `casingStored`'s calls `<graph>_lower`,
+    `<graph>_lower_short`, `<graph>_upper` and `<graph>_upper_short`, #919); in `functions`, by the same flag's name, each function it gates by its name and the
     statement that calls that one alone, so a library whose flag's probe fails names the function the session may not call; and in `noFunction`, the Oracle error numbers that
     mean it may not (904, 942, 1031, 6575).
     A library compiles with every flag it may call (drivine4j#808, #811), and `failStored` only where it opts in; and `session`, the statements a library runs once
@@ -848,9 +990,20 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     the `constraint` that keeps one, after `prepare`.
 
   With `stampParameters`, `restamp: true` or `markerParameters`, the answer is `{"parameters": {…}}`, what the stamp's
-  `assignIfAbsent`, its `restampLayout` or the marker's `merge` binds; a request gives one of the three at most.
+  `assignIfAbsent`, its `restampLayout` or the marker's `merge` binds. On Oracle, with `lowering: {"value": "<SQL>",
+  "casingStored": …}`, the answer is `{"lowering": "<SQL>"}`: the CLOB `value` lowered as compiled `toLower()` lowers it, a
+  call of `<graph>_lower` where `casingStored`, else `OracleCasing.lower` written out; and with `"into": "<variable>"` too,
+  the PL/SQL statement that sets that CLOB variable to it, `v := <graph>_lower(value);` or `SELECT … INTO v FROM DUAL;`,
+  whose `value` is a CLOB variable (not a column, other SQL or a `JSON_OBJECT_T`'s `get_clob`), #919. A library's Oracle fill of the lowercased
+  copies writes and compares each copy by the first, and its write block sets each copy by the second, with
+  `casingStored` as `storedFunctions`' probe of it finds it. A request gives one of the four at most.
   `store.yaml` and `marker.yaml` pin every statement.
-- **`schemaPlan`** names a store, as `storeStatements` does, and one of:
+- **`schemaPlan`** names a store, as `storeStatements` does, on Oracle `casingStored` beside it (true where left out),
+  given with each `start` and `resume` as the library's probe of it finds it (`storeStatements`' `storedFunctions`), and
+  one of the following. With it, a refill's sample (`store.yaml`'s `refilled` sample) lowers each key by
+  `<graph>_lower_short`; false, it writes the lowering out, as `store.yaml`'s sample with `casingStored: false` pins it
+  (#919). The state holds no flag: a resume given another than the round that sampled is refused, as a state that does
+  not match its request, so a plan never samples by one lowering and goes on by the other. In Kotlin, `StoreSchema.of(ddl, casingStored)` or `OracleSchema(ddl, casingStored)`. The rest:
   - `validate`, a request: `{"refusal": …}`, null where nothing conflicts;
   - `start`, a request, and `now`, the host's clock in milliseconds, or `resume`, the state the last answer gave, with
     `outcomes`, what each of its actions did, and `now`: `{"run": [<action>, …], "state": <state>}`, the actions to run in
@@ -912,7 +1065,7 @@ A library's object manager writes its own SQL, and asks for the parts of it that
 ```
 
 - `fragment` gives one of `condition`, `value` or `order`, an order with `descending` (false where left out), and `variables`: each a row of the library's SQL, `{"node": "<alias>", "labels": [...]}` or `{"relationship": "<alias>"}`. An alias ends with `_`, as none the compiler gives its own rows does, so a subquery the fragment writes doesn't take the library's row for one of its own (`n1`, `x`): another is refused. A node's columns are the table of nodes' (`nid`, `labels`, `props`, `stamp`); a relationship's, the table of relationships'.
-- A node's `labels` are those the library matched it by. An equality of its property with a value is then written with the index of that label and property, where the store's indexes are a label's: Oracle's, for the properties the graph's `indexedProperties` names. Postgres's and SQLite's indexes answer it without them. Only an equality the row must pass is written so, one of the condition's own conjuncts, not one within a subquery or a quantifier, which may stand under a `NOT` or beside an `OR`; and each of its branches, the one that lets through a value the index holds no key of too, is true only of a node with each label whose index it reads (drivine-cypher-spec#373). `impliedLabels` gives those labels, by variable, `{"n": ["Person"]}`: every row the condition keeps carries them, so the library's query need not test them again. It is empty for a value, an order, and on Postgres and SQLite, whose indexes' tests hold for a node of any label. A library reads it, and doesn't look for a label's test in the terms' text. On SQLite a range (`<`, `<=`, `>`, `>=`) the row must pass, of a node's property and a text or a finite number given, is written beside the test of the property's class and key its range index answers, so SQLite searches the index rather than read every node of the label; so are a `STARTS WITH` a text given, and an `IN` a list parameter whose items but its nulls are all texts, all finite numbers or all truth values; a list written in the statement is read item by item as before (drivine-cypher-spec#917). On Oracle such an `IN` is written with the labelled index as an equality is, where the index holds a key of every item (no empty text, none past 4,000 bytes, not Long max or the float 2^63), and `impliedLabels` gives its labels as an equality's.
+- A node's `labels` are those the library matched it by. An equality of its property with a value is then written with the index of that label and property, where the store's indexes are a label's: Oracle's, for the properties the graph's `indexedProperties` names. Postgres's and SQLite's indexes answer it without them. Only an equality the row must pass is written so, one of the condition's own conjuncts, not one within a subquery or a quantifier, which may stand under a `NOT` or beside an `OR`; and each of its branches, the one that lets through a value the index holds no key of too, is true only of a node with each label whose index it reads (drivine-cypher-spec#373). `impliedLabels` gives those labels, by variable, `{"n": ["Person"]}`: every row the condition keeps carries them, so the library's query need not test them again. It is empty for a value, an order, and on Postgres and SQLite, whose indexes' tests hold for a node of any label. A library reads it, and doesn't look for a label's test in the terms' text. On SQLite a range (`<`, `<=`, `>`, `>=`) the row must pass, of a node's property and a text or a finite number given, is written beside the test of the property's class and key its range index answers, so SQLite searches the index rather than read every node of the label; so are a `STARTS WITH` a text given, and an `IN` a list parameter whose items but its nulls are all texts, all finite numbers or all truth values; a list written in the statement is read item by item as before (drivine-cypher-spec#917). Each term of a range's and a prefix's test is marked `likely()`: with no `sqlite_stat1`, SQLite took the test to narrow more than the equalities of the same node that another index answers, and read that index for each row in their place; so marked, it reads the equalities' index where there is one, and the range's where there is none; an index over some of those equalities with the range's property after them it still prefers (drivine-cypher-spec#972). On Oracle such an `IN` is written with the labelled index as an equality is, where the index holds a key of every item (no empty text, none past 4,000 bytes, not Long max or the float 2^63), and `impliedLabels` gives its labels as an equality's.
 - The answer is `{"terms": [...], "parameters": {...}, "nonFinite": false, "hints": [...], "impliedLabels": {...}}`, on Oracle with `storedFunctions` as a statement's answer has it. `hints` are the optimizer hints the library's query that holds the terms puts in its outermost `SELECT` (`SELECT /*+ … */`), on Oracle, `NO_JSON_TABLE_TRANSFORM` always, as a statement that compares a property, reads a list item by its place or reads the graph's tables twice is planned with it, and the library's query reads them beside the fragment's own reads, in a FROM the module doesn't see (without it Oracle 23 may give a comparison the wrong truth, or lose a row's label tests, #415); and `OPT_PARAM('_optimizer_use_feedback' 'false')` where a term tests a node's labels as one read by its key. None on Postgres and SQLite. A library puts in each it is given, as given. On Oracle each subquery a term or a statement reads in a condition, an `EXISTS`, an `IN (SELECT …)` or the count of a `COUNT { … }` or a quantifier, carries `NO_COALESCE_SQ` in its own `SELECT`, where alone it helps: Oracle 23.26 merged an `OR` of two of them wrongly and kept only the first one's rows (drivine-cypher-spec#252). A library writes no such hint itself, and keeps the terms' as they are. A `condition`'s term is for a `WHERE` to keep rows by: it may be false where Cypher's truth is null, as neither keeps the row, so a library never negates it in SQL, and writes `NOT` in the Cypher instead. A `value` is for the library's SQL to group or bind within it, not a column to read back (a statement's columns are, and Oracle re-encodes them as it returns them), nor to compare with SQL's operators, which compare as SQL does and not as Cypher does (temporal values, kinds): a `condition` compares. `typed` beside `fragment` is an error. `nonFinite` is a statement's: where it is true, a value the fragment gives may hold NaN or an infinity as a statement's rows do (`{"$numberDouble": "NaN"}`), and the library reads it back as it reads those. Each parameter `$p` is bound as `_cy_p`, to its JSON text, and on Oracle, where a property is compared with it by its class and key (`IndexKey.of`), as `_cyk_p`, to that key, and then as `_cy_p` only where the SQL reads it elsewhere (#287). A library binds what `parameters` holds beside its own, under those names, and no other, so it names the parameters of two fragments of one statement apart. `{"refusal": …}` is the compiler's refusal of the expression; a fragment that would call a function a statement declares before it is refused, as SQL a library writes declares none, and so is one that aggregates, as that SQL groups no rows for it, and one that calls `randomUUID()` within it (`toUpper(randomUUID())`), which a statement calls first, as a column of each row, so no subquery worked out once gives every row the same UUID: `randomUUID()` alone is called for each row.
 
 **The forms a fragment takes** are those the three libraries' object managers write their filters, orders and seeks in, and no other (`FragmentForms`):
@@ -925,6 +1078,18 @@ A library's object manager writes its own SQL, and asks for the parts of it that
 - `EXISTS { pattern [WHERE …] }` of one pattern that starts at a node bound already (the library's row, or one an enclosing pattern or quantifier binds), written bare, through nodes and relationships, a variable length among them unnamed, with properties of these forms; or `EXISTS { MATCH pattern [WHERE …] }`; no other subquery.
 
 Anything else is refused by name: `The fragment API doesn't take <form>: …`. What a library writes around its fragments (a seek's chain of terms, a group, an aggregate, a view's projection, a collection's sort) stays its own SQL, with fragments within it.
+
+**The graph's flags** hold for a fragment as for a statement: on Oracle, `nullsEqualStored`, `eraStored`,
+`temporalArithmeticStored`, `failStored` and `casingStored`, given in the request's `graph` (true where left out but
+`failStored`), or in Kotlin on the `OracleCypherCompiler` a library keeps (its constructor's, and the `failStored` and
+`casingStored` it sets). The answer's `storedFunctions` says which of the store's functions the terms call, `"casing": true`
+among them where `toLower()` or `toUpper()` calls the functions of casing, and the compiler's own `callsStored…` say the
+same of the last statement or fragment it compiled, each set back as the next begins. A library whose session may not
+call one compiles the fragment again with that flag false, as it compiles a statement, rather than refuse it (with
+`eraStored` false, a fragment whose temporal key needs a function a statement declares is refused still, above). With
+`casingStored` false, `toLower()` and `toUpper()` write the casing out: every case and form of `fragments.yaml` gives on
+Oracle the terms it pinned before the functions, which `FragmentsTest` holds to the digests pinned then (#919).
+`fragments.yaml` pins the terms compiled with every flag left out.
 
 The spec's `fragments.yaml` pins each case's terms on each store and the rows Neo4j gives for it, and its `table` puts each condition form in each place a library puts one (alone, under `NOT`, beside `OR`, `AND`-ed) and each value form in an order both ways, with the rows Neo4j gives and each store's terms' digests: the module's `FragmentsTest` holds every target to the terms, and each library's runner its store to the rows.
 
@@ -1073,7 +1238,8 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_value_key(json)` | a text two JSON values Cypher finds equal share and two it tells apart don't, for SQL that groups and compares a list or a map by it (`count(DISTINCT …)`, a grouping, `DISTINCT`, a `UNION`, `collect(DISTINCT …)`), never given back: `drivine_canonical`'s, with each number in it, at any depth, written one way for its value, so `[1]` and `[1.0]` are one, as in Neo4j. An integer is its digits; a float that is a whole number from -2^63 up to but not 2^63 is that whole number's digits (`-0.0` is `0`); any other float as Java writes a double (`1.0E-200`), alike on every target; an infinity (`9e999`, `-9e999`) and NaN's tag as they are; a text, a truth value and a temporal value's tag themselves. JSON's null as given, null of null. Deterministic. |
 | `drivine_sort_key(json)` | of a JSON list, a text that orders, as SQLite orders text, as Cypher orders lists; of any other value its JSON text as given, null of null. Deterministic. |
 | `drivine_list_order(a, b)` | -1, 0 or 1, where the JSON list `a` comes beside the list `b` in a comparison (`<`, `>=` …); null where either is no list or the pair that decides isn't ordered. Deterministic. |
-| `drivine_list_text(json)` | the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), where SQLite gave its JSON text: a text without quotes, null as `null`, an integer as its digits, a float as Java writes a double, NaN and an infinity by Java's names, a temporal value's tag as its text, a list within as this writes one, a map within as `{key: value}` in the order of its keys' code points (since version 12, #899); as the compiler's SQL writes it on Postgres and Oracle, in the function each keeps (`<graph>_list_text`, #346). A list or a map three deep fails the statement by name, as that SQL does. Null of null, of JSON's null and of a value that is no list. Deterministic. |
+| `drivine_list_text(json)` | the text of the JSON list as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), where SQLite gave its JSON text: a text without quotes, null as `null`, an integer as its digits, a float as Java writes a double, NaN and an infinity by Java's names, a temporal value's tag as its text, a list within as this writes one, a map within as `{key: value}` in the order of its keys' code points (since version 12, #899), each key as `drivine_key_text` writes it (since version 14, #966); as the compiler's SQL writes it on Postgres and Oracle, in the function each keeps (`<graph>_list_text`, #346). A list or a map three deep fails the statement by name, as that SQL does. Null of null, of JSON's null and of a value that is no list. Deterministic. |
+| `drivine_key_text(key)` | a map's key as `toString()` writes it in a map's text, as Neo4j writes it: as it is where it is an identifier, its first character one Neo4j's identifiers start with and each after it one they may hold (by tables measured in Neo4j, none past the Basic Multilingual Plane), else between backticks, a backtick doubled and a backslash written as the six characters `\u005c` (`` `a b` ``, `` `$n` ``, ``` `` ``` of the empty key). Compiled `toString()` of a map calls it; Postgres and Oracle call the function each keeps, `<graph>_key_text`, by the same tables (#966). Null of null. Deterministic. |
 | `drivine_to_float(text)` | the text as Neo4j's `toFloat()` reads it, as JSON: Java's `Double.parseDouble`, a decimal with a type's letter (`1.5F`) or a hexadecimal float (`0x1p3`), else a number Cypher writes, with a `_` between digits, in hexadecimal or octal, with Cypher's spaces and comments around it; an infinity past a double's range; null where it reads no number. Java's names of NaN and the infinities are null here, as the compiled SQL reads those, and a plain decimal of 17 digits or fewer, itself; it calls this for a longer one, which SQLite's `CAST` may round to the double beside Java's (#635). Postgres calls a function the store keeps, `<graph>_to_float`, and Oracle `<graph>_text_float` (or the `cy_text_float` the query declares), that read alike (drivine4j#696), only where the value may be a text: one the statement writes or is given as no text names none, as Postgres finds a function a statement names as it plans it, and an Oracle store made before `drivine:18` keeps none (#650). Deterministic. |
 | `drivine_to_integer(text)` | a whole number or a decimal, with ASCII's spaces around it, as Neo4j's `toInteger()` reads it, as JSON: as Java's `Long.parseLong`, else its exact value as Java's `BigDecimal` reads it, cut toward zero; past a long's ends, a fraction past them too, it fails the statement, `integer, <text>, is too large`, the text trimmed; where `BigDecimal` reads no number, its scale, the places of its fraction less its exponent, past a 32-bit integer's range, the text's double cast as Java casts it, the long's ends past them. Null of null, and of a text that is no decimal. The compiled SQL casts a whole number of 18 characters at most and a decimal of 15 with no exponent itself, and calls this for any other (#668). Postgres cuts the store's decimal and Oracle the text's digits, and each fails one past a long's range, in the SQL. Deterministic. |
 | `drivine_percentile(list, percentile, name)` | `percentileDisc()` or `percentileCont()`, by its name, of a JSON list of a group's values at a percentile, a JSON number, as Neo4j works it out, as JSON text: the values that are not null ordered as Java's `Double.compare` orders their doubles (NaN last), those equal in the order they came; `percentileDisc` the value at `ceil(p * n) - 1`, `percentileCont` the value at `p * (n - 1)` where that is whole, as it is, an integer still one, and else the two either side interpolated in doubles, `lo * (ceil(i) - i) + hi * (i - floor(i))`. Null where there is no value. A value that is no number, or a percentile null, NaN or out of 0 to 1 beside a value, fails the statement, as in Neo4j (#741): NaN since version 12, as Neo4j 2026.11.0 fails it, where 2026.10.1's casts to `int` took NaN as 0 and picked the first value (#899). Postgres and Oracle work it out alike in their SQL, in `float8` and `BINARY_DOUBLE`, Postgres taking a product that rounds to 0 as 0, as Java does, where `float8`'s `*` fails it. Deterministic. |
@@ -1087,6 +1253,9 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_to_char(value, pattern)` | a timestamp in a pattern of `YYYY`, `MM`, `DD`, `HH24`, `MI`, `SS`, `IYYY`, `IW`, `DDD` and quoted text, its year signed before 0 (`-0044`), or a number in an `FM` pattern (`FM0000`, `FM9999999999990.999999999`), rounded half away from zero, as Postgres's and Oracle's `to_char` write those compiled SQL writes; null where either is null. Deterministic. |
 | `drivine_lower(text)` | the text lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does and as `drivine_fts_words` lowers a node's words: İ to i and a combining dot, a final Σ to ς, Georgian Mtavruli to Mkhedruli; null of null. Compiled `toLower()`, a full-text search without an FTS5 index, and a uniqueness constraint's sample call it (liberation-data/drivine-cypher-spec#916). Deterministic. |
 | `drivine_upper(text)` | the text uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does: ß to SS, a ligature to its letters (ﬁ to FI), ŉ to ʼN, ᾳ to ΑΙ; null of null. Compiled `toUpper()` calls it (liberation-data/drivine-cypher-spec#919). Deterministic. |
+| `drivine_text(operation, text, …)` | SQLite's own `length(text)`, `substr(text, start[, length])` and `replace(text, search, replacement)`, by the text's code points and reading their arguments as SQLite's do, but past a NUL (U+0000), where SQLite's own stop; null where an argument is null. Compiled `size()`, `substring()`, `left()`, `right()` and `replace()` call it where a text holds a NUL, and SQLite's own where none does: `substring()` with a length and `left()` search only the bytes up to what they take (liberation-data/drivine-cypher-spec#927). Deterministic. |
+| `drivine_vector_pack(embedding, dimensions)` | the JSON array of numbers packed as SQLite's vector side table holds it, a BLOB: the byte `01`, its form, then each number rounded to the nearest 32-bit float, little-endian; null where it isn't an array of `dimensions` numbers, or is null. A vector search's catch-up packs each node queued since with it, and the search packs its query vector (liberation-data/drivine-cypher-spec#834). Deterministic. |
+| `drivine_similarity(embedding, vector, similarity)` | a vector search's score of the embedding against the vector, each packed (`drivine_vector_pack`'s) or a JSON array of numbers, by `COSINE`, `(1 + cos) / 2`, or `EUCLIDEAN`, `1 / (1 + d²)`, as the other stores score them: each value a double, summed in their order. Null where either is neither (an empty BLOB, one of another form's byte, or of a length that is no whole number of floats among them), where they differ in size, or where a cosine is asked of one with no length; another similarity fails the statement, naming it. Each library had its own before version 14 (#834). Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
 | `drivine_extension_version()` | the module's version, as it was built (`-Pcompiler.version`, the Maven form: `0.36.0`, `0.36.0-rc.1`), so a host can check it loaded the library it meant to. Deterministic. |
 | `drivine_gc_collect()` | NULL, having collected: see below. Direct-only. |
@@ -1097,7 +1266,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927, makes `drivine_similarity` the module's, reading a packed embedding as well as a JSON one, adds `drivine_vector_pack`, #834, and adds `drivine_key_text`, writing a map's keys by it in `drivine_list_text`, #966).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -1399,8 +1568,21 @@ script's default image to the new one, run it and review the change; `gen/unicod
 committed tables are not those the image's JVM writes. The JVM's tests judge the tables against the test JDK, which may be
 of an earlier release: pin what the new one assigns and reads otherwise in `StandIns` beside `UNICODE_16_ASSIGNED` and
 `UNICODE_16_CHANGED`, and the JDK `judged` trusts whole, and `CommonUnicodeTest.theTablesAreOfNeo4jsUnicodeRelease` checks
-each pinned code point is one the test JDK reads otherwise. An FTS5 index made before the tables move holds words read by
-the old ones: drop it and `ensure` it again (#940).
+each pinned code point is one the test JDK reads otherwise. An FTS5 index whose words were read by other tables is read
+again by the next search: its record keeps the version of the tables its words were read by (`details.words`,
+`SearchText.tablesVersion`, the release of the JDK they were written on and their hash), and where that is missing, of an
+earlier release, or of this release and other tables, as for an index made before the record kept it, the catch-up before
+a search queues every node of its label and stamps this version's (#940). A version of a later release is left as it is,
+so two versions of different releases sharing a store during a rolling deploy don't read each other's words again on
+every search (two of one release and other tables do, until one is gone); a library taken back to an earlier version
+searches words its later one read, which differ where the later release reads a character otherwise. That search pays
+once what an `ensure` that builds the index pays; so does the first search of an index made anew, whose record a create
+leaves without the version, so as not to change the form the store records it in. A connection that can't write
+searches without the index until a search that can has run: run one after upgrading and before serving, as after a bulk load. Where the lower cases, the cased characters or the break classes move,
+or the SQL Postgres and Oracle lower by (`PostgresCasing`, `OracleCasing`), so does `LowerCopies.LOWERING`, the digest of
+them the module's lowering's version is (`LoweringVersionTest` fails until it is set, with `host.yaml`'s `drivine_lower`
+`version` and the rows of `plans.yaml`'s `readLowerCopies` that hold it): each SQL store's lowercased copies recorded with
+the old one are filled in again at the next `ensure` (#960, #953), with no drop.
 
 ### Dependency verification
 

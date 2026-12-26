@@ -700,6 +700,9 @@ class PostgresCypherCompiler(
 
     override fun mapEntries(json: String, alias: String) = "jsonb_each($json) AS $alias (key, value)"
 
+    /** The graph's `<graph>_key_text`, a SQL function Postgres inlines: see `PostgresDdl.keyText`. */
+    override fun mapKeyText(key: String) = "$storedKeyText($key)"
+
     /** `jsonb_array_elements` fails for a value that is no list: a text, a number or a truth value is read as a list of it (#457). */
     override fun oneAsList(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) IN ('string', 'number', 'boolean') THEN jsonb_build_array($x) ELSE $x END" }
 
@@ -773,6 +776,8 @@ class PostgresCypherCompiler(
     }
 
     override fun aggregateList(value: String, order: String?) = "COALESCE(json_agg($value${order?.let { " ORDER BY $it" }.orEmpty()}), '[]'::json)"
+
+    override fun aggregateMap(key: String, value: String) = "COALESCE(json_object_agg($key, $value), '{}'::json)"
 
     override fun collect(value: String, order: String?) =
         "COALESCE(json_agg($value${order?.let { " ORDER BY $it" }.orEmpty()}) FILTER (WHERE $value IS NOT NULL), '[]'::json)"
@@ -880,11 +885,6 @@ class PostgresCypherCompiler(
         return "(SELECT COALESCE(json_agg(d.item ORDER BY d.first), '[]'::json) FROM (SELECT min(e.item_no) AS first, $item AS item FROM ${elements(list, "e")} " +
             "GROUP BY $key${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) d)"
     }
-
-    override fun firstOfEach(list: String, identities: String) =
-        "(SELECT ${aggregateList("v.item", "v.item_no")} FROM ${elements(list, "v")} " +
-            "JOIN (SELECT min(e.item_no) AS first FROM ${elements(identities, "e")} " +
-            "GROUP BY e.item${bareNaN("e.item")?.let { ", CASE WHEN $it THEN e.item_no END" }.orEmpty()}) f ON f.first = v.item_no)"
 
     /**
      * Postgres has no min or max of jsonb, which orders: the first of the values in order is the least. Texts are first ordered
@@ -1022,6 +1022,9 @@ class PostgresCypherCompiler(
     /** The store's function [storedListText] calls. */
     private val storedListText = PostgresDdl.listTextName(graph)
 
+    /** The store's function [mapKeyText] calls. */
+    private val storedKeyText = PostgresDdl.keyTextName(graph)
+
     /** The store's function `toFloat()` reads a text that is no plain decimal by, as Neo4j reads it (`PostgresDdl.toFloat`, drivine4j#696). */
     private val storedToFloat = PostgresDdl.toFloatName(graph)
 
@@ -1150,13 +1153,24 @@ class PostgresCypherCompiler(
 
     override fun containsText(a: String, b: String) = "strpos($a, $b) > 0"
 
+    /**
+     * The SQL text [t] uppered as Java's `toUpperCase(Locale.ROOT)` uppers it, as Neo4j's `toUpper()` does: Postgres's `upper`
+     * maps each code point to one, as Java does but for the 102 Java uppers to several (`ß` to `SS`, a ligature to its
+     * letters) and the small letters later than its tables ([LATER_SMALLS]), measured on every code point. A text that holds
+     * one of those is uppered a character at a time, each by
+     * [UPPERED_TO_SEVERAL] or by `upper`; any other, as before, by `upper` alone (liberation-data/drivine-cypher-spec#919).
+     */
+    private fun uppered(t: String) =
+        "CASE WHEN $t ~ $SEVERAL_CLASS THEN (SELECT string_agg(COALESCE($UPPERED_TO_SEVERAL ->> s.c, upper(s.c)), '' ORDER BY s.i) " +
+            "FROM regexp_split_to_table($t, '') WITH ORDINALITY s (c, i)) ELSE upper($t) END"
+
     override fun function(name: String, json: String): String? = when (name) {
         "keys" -> shared(json) { (x) ->
             keysOrFailure(x, "jsonb_typeof($x)", "(SELECT COALESCE(jsonb_agg(u.k ORDER BY u.k), '[]'::jsonb) FROM (SELECT ${unescapedKey("o.k")} AS k FROM jsonb_object_keys($x) o (k)) u)")
         }
         "size" -> "CASE jsonb_typeof($json) WHEN 'array' THEN to_jsonb(jsonb_array_length($json)) WHEN 'string' THEN to_jsonb(length($json #>> '{}')) END"
-        "tolower" -> "to_jsonb(lower(${text(json)}))"
-        "toupper" -> "to_jsonb(upper(${text(json)}))"
+        "tolower" -> shared(text(json)) { (t) -> "to_jsonb(${PostgresCasing.lower(t) { replaced, body -> shared(replaced) { (r) -> body(r) } }})" }
+        "toupper" -> shared(text(json)) { (t) -> "to_jsonb(${uppered(t)})" }
         "trim" -> "to_jsonb(btrim(${text(json)}))"
         "tostring" -> "to_jsonb(${asText(json)})"
         // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
@@ -1680,6 +1694,34 @@ class PostgresCypherCompiler(
     override fun withoutLabel(labels: String, label: String) = "($labels - ${literal(label)})"
 
     companion object {
+        /** The code points of [UPPER_MAPPED], as a character class of Postgres's regular expressions (see [uppered]). */
+        private val SEVERAL_CLASS by lazy { "'[" + UPPER_MAPPED.keys.joinToString("") + "]'" }
+
+        /**
+         * What [uppered] maps a character at a time: each code point Java uppers to several, and the small letters later than
+         * Postgres's tables ([LATER_SMALLS]), each with what Java uppers it to.
+         */
+        private val UPPER_MAPPED: Map<String, String> by lazy {
+            org.drivine.cypher.text.CommonUnicode.upperedToSeveral + LATER_SMALLS.associate { cp ->
+                val one = org.drivine.cypher.text.CommonUnicode.codePointText(cp)
+                one to org.drivine.cypher.text.SearchText.uppercase(one)
+            }
+        }
+
+        /**
+         * Small letters Unicode 16.0 gives an upper case, which Postgres's tables (17, as the test container runs it) don't:
+         * Garay, U+1C8A, U+A7CD … Measured on every code point (liberation-data/drivine-cypher-spec#919). The capitals beside
+         * them are [PostgresCasing]'s, which lowers them.
+         */
+        private val LATER_SMALLS = listOf(0x19B, 0x264, 0x1C8A, 0xA7CD, 0xA7DB) + (0x10D70..0x10D85)
+
+        /** What Java uppers each of [SEVERAL_CLASS] to, as a JSON object (see [uppered], [UPPER_MAPPED]). */
+        private val UPPERED_TO_SEVERAL by lazy {
+            "'" + UPPER_MAPPED.entries.joinToString(",", "{", "}") { (from, to) ->
+                "\"$from\":\"$to\""
+            } + "'::jsonb"
+        }
+
         /** Sixteen digits, as a number from 2^53 has, after [pastExactContainer]'s `translate` makes each digit a 9. */
         private const val SIXTEEN_NINES = "9999999999999999"
 

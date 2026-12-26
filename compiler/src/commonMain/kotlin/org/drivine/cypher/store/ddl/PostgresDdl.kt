@@ -8,8 +8,10 @@ import org.drivine.cypher.sql.Temporals.Companion.NANOS
 import org.drivine.cypher.sql.Temporals.Companion.OFFSET_BIAS
 import org.drivine.cypher.sql.Temporals.Companion.TIME_BIAS
 import org.drivine.cypher.sql.Temporals.Companion.YEAR_BIAS
+import org.drivine.cypher.store.LowerCopies
 import org.drivine.cypher.store.PostgresSql
 import org.drivine.cypher.store.PostgresSql.hasLabel
+import org.drivine.cypher.text.MapKeyText
 import org.drivine.schema.ConstraintSpec
 import org.drivine.schema.FullTextIndexSpec
 import org.drivine.schema.IndexSpec
@@ -107,7 +109,19 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         "CREATE INDEX IF NOT EXISTS $countDeltasIndex ON $countDeltas (kind, name)",
         lockTable,
         lockSeed,
-    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + listTextFunction() + toFloatFunction() + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+    ).map { it.trimIndent() } + writes.ddl + temporalKeyFunction() + heldFunction() + TemporalArithmeticFunction.postgres(name) + listKeyFunction() + keyTextFunction() + listTextFunction() + toFloatFunction() + staleLowerCopies + "COMMENT ON TABLE $nodes IS '$VERSION'" }
+
+    /**
+     * Takes the lowering off every record of the lowercased copies ([LowerCopies.KIND]), so the next ensure fills each in
+     * again, by [PostgresWriteFunctions.lower], and stamps it current (liberation-data/drivine-cypher-spec#960). Part of
+     * [ddl], it runs only where [ensuring] finds the store at another layout than [VERSION]. An earlier version, ensuring a
+     * store a later one made, makes it its own layout again, `<graph>_lowered` lowering by `lower` for every process, so the
+     * copies written then lie under records already current, which nothing else would fill in again: a later version's
+     * ensuring, on its first connection or the plan's, then finds the store at the earlier layout, and this sends every
+     * copy through the fill. On a store being made, the catalog holds no record.
+     */
+    private val staleLowerCopies: String
+        get() = "UPDATE $catalog SET details = details - '${LowerCopies.STAMP}' WHERE kind = '${LowerCopies.KIND}'"
 
     /**
      * The edge table's two indexes, over each end and the type, as [ddl] makes them: what a traversal from either end reads,
@@ -127,6 +141,12 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     override val lockTable: String get() = "CREATE TABLE IF NOT EXISTS $lock (name text PRIMARY KEY)"
 
     override val lockSeed: String get() = "INSERT INTO $lock (name) VALUES ('$lockRow') ON CONFLICT DO NOTHING"
+
+    /**
+     * The copies are lowered by the store's `<graph>_lower` ([PostgresWriteFunctions.lower]), compiled `toLower()`'s
+     * lowering, so their record holds its version (liberation-data/drivine-cypher-spec#953).
+     */
+    override val copiesLoweredByModule: Boolean get() = true
 
     /** The function compiled Cypher reads a temporal value's text through before a timestamp is read of it: see [heldFunction]. */
     val held: String = heldName(name)
@@ -175,6 +195,29 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
     /** The function compiled Cypher writes a list's text by, as `toString()` writes it: see [listTextFunction]. */
     val listText: String = listTextName(name)
+
+    /** The function a map's text writes each key by: see [keyTextFunction]. */
+    val keyText: String = keyTextName(name)
+
+    /**
+     * Makes [keyText]: the map's key `k` as `toString()` writes it in a map's text, as Neo4j writes it
+     * (`org.drivine.cypher.text.MapKeyText`, drivine-cypher-spec#966): as it is where it is an identifier, its first character
+     * one an identifier starts with and each after it one an identifier may hold, by the tables measured in Neo4j; else between
+     * backticks, a backtick doubled and a backslash written `\u005c`. A `LANGUAGE sql` function of one expression, which
+     * Postgres inlines where it is called, so it costs no call of its own. Its pattern's ranges are of code points, as Postgres
+     * reads a range in a UTF-8 store's pattern. Null of null.
+     */
+    private fun keyTextFunction(): String {
+        val pattern = "^[${bracketed(MapKeyText.startRanges)}][${bracketed(MapKeyText.partRanges)}]*$"
+        val body = "SELECT CASE WHEN k ~ '$pattern' THEN k ELSE '`' || replace(replace(k, '\\', '\\u005c'), '`', '``') || '`' END"
+        return "CREATE OR REPLACE FUNCTION $keyText(k text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '" + body.replace("'", "''") + "'"
+    }
+
+    /** The ranges [ranges] as a bracket expression of a Postgres pattern holds them, each character as it is, escaped where the bracket reads it: every one is of the Basic Multilingual Plane ([MapKeyText]). */
+    private fun bracketed(ranges: List<IntRange>): String = ranges.joinToString("") { range ->
+        fun char(cp: Int): String = cp.toChar().toString().let { if (it in setOf("\\", "]", "[", "^", "-")) "\\" + it else it }
+        if (range.first == range.last) char(range.first) else "${char(range.first)}-${char(range.last)}"
+    }
 
     /**
      * Makes [listText]: the text of a JSON list, as `toString()` writes it, item by item, as Neo4j writes a list (`[1, a]`), the
@@ -808,9 +851,13 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * two datetimes on the first one's wall clock, gives no days between a time of day and another value, and counts the
          * months to an earlier time of day at a month's end to the day before, as Neo4j does (#876, #894, #897); 21 gives null
          * of `inMonths` with a time of day beside a null (#903); 22 writes a map a list holds in `<graph>_list_text`'s text, where
-         * it failed by name (#899, #301).
+         * it failed by name (#899, #301); 23 adds `<graph>_key_text`, which a map's text writes each key by, between backticks
+         * where it is no identifier, as Neo4j writes it (#966), and, among others, the `_lower` function, compiled `toLower()`'s
+         * lowering, Java's `Locale.ROOT` one, which `_lowered` writes each lowercased copy by, where it wrote them by Postgres's
+         * own `lower`, and takes the lowering off every record of the copies where it finds the store at another layout, so the
+         * next ensure fills them in again (#953).
          */
-        const val VERSION = "drivine:22"
+        const val VERSION = "drivine:23"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"
@@ -823,6 +870,9 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
 
         /** [listText]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
         fun listTextName(graph: String) = "${graph}_list_text"
+
+        /** [keyText]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
+        fun keyTextName(graph: String) = "${graph}_key_text"
 
         /** [toFloat]'s name, for the graph [graph]: what it adds to the name is at most 16 long, as each name the store gives is. */
         fun toFloatName(graph: String) = "${graph}_to_float"

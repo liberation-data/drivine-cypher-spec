@@ -12,6 +12,7 @@ import org.drivine.cypher.number.TextInteger
 import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
+import org.drivine.cypher.text.MapKeyText
 
 /**
  * The host functions of [SqliteFunctions] that the module implements, which each host registers on SQLite as they are:
@@ -134,6 +135,15 @@ object HostFunctions {
         } catch (e: SqliteCypherValues.ListTextHeld) {
             result.error(e.message!!)
         }
+    }
+
+    /**
+     * `drivine_key_text(key)`: the map's key [key] as `toString()` writes it in a map's text, as Neo4j writes it ([MapKeyText]):
+     * as it is where it is an identifier, else between backticks, a backtick doubled and a backslash written `\u005c`
+     * (drivine-cypher-spec#966). Null of null.
+     */
+    val keyText = HostFunction(SqliteFunctions.KEY_TEXT, 1, deterministic = true) { args, _, result ->
+        if (args.isNull(0)) result.nullValue() else result.text(MapKeyText.of(args.text(0)!!))
     }
 
     /**
@@ -321,8 +331,28 @@ object HostFunctions {
         if (args.isNull(0)) result.nullValue() else result.text(org.drivine.cypher.text.SearchText.uppercase(args.text(0)!!))
     }
 
+    /**
+     * `drivine_text(operation, text, …)`: SQLite's own `length`, `substr` and `replace` of a text by its code points, past a
+     * NUL, where SQLite's own stop: compiled `size()`, `substring()`, `left()`, `right()` and `replace()` call it where a
+     * text holds a NUL (liberation-data/drivine-cypher-spec#927). See [HostText].
+     */
+    val text = HostFunction(SqliteFunctions.TEXT, -1, deterministic = true) { args, count, result -> HostText.text(args, count, result) }
+
+    /**
+     * `drivine_vector_pack(embedding, dimensions)`: a JSON array of numbers packed as SQLite's vector side table holds it,
+     * which its catch-up writes (liberation-data/drivine-cypher-spec#834). See [HostVector.pack].
+     */
+    val vectorPack = HostFunction(SqliteFunctions.VECTOR_PACK, 2, deterministic = true) { args, _, result -> HostVector.pack(args, result) }
+
+    /**
+     * `drivine_similarity(embedding, vector, similarity)`: a vector search's score of an embedding against a vector, each
+     * packed or a JSON array of numbers, worked out alike on every host. It was each library's own
+     * (liberation-data/drivine-cypher-spec#834). See [HostVector.similarity].
+     */
+    val similarity = HostFunction(SqliteFunctions.SIMILARITY, 3, deterministic = true) { args, _, result -> HostVector.similarity(args, result) }
+
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, keyText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, text, vectorPack, similarity, hostVersion,
     )
 }

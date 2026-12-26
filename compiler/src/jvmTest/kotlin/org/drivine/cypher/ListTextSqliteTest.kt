@@ -72,8 +72,7 @@ class ListTextSqliteTest {
     }
 
     @Test
-    fun `a node or a relationship a form keeps no identity of is refused on every store, and one it keeps is written`() {
-        val refused = TEXT_OF_NODE
+    fun `a node or a relationship a value holds is written by its labels or its type, through every form that builds the value`() {
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
         // Each was written [{name: Z}], its properties, where Neo4j writes the node by its labels.
         listOf(
@@ -93,11 +92,28 @@ class ListTextSqliteTest {
             "MATCH (n:Z) RETURN toString([head(collect(n))])", "MATCH p = ()-->() RETURN toString([last(relationships(p))])",
             // Every key of a map that holds a node, `m {.*}`, was its properties: {a: {name: z}}.
             "MATCH (n:Z) WITH {a: n} AS m RETURN toString(m {.*})", "MATCH (n:Z) WITH {a: n} AS m WITH m {.*} AS p RETURN toString(p)",
-        ).forEach { cypher ->
-            compilers.forEach { compiler ->
-                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
-                assertTrue(failure is CompilerException && failure.message == refused, "${compiler::class.simpleName}: $cypher: $failure")
+        ).let { forms ->
+            // Each now holds the node by its token (liberation-data/drivine-cypher-spec#931), and writes it by its labels, never its properties.
+            val refused = mutableListOf<String>()
+            forms.forEach { cypher -> compilers.forEach { compiler -> runCatching { compiler.compile(cypher) }.onFailure { refused += "${compiler::class.simpleName}: $cypher: ${it.message}" } } }
+            assertTrue(refused.isEmpty(), refused.joinToString("\n"))
+            SqliteStore().use { store ->
+                store.run("CREATE (:Z:alpha:Beta {name: 'z'})-[:T {w: 1}]->(:Y)")
+                forms.forEach { cypher ->
+                    val text = rows(store.table(cypher)).toString()
+                    // tail() of a walk one relationship long is empty.
+                    assertTrue(("(:Beta:Z:alpha)" in text || "(:Y)" in text || "[:T]" in text || text == "[[]]") && "name" !in text && "w:" !in text, "$cypher: $text")
+                }
             }
+        }
+        // reduce() over a list of nodes alone holds each item by its token too, and so writes it by its labels.
+        SqliteStore().use { store ->
+            store.run("CREATE (:Z:alpha:Beta {name: 'z'})")
+            listOf("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))" to "(:Beta:Z:alpha)", "MATCH (n:Z) RETURN toString(reduce(acc = [], x IN [n, n] | acc + x))" to "[(:Beta:Z:alpha), (:Beta:Z:alpha)]")
+                .forEach { (cypher, text) ->
+                    compilers.forEach { it.compile(cypher) }
+                    assertEquals(listOf(text), rows(store.table(cypher)), cypher)
+                }
         }
         SqliteStore().use { store ->
             store.run("CREATE (:Z:alpha:Beta {name: 'z'})-[:T]->(:Y)")
@@ -131,13 +147,10 @@ class ListTextSqliteTest {
     @Test
     fun `a map Neo4j types as one is written entry by entry, and a node alone by its labels, where each gave its JSON text`() {
         val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
-        // A node a form keeps no identity of, alone, is refused, where it gave its properties' JSON text, {"name":"z"}.
-        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))", "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)", "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]").forEach { cypher ->
-            compilers.forEach { compiler ->
-                val failure = runCatching { compiler.compile(cypher) }.exceptionOrNull()
-                assertTrue(failure is CompilerException && failure.message == TEXT_OF_NODE, "${compiler::class.simpleName}: $cypher: $failure")
-            }
-        }
+        // A node coalesce() or an item an UNWIND binds beside another value holds by its token (liberation-data/drivine-cypher-spec#931),
+        // where it gave its properties' JSON text, {"name":"z"}, and was then refused: compiled on every store, written below.
+        listOf("MATCH (n:Z) RETURN toString(coalesce(null, n))", "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)", "MATCH (n:Z) RETURN [x IN [n, 1] | toString(x)]")
+            .forEach { cypher -> compilers.forEach { compiler -> compiler.compile(cypher) } }
         SqliteStore().use { store ->
             store.run("CREATE (:Z {name: 'z', b: 1, B: 2, q: 'a\"b', l: ['1', 'x']})-[:T]->(:Y)")
             listOf(
@@ -170,6 +183,7 @@ class ListTextSqliteTest {
                 "MATCH (n:Z)-[r]->(y) RETURN toString(endNode(r))" to "(:Y)", "MATCH (n:Z) RETURN toString(CASE WHEN n.b > 0 THEN n END)" to "(:Z)",
                 "OPTIONAL MATCH (n:Nope) RETURN toString(n)" to "null", "OPTIONAL MATCH ()-[r:NOPE]->() RETURN toString(r)" to "null",
                 "OPTIONAL MATCH (n:Nope) RETURN toString(head([n]))" to "null",
+                "MATCH (n:Z) RETURN toString(coalesce(null, n))" to "(:Z)", "MATCH (n:Z) UNWIND [n, 1] AS x RETURN toString(x)" to "(:Z)",
             ).forEach { (cypher, text) -> assertEquals(listOf(text), store.rows(cypher).take(1).map { json.readTree(it).let { t -> if (t.isNull) "null" else t.asText() } }, cypher) }
             assertEquals(listOf("{name: z}", "{B: 2, b: 1, l: [1, x], name: z, q: a\"b}", "{a: 1}"), store.rows("MATCH (n:Z) UNWIND [n {.name}, properties(n), {a: 1}] AS m RETURN toString(m)").map { json.readTree(it).asText() })
             // A map whose kind only the row tells, unwound or collected, fails by name as it runs, where it gave its JSON text.
@@ -271,8 +285,7 @@ class ListTextSqliteTest {
         val search = "CALL db.index.vector.queryNodes('chunk_cos', 2, [1.0, 0.0, 0.0]) YIELD node, score"
         listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g")).onEach { it.vectorIndexes = vector }.forEach { compiler ->
             listOf("$search RETURN toString(node)", "$search RETURN toString([node, score])").forEach { compiler.compile(it) }
-            val failure = runCatching { compiler.compile("$search RETURN toString(coalesce(node, node))") }.exceptionOrNull()
-            assertEquals(TEXT_OF_NODE, failure?.message, compiler::class.simpleName)
+            compiler.compile("$search RETURN toString(coalesce(node, node))")
         }
         // Each form that keeps no identity of a node or a relationship it may give, which compiled to its properties, {b: 1, name: z}.
         listOf(
@@ -306,7 +319,29 @@ class ListTextSqliteTest {
             "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m RETURN toString(m['a'])", "MATCH (n:Z) WITH {a: n, b: [x IN [1] | n]} AS m, 'a' AS k RETURN toString([m[k]])",
             // A function the walk doesn't name passes on what its arguments may hold: min() of a list of nodes.
             "MATCH (n:Z) RETURN toString(min([n]))",
-        ).forEach(::assertRefused)
+        ).let { forms ->
+            // Each now holds the node by its token (liberation-data/drivine-cypher-spec#931), and so writes it by its labels, or is refused
+            // by name: never as its properties.
+            SqliteStore().use { store ->
+                // reverse() of a text, as each library registers it: the statements here reverse lists, which the SQL does itself.
+                store.register("drivine_reverse", object : org.sqlite.Function() {
+                    override fun xFunc() = result(value_text(0)?.reversed())
+                }, 1)
+                store.run(checklistGraph)
+                forms.forEach { cypher ->
+                    val refusals = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g")).map { compiler ->
+                        runCatching { compiler.compile(cypher) }.exceptionOrNull()?.message
+                    }
+                    if (refusals.all { it != null }) return@forEach
+                    assertTrue(refusals.all { it == null }, "$cypher: $refusals")
+                    if (refusals[0] == null) {
+                        val text = store.table(cypher).toString()
+                        // Never a node written as its properties, a map: n {.*} of its data writes them, as Neo4j does.
+                        assertTrue("{b: 1, name: z}" !in text && "{name: y}" !in text, "$cypher: $text")
+                    }
+                }
+            }
+        }
         // Oracle works out a reduce()'s step in a function given the row as JSON, where a node is its properties: refused there alone.
         SqliteStore().use { store ->
             store.run(checklistGraph)
@@ -341,7 +376,7 @@ class ListTextSqliteTest {
             "CountStar" to ("MATCH (n:Z) RETURN toString({c: count(*)})" to "{c: 1}"),
             "Case" to ("MATCH (n:Z) RETURN toString(CASE WHEN true THEN n END)" to z),
             "ListComprehension" to ("MATCH (n:Z) RETURN toString([x IN [n] | x])" to "[$z]"),
-            "Reduce" to ("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))" to null),
+            "Reduce" to ("MATCH (n:Z) RETURN toString(reduce(acc = null, x IN [n] | x))" to z),
             "PatternComprehension" to ("MATCH (n:Z) RETURN toString([(n)-->(m) | m])" to "[(:Y)]"),
             // A pattern is a condition alone, as in Neo4j: here, a CASE's.
             "PatternPredicate" to ("MATCH (n:Z) RETURN toString(CASE WHEN (n)-->() THEN n END)" to z),

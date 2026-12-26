@@ -56,7 +56,10 @@ class StoreJsonTest {
                     assertEquals(ddl.ddl, texts(got["ddl"])); assertEquals(ddl.ensuring, text(got["ensuring"])); assertEquals(ddl.functions, texts(got["functions"]))
                     assertEquals(ddl.versions, (got["versions"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! })
                 }
-                is SqliteDdl -> { assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull) }
+                is SqliteDdl -> {
+                    assertEquals(ddl.ddl, texts(got["ddl"])); assertTrue(got["ensuring"]!!.isNull)
+                    assertEquals(ddl.openIndexes, texts(got["indexes"])); assertEquals(ddl.indexesMade, text(got["indexesMade"]))
+                }
                 else -> assertTrue(got["ddl"] == null && got["ensuring"] == null, "on $target, $store: a graph engine has no DDL of its own: $got")
             }
             val stamp = StoreStampStatements.of(ddl)
@@ -87,8 +90,9 @@ class StoreJsonTest {
                 "nullsEqualStored" to "SELECT g_nulls_equal(JSON('[1]'), JSON('[1]')), g_text_float('1') FROM DUAL",
                 "eraStored" to "SELECT g_era('0000-01-01'), g_era_date('-0001-01-01'), g_temporal_key('date', '2024-01-01') FROM DUAL",
                 "temporalArithmeticStored" to "SELECT JSON_SERIALIZE(g_temporal_arith('+', JSON('{\"\$t\":\"date\",\"v\":\"2024-01-01\"}'), JSON('{\"\$t\":\"duration\",\"v\":\"P1D\"}'))), " +
-                    "g_list_text(JSON('[1]')) FROM DUAL",
+                    "g_key_text('a'), g_list_text(JSON('[1]')) FROM DUAL",
                 "failStored" to "SELECT g_fail(NULL) FROM DUAL",
+                "casingStored" to "SELECT LENGTH(g_lower(TO_CLOB('A'))), g_lower_short('A'), LENGTH(g_upper(TO_CLOB('a'))), g_upper_short('a') FROM DUAL",
             ),
             (got["probes"] as ObjectNode).properties().associate { (k, v) -> k to v.textValue()!! },
             "on $target",
@@ -121,7 +125,7 @@ class StoreJsonTest {
             flag to (each as ObjectNode).properties().associate { (name, sql) -> name to sql.textValue()!! }
         }
         assertEquals(probes.keys, functions.keys, "on $target, a function list for each flag")
-        assertEquals(listOf("g_temporal_arith", "g_list_text"), functions.getValue("temporalArithmeticStored").keys.toList(), "on $target")
+        assertEquals(listOf("g_temporal_arith", "g_key_text", "g_list_text"), functions.getValue("temporalArithmeticStored").keys.toList(), "on $target")
         assertEquals(listOf("g_era", "g_era_date", "g_temporal_key"), functions.getValue("eraStored").keys.toList(), "on $target")
         val called = Regex("\\b(g_[a-z_]+)\\(")
         for ((flag, each) in functions) {
@@ -263,7 +267,7 @@ class StoreJsonTest {
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"stampParameters\": {\"storeId\": \"s\"}}}" to "stampParameters gives assignedAt as text",
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"stampParameters\": 1}}" to "stampParameters gives storeId as text",
             "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"restamp\": false}}" to "restamp is true",
-            "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"restamp\": true, \"markerParameters\": {}}}" to "A storeStatements request gives one of stampParameters, restamp and markerParameters",
+            "{\"storeStatements\": {\"store\": \"postgres\", \"graph\": \"g\", \"restamp\": true, \"markerParameters\": {}}}" to "A storeStatements request gives one of stampParameters, restamp, markerParameters and lowering",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": 1}}" to "markerParameters gives {",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"items\": \"\", \"appliedAt\": 1}}}" to "markerParameters gives scope as text",
             "{\"storeStatements\": {\"store\": \"sqlite\", \"graph\": \"g\", \"markerParameters\": {\"scope\": \"s\", \"version\": 1, \"items\": \"\", \"appliedAt\": 1}}}" to "markerParameters gives version as text or null",

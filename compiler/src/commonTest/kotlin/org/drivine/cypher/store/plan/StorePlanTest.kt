@@ -110,9 +110,25 @@ class StorePlanTest {
                 }
                 val run = step["runs"]!!.toList()
                 assertEquals(stores.toSet(), run.flatMap { texts(it["stores"]!!) }.toSet(), "$name, step $index: every store runs")
-                for (each in run) for (id in texts(each["stores"]!!)) replay("$name, step $index on $id", id, request, each)
+                for (each in run) for (id in texts(each["stores"]!!)) {
+                    replay("$name, step $index on $id", id, request, each)
+                    // A refill's sample on Oracle, planned for a library that may not call the store's functions of casing,
+                    // writes the lowering out, as store.yaml's sample with casingStored false pins it (#919).
+                    if (id == "oracle" && "\"refilled\":true" in CypherJson.writeValueAsString(each)) {
+                        casingStored = false
+                        try {
+                            replay("$name, step $index on $id, casingStored false", id, request, each)
+                        } finally {
+                            casingStored = true
+                        }
+                        refilledWrittenOut++
+                    }
+                }
             }
         }
+        // Some of plans.yaml's Oracle runs sample a refill: each is replayed with the lowering written out too.
+        assertTrue(refilledWrittenOut > 0, "no Oracle run sampled a refill")
+        assertEquals(2 * refilledWrittenOut, resumedOtherwise, "each Oracle run that sampled a refill was resumed with the other casingStored")
     }
 
     /** Plans [request] on [id] round by round, as [expected] gives the rounds, and checks the report. */
@@ -124,8 +140,10 @@ class StorePlanTest {
         var step = planner.start(request, first)
         // The same plan through the JSON entry, as TypeScript and Python run it (drivine-cypher-spec#107): each round's actions
         // and the report must be the Kotlin planner's, written as PlanJson writes them.
-        val store = "\"store\": \"$id\", \"graph\": ${CypherJson.writeValueAsString(CypherJson.valueToTree(graph))}"
-        fun ask(rest: String): JsonNode = CypherJson.readTree(org.drivine.cypher.api.CompileJson.compile("{\"schemaPlan\": {$store, $rest}}"))
+        fun store(casing: Boolean) = "\"store\": \"$id\", \"graph\": ${CypherJson.writeValueAsString(CypherJson.valueToTree(graph))}" +
+            (if (casing) "" else ", \"casingStored\": false")
+        fun ask(rest: String, casing: Boolean = casingStored): JsonNode =
+            CypherJson.readTree(org.drivine.cypher.api.CompileJson.compile("{\"schemaPlan\": {${store(casing)}, $rest}}"))
         // As a host writes them, plain: a row's `$t` stays as it is, not as the layout writes a value.
         fun json(value: Any?): String = PlanJson.writePlain(value)
         var answer = ask("\"start\": ${json(PlanJson.requestTree(request))}, \"now\": $first")
@@ -139,7 +157,15 @@ class StorePlanTest {
             assertEquals(run.state.toJson(), crossed.toJson(), "$name: round $r's state as JSON")
             val now = rounds.getOrNull(r + 1)?.get("now")?.longValue() ?: done
             step = planner.resume(crossed, outcomes, now)
-            answer = ask("\"resume\": ${CypherJson.writeValueAsString(answer["state"]!!)}, \"outcomes\": ${json(outcomes.map(PlanJson::outcomeTree))}, \"now\": $now")
+            val resume = "\"resume\": ${CypherJson.writeValueAsString(answer["state"]!!)}, \"outcomes\": ${json(outcomes.map(PlanJson::outcomeTree))}, \"now\": $now"
+            // A resume asked with the other casingStored than the round that sampled a refill on Oracle is refused, as a state
+            // that doesn't match its request, rather than planned on with the other lowering (#919).
+            if (id == "oracle" && actions.any { it is PlanAction.Query && it.purpose == Purpose.SAMPLE && ("_lower_short(" in it.statement || "REGEXP_LIKE(" in it.statement) }) {
+                val other = ask(resume, !casingStored)
+                assertTrue("does not match its request" in (other["error"]?.textValue() ?: ""), "$name: round $r resumed with casingStored ${!casingStored}: $other")
+                resumedOtherwise++
+            }
+            answer = ask(resume)
         }
         val report = assertIs<PlanStep.Done>(step, "$name: done after ${rounds.size} round(s)").report
         assertEquals(json(PlanJson.report(report)), answer["done"]?.let(CypherJson::writeValueAsString), "$name: the report through the JSON entry: $answer")
@@ -147,7 +173,19 @@ class StorePlanTest {
         assertEquals(engined(plain(expected["report"]!!), engine), written(report), "$name: report")
     }
 
-    private fun planner(id: String) = SchemaPlanner(StoreSchema.of(ddls.getValue(id)))
+    private fun planner(id: String) = SchemaPlanner(StoreSchema.of(ddls.getValue(id), casingStored))
+
+    /**
+     * The schema plan's `casingStored` the plans are replayed with: on Oracle, whether a refill's sample calls the store's
+     * `<graph>_lower_short` or writes the lowering out (#919).
+     */
+    private var casingStored = true
+
+    /** How many Oracle runs that sample a refill [eachPlanRunsOnEachStoreAsDrivine4jRanIt] replayed with `casingStored` false. */
+    private var refilledWrittenOut = 0
+
+    /** How many Oracle rounds that sampled a refill were resumed with the other `casingStored`, and refused. */
+    private var resumedOtherwise = 0
 
     // ----- The statements, by their names in store.yaml and marker.yaml -----
 
@@ -166,7 +204,7 @@ class StorePlanTest {
     private fun storeCase(name: String): JsonNode = store["cases"]!!.firstOrNull { it["name"]!!.textValue() == name } ?: fail("store.yaml has no case $name")
 
     /**
-     * The DDL [execute] names on [id]: a `store.yaml` case's create, drop or dropUnnamed, or a step of its `recreate`
+     * The DDL [execute] names on [id]: a `store.yaml` case's create, drop, dropUnnamed or inPlace, or a step of its `recreate`
      * (`leftover`, `build`, `swap`, `finish`, `remade`), the marker's, or a statement given whole.
      */
     private fun ddl(id: String, execute: JsonNode): List<PlanAction.Execute> {
@@ -174,6 +212,8 @@ class StorePlanTest {
         execute["create"]?.let { return ddl(prefix(id) + storeCase(it.textValue()!!)["stores"]!![id]!!["create"]!!.map(::statement)) }
         execute["drop"]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["drop"]!!.map(::statement)) }
         execute["dropUnnamed"]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["dropUnnamed"]!!.map(::statement)) }
+        // An item of an earlier form brought to this version's in place (SQLite's vector index, #834), as its case's `inPlace` pins it.
+        execute["inPlace"]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["inPlace"]!!.map(::statement)) }
         // A uniqueness constraint made again in its place (drivine-cypher-spec#135 §4), as its case's `recreate` pins it.
         for (step in listOf("leftover", "build", "swap", "finish")) {
             execute[step]?.let { return ddl(storeCase(it.textValue()!!)["stores"]!![id]!!["recreate"]!![step]!!.map(::statement)) }
@@ -221,7 +261,9 @@ class StorePlanTest {
             val limit = sample["limit"]!!.longValue()
             val refilled = sample["refilled"]?.booleanValue() ?: false
             val pinned = store["schema"]!!["samples"]!!.firstOrNull {
-                spec(it["spec"]!!) == spec && it["limit"]!!.longValue() == limit && (it["refilled"]?.booleanValue() ?: false) == refilled
+                spec(it["spec"]!!) == spec && it["limit"]!!.longValue() == limit && (it["refilled"]?.booleanValue() ?: false) == refilled &&
+                    // The sample as the plan is asked for it, by a library that may call the store's functions of casing or not (#919).
+                    (it["casingStored"]?.booleanValue() ?: true) == casingStored
             }
                 ?: fail("store.yaml samples no $spec with the limit $limit")
             return PlanAction.Query(pinned["stores"]!![id]!!.textValue()!!, purpose = Purpose.SAMPLE, delayMillis = delay)
