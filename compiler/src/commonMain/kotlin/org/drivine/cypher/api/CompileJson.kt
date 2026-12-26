@@ -31,13 +31,14 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * `store` is `postgres`, `oracle` or `sqlite`. `graph` is [GraphOptions]: `name`, and on Oracle `nullsEqualStored`,
  * `eraStored` (true where left out), `temporalArithmeticStored` (true where left out), `indexedProperties` (`[["Person", "name"], …]`), `oracleRowsAsText`,
  * `oracleReencodeJson` and `oracleReadsAsText` (false where left out), on Postgres `listTextStored` (false where left out), on
- * Postgres and Oracle `failStored` (false where left out), and on every store `bindLiterals` (true where left out).
+ * Postgres and Oracle `failStored` (false where left out), on Oracle `casingStored` (true where left out), and on every store
+ * `bindLiterals` (true where left out).
  * `parameters` may be left out. With `"typed": true` (false where left out),
  * the rows' nodes and relationships are tagged with their labels and type: see [org.drivine.cypher.sql.ColumnKind].
  *
  * The answer is [Compiled] (`sql`, `parameters`, `setup`, `warnings`, `nonFinite`, and on Oracle `storedFunctions`:
  * `{"nullsEqual": …, "era": …, "temporalArithmetic": …}`, with `"fail": true` after them where the statement calls the store's
- * function of failure (`failStored`), and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, or
+ * function of failure (`failStored`), and `"casing": true` after those where it calls a function of casing (`casingStored`), and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, or
  * `{"error": "<message>"}` where the request is no request.
  *
  * A request with `search` or `searchIndex` in place of `cypher` is a full-text search, answered by [FullTextSearch]: see
@@ -219,6 +220,7 @@ object CompileJson {
             bindLiterals = flag(graph, "bindLiterals"),
             listTextStored = flag(graph, "listTextStored", default = false),
             failStored = flag(graph, "failStored", default = false),
+            casingStored = flag(graph, "casingStored"),
         )
     }
 
@@ -262,10 +264,12 @@ object CompileJson {
 
     /**
      * What a statement's or a fragment's `storedFunctions` gives after `temporalArithmetic`: `,"fail":true` where it calls the
-     * store's function of failure, and nothing where it doesn't, so an answer compiled without `failStored` is byte for byte
-     * as before.
+     * store's function of failure, and `,"casing":true` where it calls a function of casing (`casingStored`,
+     * liberation-data/drivine-cypher-spec#919), and nothing where it calls neither, so an answer that calls neither is byte
+     * for byte as before.
      */
-    internal fun storedFail(stored: StoredFunctions) = if (stored.fail) ",\"fail\":true" else ""
+    internal fun storedFail(stored: StoredFunctions) =
+        (if (stored.fail) ",\"fail\":true" else "") + (if (stored.casing) ",\"casing\":true" else "")
 
     internal fun error(message: String) = StringBuilder().apply { append("{\"error\":"); TypedJson.write(message, this); append('}') }.toString()
 

@@ -50,6 +50,12 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     override val lockSeed: String get() =
         "MERGE INTO $lock l USING (SELECT '$lockRow' AS name FROM dual) s ON (l.name = s.name) WHEN NOT MATCHED THEN INSERT (name) VALUES (s.name)"
 
+    /**
+     * The copies are lowered by the store's `<graph>_lower` ([lower]), compiled `toLower()`'s lowering, so their record
+     * holds its version (liberation-data/drivine-cypher-spec#953).
+     */
+    override val copiesLoweredByModule: Boolean get() = true
+
     /** The count store's tables and index (see [counts]) and the lock table (see [lock]), made with the rest, and on a store an earlier version made. */
     private val countStore: List<String> = listOf(
         """
@@ -157,6 +163,9 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     val temporalArithmetic: String = TemporalArithmeticFunction.name(name)
 
+    /** The function a map's text writes each key by, as Neo4j writes a key (`OracleCypherCompiler.keyTextFunction`, drivine-cypher-spec#966); made before [listText], which calls it. */
+    val keyText: String = OracleCypherCompiler.keyTextName(name)
+
     /**
      * The function a compiled Cypher statement writes a list's text by, as `toString()` writes it (see
      * `OracleCypherCompiler.listTextFunction`, drivine-cypher-spec#346), called where [temporalArithmetic] may be.
@@ -170,6 +179,35 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     val fail: String = FailFunction.name(name)
 
     /**
+     * The function a text is lowered by as compiled `toLower()` lowers it, `<graph>_lower(p_text)`, a CLOB to a CLOB (see
+     * `OracleCypherCompiler.lowerFunction`): each library's write block writes a `@CaseInsensitive` property's lowercased
+     * copy by it, and its fill of the copies calls it, so a copy is lowered as a lookup lowers its value
+     * (liberation-data/drivine-cypher-spec#953). It calls nothing of the store's.
+     */
+    val lower: String = OracleCypherCompiler.lowerName(name)
+
+    /**
+     * The functions compiled `toLower()` and `toUpper()` call with `GraphOptions.casingStored`, [lower] among them, each the
+     * module's casing over its argument ([OracleCypherCompiler.casingFunctions], liberation-data/drivine-cypher-spec#919). They
+     * call nothing of the store's.
+     */
+    val casing: org.drivine.cypher.sql.CasingNames = OracleCypherCompiler.casingNames(name)
+
+    /**
+     * The SQL [value], a CLOB, lowered as compiled `toLower()` lowers it, by [lower] where [casingStored], else by the lowering
+     * written out ([OracleCypherCompiler.lowered]): each library's fill of the lowercased copies writes and compares each copy
+     * by it, with `casingStored` as its probe finds it, so it never writes the lowering itself.
+     */
+    fun lowered(value: String, casingStored: Boolean): String = OracleCypherCompiler.lowered(name, value, casingStored)
+
+    /**
+     * The PL/SQL statement that sets the CLOB variable [target] to [value], a CLOB variable, lowered as [lowered]
+     * lowers it ([OracleCypherCompiler.loweredInto]): each library's write block writes a `@CaseInsensitive` property's copy
+     * by it, with `casingStored` as its probe finds it.
+     */
+    fun loweredInto(target: String, value: String, casingStored: Boolean): String = OracleCypherCompiler.loweredInto(name, target, value, casingStored)
+
+    /**
      * Each function the store keeps beside the graph's tables, by name, and its text, as `CREATE OR REPLACE` makes it. Made
      * where it is first read, as what reads it is: [temporalArithmetic]'s takes some milliseconds to compile, and a search
      * makes the DDL for its names alone, on every call.
@@ -181,9 +219,10 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         eraDate to OracleCypherCompiler.eraDateFunction(eraDate),
         temporalKey to OracleCypherCompiler.temporalKeyFunction(temporalKey),
         temporalArithmetic to TemporalArithmeticFunction.oracle(name),
+        keyText to OracleCypherCompiler.keyTextFunction(name),
         listText to OracleCypherCompiler.listTextFunction(name),
         fail to FailFunction.oracle(name),
-    ) }
+    ) + OracleCypherCompiler.casingFunctions(name) }
 
     /**
      * Each function's version, by name: the first twelve hex digits of the SHA-256 of its text. Its first line ends with it,
@@ -200,7 +239,7 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         }
     }
 
-    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic], [listText] and [fail]: safe to run again. */
+    /** What makes each function the store keeps, [nullsEqual], [textFloat], [era], [eraDate], [temporalKey], [temporalArithmetic], [keyText], [listText], [fail], and those of [casing], [lower] among them: safe to run again. */
     val functions: List<String> by lazy { made.values.toList() }
 
     /**
