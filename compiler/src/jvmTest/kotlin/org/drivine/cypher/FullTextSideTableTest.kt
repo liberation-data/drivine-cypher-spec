@@ -73,10 +73,13 @@ class FullTextSideTableTest {
         store.fullTextIndex("Doc", "body")
         SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
         store.run("MATCH (n:Doc) WHERE n.id <= 3 SET n.body = 'beta'")
-        val insert = SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body"))[1]
+        val (delete, insert) = SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body"))
         // SQLite's plan, step by step: the queue scanned, each node found by its key (#959). Joined the other way, it was SCAN c.
         val plan = store.sql("EXPLAIN QUERY PLAN $insert").map { it.last()!! }
         assertEquals(listOf("SCAN d", "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"), plan, "the catch-up's plan")
+        // The rows taken out first are found each by its rowid (FTS5's `=`), one for each queued node, not by a scan of the side table.
+        val deletes = store.sql("EXPLAIN QUERY PLAN $delete").map { it.last()!! }
+        assertEquals(listOf("SCAN $side VIRTUAL TABLE INDEX 0:=", "USING ROWID SEARCH ON TABLE ${side}_q FOR IN-OPERATOR"), deletes, "the catch-up's delete's plan")
         assertIndexed(store, "three nodes changed among 2,000")
     }
 
@@ -85,8 +88,9 @@ class FullTextSideTableTest {
         store.run("UNWIND range(1, 200) AS i CREATE (:Doc {id: i, body: 'alpha ' + toString(i)})")
         store.fullTextIndex("Doc", "body")
         SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
-        // Every shape a queue holds: text changed, the label lost, a node deleted, no text, a node of two labels, words of
-        // other scripts and cases, a node made, and a plain write queued beside the compiled ones.
+        // Every shape a write leaves: text changed, the label lost and a node deleted (each taken out of the queue by its
+        // trigger), no text, a node of two labels, words of other scripts and cases, a node made, and a plain write queued
+        // beside the compiled ones.
         listOf(
             "MATCH (n:Doc) WHERE n.id <= 5 SET n.body = 'Ünïcödé ΣΊΣΥΦΟΣ straße ' + toString(n.id)",
             "MATCH (n:Doc {id: 6}) REMOVE n:Doc",
@@ -96,8 +100,10 @@ class FullTextSideTableTest {
             "CREATE (:Doc {id: 1000, body: '日本語のテキスト and words'})",
         ).forEach { store.run(it) }
         store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'plain sqlite3 write') WHERE nid = (SELECT nid FROM $nodes WHERE props ->> '$.id' = 10)")
+        // And two no trigger queues, as a queue written outside them could hold: a node gone from the store, and one not of the label.
+        store.sql("INSERT INTO ${side}_q (nid) SELECT 999999 UNION ALL SELECT nid FROM $nodes WHERE props ->> '$.id' = 6")
         val queued = store.sql("SELECT nid FROM ${side}_q ORDER BY nid").map { it.single()!! }
-        assertTrue(queued.size >= 9, "the queue holds every shape: $queued")
+        assertTrue(queued.size >= 11 && "999999" in queued, "the queue holds every shape: $queued")
         // The join as it was written before #959, from the node table to the queue, into a table of its own.
         store.sql("CREATE VIRTUAL TABLE was USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1)")
         store.sql("CREATE VIRTUAL TABLE was_v USING fts5vocab(was, 'instance')")
@@ -107,6 +113,8 @@ class FullTextSideTableTest {
         )
         SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
         val words = "SELECT term, doc, offset FROM %s WHERE doc IN (${queued.joinToString()}) ORDER BY term, doc, offset"
+        val rows = "SELECT rowid FROM %s WHERE rowid IN (${queued.joinToString()}) ORDER BY rowid"
+        assertEquals(store.sql(rows.format("was")), store.sql(rows.format(side)), "the rows of the queued nodes, the join either way")
         val was = store.sql(words.format("was_v"))
         assertTrue(was.isNotEmpty(), "the queued nodes hold words")
         assertEquals(was, store.sql(words.format("${side}_v")), "the rows and words of the queued nodes, the join either way")
