@@ -388,17 +388,18 @@ class IndexKeyKindTest {
     }
 
     @Test
-    fun `the identity of an item taken out of another value is read by a number only where it is a list`() {
+    fun `an item taken out of another value is read by a number only where it is a list`() {
         // #644: a comparison reads an item's identity, which is read as the item is; Oracle's lax `$[0]` of a map gave the map's.
         val postgres = PostgresCypherCompiler("g")
         fun guarded(sql: String) = Regex("""jsonb_typeof\(([^()]+)\) = 'array' THEN \(\1 -> """).findAll(sql).count()
         val oracle = OracleCypherCompiler("g")
         fun oracleGuarded(sql: String) = Regex("""JSON_VALUE\(([^()' ]+), '\$\.type\(\)'\) = 'array' THEN """).findAll(sql).count()
-        // The item and its identity, each guarded; the read of `l`, a list, isn't.
+        // The item, guarded, which holds the node's token in its one text (liberation-data/drivine-cypher-spec#931): no identity is read
+        // beside it. The read of `l`, a list, isn't guarded.
         listOf("0", "i").forEach { at ->
             val cypher = "MATCH (n:Person) UNWIND [0, 1] AS i WITH [{`0`: n}, [n]] AS l, i, n RETURN l[i][$at] = n"
-            postgres.compile(cypher).sql.let { assertEquals(2, guarded(it), "$cypher: $it") }
-            oracle.compile(cypher).sql.let { assertEquals(2, oracleGuarded(it), "$cypher: $it") }
+            postgres.compile(cypher).sql.let { assertEquals(1, guarded(it), "$cypher: $it") }
+            oracle.compile(cypher).sql.let { assertEquals(1, oracleGuarded(it), "$cypher: $it") }
         }
     }
 

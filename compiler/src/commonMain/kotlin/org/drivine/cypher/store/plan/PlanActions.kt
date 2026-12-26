@@ -50,15 +50,29 @@ sealed interface PlanAction {
      * Reads the store's record of which lowercased copies every node of a label has, as drivine4j's
      * `LowerCopyCatalog.stored()` reads it before a fill of [properties] on the nodes of [label]: on a schema connection,
      * after what its statements need made (drivine4j's `prepare`, run once). It is answered [PlanOutcome.Rows], each row a
-     * record as the list of its label and its property; the planner reads those of [label] and [properties]. Its
-     * statements stay the library's for now. A read that fails is the store's error, which ends the plan.
+     * record as the list of its label and its property, and the lowering it was filled in by: `[label, property,
+     * lowering]`, the lowering a text, or null where the record holds none. A store that keeps none, as the graph engines
+     * do, may answer `[label, property]`. The planner reads those of [label] and [properties]; on a store whose copies the
+     * module's lowering lowers ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]: SQLite, Postgres and Oracle),
+     * only a record whose lowering is [org.drivine.cypher.store.LowerCopies.LOWERING] counts as recorded, and the others
+     * are filled in again (liberation-data/drivine-cypher-spec#960). Such a store's record keeps it in its catalog row's
+     * `details`, `{"lowering": "<LOWERING>"}`, a row written before it as `{}`, which reads as null. Its statements stay
+     * the library's for now. A read that fails is the store's error, which ends the plan.
      */
     data class ReadLowerCopies(val label: String, val properties: List<String>) : PlanAction
 
     /**
      * Fills in the lowercased copies of [properties] on the nodes of [label], and records that every node has them, as
      * drivine4j's `LowerCopyCatalog.fillIn` does, through the auto-commit manager; the planner leaves out those
-     * [ReadLowerCopies] found recorded. Its statements stay the library's for now.
+     * [ReadLowerCopies] found recorded. On a store whose copies the module's lowering lowers
+     * ([org.drivine.cypher.store.ddl.StoreDdl.copiesLoweredByModule]: SQLite, Postgres and Oracle), the record holds the
+     * lowering they were filled in by, [org.drivine.cypher.store.LowerCopies.LOWERING], written on each record, over a
+     * record there already (SQLite's `ON CONFLICT (kind, label, properties) DO UPDATE SET details = excluded.details`, and
+     * alike on Postgres and Oracle), so a copy filled in again for a stale or missing one is read as current by the next
+     * ensure. On a graph engine it holds no stamp. The fill lowers by the module's lowering: SQLite's
+     * `drivine_lower_copies`, and on Postgres and Oracle an update that writes each copy by the store's `<graph>_lower`
+     * (`PostgresWriteFunctions.lower`, `OracleDdl.lower`), where it differs from that of the property
+     * (liberation-data/drivine-cypher-spec#953). Its statements stay the library's for now.
      */
     data class FillLowerCopies(val label: String, val properties: List<String>) : PlanAction
 

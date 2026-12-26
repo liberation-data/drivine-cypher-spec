@@ -156,12 +156,10 @@ class DeleteExpressionTest {
             // A list of one node, which Oracle's lax JSON path read the node's id of, and a list beside a node.
             "MATCH (u:User) WITH u, {key: [u]} AS m DETACH DELETE m.key",
             "MATCH (u:User) WITH u, [u, [u]] AS l DETACH DELETE l[1]",
-            // A map whose key is the one a node's or a relationship's identity is held at, which deleted the node of that id.
+            // A map with a key the old identity text held a node's id at, which deleted the node of that id: a map the user writes.
             "MATCH (u:User) WITH u, [u, {` node`: id(u)}] AS l DETACH DELETE l[1]",
             "MATCH (u:User) WITH u, {a: u, b: {` relationship`: 1}} AS m DETACH DELETE m.b",
             "MATCH (u:User) WITH u, [u, {` node`: u}] AS l DETACH DELETE l[1]",
-            "MATCH (u:User) WITH {` node`: u} AS m DETACH DELETE m.` node`",
-            "MATCH (u:User) WITH [{` relationship`: u}] AS l DETACH DELETE l[0].` relationship`",
             // A parameter, and a parameter's key.
             "MATCH (u:User) DELETE \$m.k",
             "MATCH (u:User) DELETE \$p",
