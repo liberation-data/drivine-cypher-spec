@@ -192,6 +192,27 @@ class FullTextSideTableTest {
     }
 
     @Test
+    fun `an index whose objects are all there is made again as it stands, its side table not emptied`() = store().use { store ->
+        val odd = "It's \\label"
+        val vector = org.drivine.schema.VectorIndexSpec(odd, "e", 2, org.drivine.schema.SimilarityFunction.COSINE)
+        val vectorSide = SqliteDdl(GRAPH).vectors(odd, "e")
+        val oddSide = SqliteDdl(GRAPH).texts(odd, listOf("body"))
+        fun make() {
+            store.fullTextIndex(odd, "body")
+            SqliteDdl(GRAPH).createIndex(vector, null).forEach { store.sql((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+        }
+        store.run("CREATE (:`$odd` {id: 'a', body: 'alpha', e: [1.0, 0.0]})")
+        make()
+        SqliteSql.vectorCatchUp(nodes, vectorSide, odd, "e", 2).forEach { store.sql(it) }
+        // A row no node gives, in each side table: the heal, were it to run, would take it out (#989).
+        store.sql("UPDATE $vectorSide SET embedding = x'00'")
+        store.sql("INSERT INTO $oddSide (rowid, w) VALUES (999, 'marker')")
+        make()
+        assertEquals(listOf(listOf<String?>("00")), store.sql("SELECT hex(embedding) FROM $vectorSide"), "the vector side table made again")
+        assertEquals(listOf(listOf<String?>("1")), store.sql("SELECT COUNT(*) FROM ${oddSide}_v WHERE term = 'marker'"), "the FTS5 table made again")
+    }
+
+    @Test
     fun `a node of several labels, a label of quotes and backslashes, and two indexes of one label are each kept`() = store().use { store ->
         val odd = "It's \\label"
         store.run("CREATE (:Doc:`$odd` {id: 'a', body: 'alpha', title: 'one two'}), (:`$odd` {id: 'b', body: 'beta'})")

@@ -248,7 +248,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * - Triggers on the node table, of SQL alone, as the full-text index's are, so a plain `sqlite3` still writes the store:
      *   they queue a node of the label written, take a changed one's row out of [side], and forget a deleted one.
      * Every node of the label [side] doesn't hold is queued, so the catch-up before a search packs them: an index made over
-     * nodes already there, or over a record of form 2, which made no table, is filled so, once.
+     * nodes already there, or over a record of form 2, which made no table, is filled so, once. Where any of its triggers
+     * was gone, [side] is emptied first ([triggersMissing]), so the rows of nodes written meanwhile are packed again too.
      */
     private fun vector(spec: VectorIndexSpec, side: String): List<String> {
         val queue = SqliteSql.vectorQueue(side)
@@ -399,12 +400,6 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         statement("UPDATE $catalog SET name = ${item.name?.let(::literal) ?: "name"}, object_name = ${literal(objectName)}, details = json_set(details, '$.$FORM', ${currentForm(item.kind)}) WHERE ${recordOf(item)}")
 
     /**
-     * Whether the object a record names is there: its index, or for a full-text or a vector index ([made]'s [parts]) every
-     * object its create makes, the side table, its queue, its triggers, and a full-text index's vocabulary and
-     * [fullTextStats], so an ensure makes again an index one of whose objects was dropped by hand, as it would leave writes
-     * failing or the side table behind the nodes written after (liberation-data/drivine-cypher-spec#989).
-     */
-    /**
      * Whether any of the triggers that keep the side table [side] in step with the nodes is gone: then rows of nodes
      * written while it was have gone stale, and the create empties the table, so every node of the label is queued and
      * derived again, as a table made anew (liberation-data/drivine-cypher-spec#989). An index whose triggers are all
@@ -413,6 +408,12 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     private fun triggersMissing(side: String): String =
         "(SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (${listOf("_i", "_d", "_u").joinToString { literal(side + it) }})) < 3"
 
+    /**
+     * Whether the object a record names is there: its index, or for a full-text or a vector index ([made]'s [parts]) every
+     * object its create makes, the side table, its queue, its triggers, and a full-text index's vocabulary and
+     * [fullTextStats], so an ensure makes again an index one of whose objects was dropped by hand, as it would leave writes
+     * failing or the side table behind the nodes written after (liberation-data/drivine-cypher-spec#989).
+     */
     private fun present(objectType: String, parts: List<String>): String =
         if (parts.isEmpty()) "EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name)"
         else "(SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, ${parts.joinToString()})) = ${parts.size + 1}"
