@@ -9,8 +9,7 @@ import org.drivine.schema.SimilarityFunction
 
 /**
  * A vector search asked of [CompileJson.compile], the one entry the wasm build exports as `compile` and the shared library as
- * `drivine_compile`: a request with `vector` in place of `cypher` is planned by [VectorSearch.plan], and one with `vectorIndex` is
- * given the catalog lookup [VectorSearch.lookup] writes.
+ * `drivine_compile`: a request with `vector` in place of `cypher` is planned by [VectorSearch.plan].
  *
  * ```json
  * {"store": "postgres", "graph": {"name": "g"},
@@ -34,21 +33,17 @@ import org.drivine.schema.SimilarityFunction
  * ids; `labelCheck` is null but on a graph engine's nearest search of a root the index's label alone doesn't make. The
  * `parameters` are tagged as a compiled statement's are.
  *
- * `vectorIndex` is `{"label": …, "property": …}`, the label the index is on and the embedding's property, answered
- * `{"sql": …, "parameters": {…}}`: a statement whose one row, `table` and `dimensions`, the library gives as the search's
- * `index`, and that gives no row where no index is recorded, or on Postgres and Oracle where its object is gone; on SQLite
- * `table` is null where any object the index's create makes is gone. `sql` is null on a graph engine, which keeps no record
- * of it.
- *
  * `vectorRecords` reads and parses a graph's vector index records for a compiled `db.index.vector.queryNodes`, as
  * `store.yaml`'s `vectorRecords` pins them (liberation-data/drivine-cypher-spec#991): `{}` is answered
  * `{"made": …, "madeParameters": […], "records": …}`, the read [VectorSearch.records] writes, its keys `store.yaml`'s, `made`
  * taking `madeParameters` in order at its `?`, and `made` and `records` null on a graph engine; `{"rows": […]}`, the rows
  * `records` gave in its order, each `{"name", "label", "properties", "details", "table"}`, each a text or null or left out,
  * is answered `{"vectorIndexes": […], "vectorTables": {…}, "warnings": […]}` ([VectorSearch.parseRecords]), its
- * `vectorIndexes` and `vectorTables` as the compile request's `graph` takes them, an index's `name` left out where it is
- * `<label>_<property>_vector`. The library makes both for each statement that calls queryNodes, in that statement's
- * transaction, keeping nothing: see [VectorSearch.records].
+ * `vectorIndexes` and `vectorTables` as the compile request's `graph` takes them, an index's `name` left out where its
+ * record names none, which answers to `<label>_<property>_vector`. The library makes both for each statement that calls queryNodes, in that statement's
+ * transaction, keeping nothing: see [VectorSearch.records]. A search's `vector.index` is found in the same answer: the index
+ * of its label and property gives `dimensions`, and on SQLite `vectorTables`, under that index's name, its `table`, left out
+ * where there is none.
  */
 @OptIn(org.drivine.DrivineInternalApi::class)
 internal object VectorJson {
@@ -58,7 +53,6 @@ internal object VectorJson {
             val storeId = tree["store"]?.textValue() ?: throw IllegalArgumentException("A request names its store: $STORES.")
             val store = SearchStore.of(storeId) ?: throw IllegalArgumentException("No store $storeId: $STORES.")
             if (tree.has("vectorRecords")) return records(store, graph(tree, store), tree["vectorRecords"] as? ObjectNode ?: throw IllegalArgumentException("A request's vectorRecords is {} to read, or {\"rows\": […]} to parse."))
-            if (!tree.has("vector")) return lookup(store, graph(tree, store), tree["vectorIndex"] as? ObjectNode ?: throw IllegalArgumentException("A request's vectorIndex is {\"label\": …, \"property\": …}."))
             val vector = tree["vector"] as? ObjectNode ?: throw IllegalArgumentException("A request's vector is a JSON object.")
             plan(store, graph(tree, store), request(store, vector))
         } catch (e: Exception) {
@@ -84,17 +78,6 @@ internal object VectorJson {
                 append('}')
             }.toString()
         }
-
-    private fun lookup(store: SearchStore, graph: GraphOptions, index: ObjectNode): String {
-        val label = text(index, "label") ?: throw IllegalArgumentException("A request's vectorIndex names its label.")
-        val property = text(index, "property") ?: throw IllegalArgumentException("A request's vectorIndex names its property.")
-        val lookup = VectorSearch.lookup(store, graph, label, property)
-        return StringBuilder().apply {
-            append("{\"sql\":"); TypedJson.write(lookup?.sql, this)
-            append(",\"parameters\":"); TypedJson.write(lookup?.parameters ?: emptyMap<String, Any?>(), this, 2)
-            append('}')
-        }.toString()
-    }
 
     /** `vectorRecords`: `{}`, the read [VectorSearch.records] writes; `{"rows": […]}`, the rows it gave, parsed ([VectorSearch.parseRecords]). */
     private fun records(store: SearchStore, graph: GraphOptions, given: ObjectNode): String {

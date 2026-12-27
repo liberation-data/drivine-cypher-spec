@@ -93,10 +93,11 @@ internal object VectorRecords {
      * [text] read as JSON, null where it is none or isn't JSON: kotlinx.serialization reads it, as the compiler reads a
      * request's text the JSON parser doesn't ([org.drivine.cypher.json.CypherJson.readTree]), keeping each number's text as
      * written; a word it takes unquoted that is no JSON value (`not`, `1.5f`) makes the text no JSON. Text that nests past
-     * [MAX_DEPTH] is none too, as no writer writes such a record, and reading it would recurse as deep.
+     * [MAX_DEPTH] is none too, as no writer writes such a record, and reading it would recurse as deep; and so is a string
+     * that holds a control character unescaped, which JSON doesn't allow and kotlinx.serialization reads.
      */
     private fun json(text: String?): JsonElement? {
-        if (text == null || depth(text) > MAX_DEPTH) return null
+        if (text == null || !held(text)) return null
         return try {
             Json.parseToJsonElement(text).takeIf(::plain)
         } catch (e: Exception) {
@@ -112,22 +113,21 @@ internal object VectorRecords {
         is JsonPrimitive -> element.isString || element.content == "true" || element.content == "false" || JSON_NUMBER.matches(element.content)
     }
 
-    /** How deep [text]'s arrays and objects nest, outside its strings. */
-    private fun depth(text: String): Int {
+    /** Whether [text]'s arrays and objects nest, outside its strings, at most [MAX_DEPTH] deep, and its strings hold no control character unescaped. */
+    private fun held(text: String): Boolean {
         var depth = 0
-        var deepest = 0
         var inString = false
         var i = 0
         while (i < text.length) {
             val c = text[i++]
             when {
-                inString -> if (c == '\\') i++ else if (c == '"') inString = false
+                inString -> if (c < ' ') return false else if (c == '\\') i++ else if (c == '"') inString = false
                 c == '"' -> inString = true
-                c == '[' || c == '{' -> deepest = maxOf(deepest, ++depth)
+                c == '[' || c == '{' -> if (++depth > MAX_DEPTH) return false
                 c == ']' || c == '}' -> depth--
             }
         }
-        return deepest
+        return true
     }
 
     /**

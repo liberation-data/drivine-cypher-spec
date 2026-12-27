@@ -308,7 +308,7 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      never clash with the library's own; each is written `$_cy_ft<n>` in the statement, as the compiler writes its own.
 
 Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compile`): a request with `search` in place of
-`cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `vectorIndex`, `vectorRecords`, `settings`,
+`cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `vectorRecords`, `settings`,
 `fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan`, `idSql`,
 `migrate` and `bulkStatements` is an error.
 
@@ -481,18 +481,6 @@ search's, with the same lock rules; but where `catchUp` can't run the library ru
 node's embedding from its JSON, so the search is right either way and only slower; or
 `{"refusal": …}`, or `{"error": …}` where the request is no request. An `among`'s `neighbours` is `"all"` or `"after"`.
 
-**The index's lookup.** `VectorSearch.lookup(store, graph, label, property)` gives the statement that reads what the catalog
-records of the vector index on `label`'s `property` (the label the index is on, `partitionLabel` or the root's first, and
-the property's own name, as the record holds it), so no library reads the catalog itself: one row, `table` and
-`dimensions`, which the library gives as they are as the search's `index`, and no row where no index is recorded. On
-SQLite `table` is the side table the record names only where every object the index's create makes is there, as an
-ensure's listing asks (`SqliteDdl.everyObjectMade`), and null where any is gone, as a side table whose trigger was dropped
-by hand is behind the nodes, or where the record, of form 2, names none: the search then measures each node's JSON
-(liberation-data/drivine-cypher-spec#987). On Postgres there is a row only where the index is there (`to_regclass`), on
-Oracle only where its side table is, `table` null on both; on a graph engine there is no lookup (null). Over JSON a
-request with `vectorIndex`, `{"label": …, "property": …}`, in place of `vector` is given it: `{"sql": …, "parameters": {…}}`,
-`sql` null on a graph engine, as a full-text index's `searchIndex` is.
-
 **Compiled Cypher.** The compiler compiles Neo4j's `CALL db.index.vector.queryNodes(index, k, vector) YIELD node, score`
 on each SQL store (liberation-data/drivine-cypher-spec#160) to the same candidates: `VectorSearch.candidates` writes them,
 given the vector and `k` as SQL, as the statement reads them. A SQL store keeps no index a statement can name, so the library
@@ -530,8 +518,9 @@ cache is allowed only where it can't be told from reading again. Over JSON, a re
 "records": …}`, `made` and `records` null on a graph engine; `{…, "vectorRecords": {"rows": [{"name": …, "label": …,
 "properties": …, "details": …, "table": …}, …]}}`, each column a text, null or left out, is answered `{"vectorIndexes": […],
 "vectorTables": {…}, "warnings": […]}`, each index `{name, label, property, dimensions, similarity}`, its `name` left out where
-it is `<label>_<property>_vector`, which the library gives as they are as the compile request's `graph.vectorIndexes` and
-`graph.vectorTables`. `VectorSearch.lookup` stays a search's own, of one label's property, for `VectorRequest.index`.
+its record names none (it answers to `<label>_<property>_vector`), which the library gives as they are as the compile request's `graph.vectorIndexes` and
+`graph.vectorTables`. A search's `VectorRequest.index` is found in the same answer: the index of its label and property
+gives `dimensions`, and on SQLite `vectorTables`, under that index's name, its `table`, none where it names none.
 
 drivine4j's statements are the module's byte for byte, but for the edits below. `src/commonTest/resources/vector-golden.json`
 holds them, written by

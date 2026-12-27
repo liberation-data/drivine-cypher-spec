@@ -2,6 +2,7 @@ package org.drivine.cypher.api
 
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.MAX_DEPTH
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.number.oracleFile
 import org.drivine.cypher.number.target
@@ -110,6 +111,11 @@ class VectorRecordsTest {
                 "\"vectorTables\":{\"Doc_embedding_vector\":\"g_v\",\"\$odd\":\"g_v\"},\"warnings\":[]}",
             got,
         )
+        // A record that names itself its default keeps its name: left out only where the record names none.
+        assertEquals(
+            "{\"vectorIndexes\":[{\"name\":\"Doc_embedding_vector\",\"label\":\"Doc\",\"property\":\"embedding\",\"dimensions\":2,\"similarity\":\"COSINE\"}],\"vectorTables\":{},\"warnings\":[]}",
+            CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"vectorRecords\": {\"rows\": [{\"name\": \"Doc_embedding_vector\", \"label\": \"Doc\", \"properties\": \"[\\\"embedding\\\"]\", \"details\": \"{\\\"dimensions\\\": 2}\"}]}}"),
+        )
         val tree = CypherJson.readTree(got)
         for (index in listOf("Doc_embedding_vector", "\$odd")) {
             val compiled = CompileJson.compile(
@@ -138,11 +144,35 @@ class VectorRecordsTest {
             assertTrue(got != null && said in got, "$records: $got")
         }
         assertTrue(error("{\"store\": \"sqlite\", \"vectorRecords\": {}}")!!.contains("graph"), "a SQL store's read names its graph")
-        assertTrue(error("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"vectorRecords\": {}, \"vectorIndex\": {}}")!!.contains("vectorRecords"))
+        assertTrue(error("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"vectorRecords\": {}, \"vector\": {}}")!!.contains("vectorRecords"))
         // A row of no columns is a record of nothing: left out, and holding no name.
         assertEquals(
             "{\"vectorIndexes\":[],\"vectorTables\":{},\"warnings\":[]}",
             CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"vectorRecords\": {\"rows\": [{}]}}"),
         )
+    }
+
+    @Test
+    fun detailsAreReadAsJsonIsWrittenNoLooserAndNoStricter() {
+        fun kept(details: String) = VectorSearch.parseRecords("g", listOf(VectorRecord(null, "Doc", "[\"e\"]", details))).vectorIndexes.map { it.dimensions }
+        // Nested at most MAX_DEPTH deep it is JSON, and past it none, as no writer writes such a record: read without
+        // recursing as deep, which overflows the stack long before 100000.
+        fun nested(depth: Int) = "{\"dimensions\": 3, \"meta\": ${"[".repeat(depth - 1)}${"]".repeat(depth - 1)}}"
+        assertEquals(listOf(3), kept(nested(MAX_DEPTH)), "nested $MAX_DEPTH deep")
+        for (depth in listOf(MAX_DEPTH + 1, 100_000)) assertEquals(emptyList(), kept(nested(depth)), "nested $depth deep")
+        assertEquals(listOf(3), kept(" \t\r\n{\"dimensions\": 3}\n"), "JSON's own whitespace about it")
+        // Text that isn't JSON: an object of no keys, so the record is left out.
+        for (text in listOf(
+            "{\"dimensions\": 3, \"note\": \"a\tb\"}",
+            "{\"dimensions\": 3, \"note\": \"a\u0000b\"}",
+            "{\"dimensions\": 3, \"note\": \"a\\xb\"}",
+            "{\"dimensions\": 3,}",
+            "{dimensions: 3}",
+            "{'dimensions': 3}",
+            "\u00a0{\"dimensions\": 3}",
+            "{\"dimensions\": 3} // note",
+            "{\"dimensions\": 03}",
+            "{\"dimensions\": 3, \"note\": NaN}",
+        )) assertEquals(emptyList(), kept(text), text)
     }
 }
