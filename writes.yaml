@@ -1523,15 +1523,15 @@ cases:
         rows: [2]
 
   - name: "Nodes ordered by their identity"
-    description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, orders a value that may be a node or a relationship among values of other kinds as Cypher orders their kinds, a map before a node and a node before a relationship, each by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") and an order by one (refusals.yaml's \"An order by a list or a map that holds a node\"), which a SQL store would order as maps (liberation-data/drivine-cypher-spec#931). A node's id rises in the order a CREATE makes them on each store. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, orders a value that may be a node or a relationship among values of other kinds as Cypher orders their kinds, a map before a node and a node before a relationship, each by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") and an order by one (refusals.yaml's \"An order by a list or a map that holds a node\"), which a SQL store would order as maps (liberation-data/drivine-cypher-spec#931). Each step compares the order with the nodes' ids, and assumes no id: Neo4j gives a node one it freed, so the ids need not rise in the order a CREATE makes them. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (:CyWrite:A {name: 'c'}), (:CyWrite:A {name: 'b'}), (:CyWrite:A {name: 'a'})"
       - only: [neo4j, sql]
-        cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY n"
-        rows: ["c", "b", "a"]
+        cypher: "MATCH (n:A) WITH n ORDER BY n WITH collect(id(n)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] < ids[i]) AS r"
+        rows: [true]
       - only: [neo4j, sql]
-        cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY n DESC"
-        rows: ["a", "b", "c"]
+        cypher: "MATCH (n:A) WITH n ORDER BY n DESC WITH collect(id(n)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] > ids[i]) AS r"
+        rows: [true]
       - note: "head(), last() or an item by its index of a list of nodes alone is the node, ordered by its id on the SQL stores too (#931): each step tells whether the ids come in order, whatever ids a store gives. Recorded on Neo4j 2026.11.0."
         only: [neo4j, sql]
         cypher: "MATCH (n:A) WITH n ORDER BY head([n]) WITH collect(id(n)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] < ids[i]) AS r"
@@ -1544,45 +1544,45 @@ cases:
         rows: [true]
       - note: "By its id on the SQL stores too, where they took the node of the least properties; min() and max() of a list of them are refused there by name (#931). Recorded on Neo4j 2026.11.0."
         only: [neo4j, sql]
-        cypher: "MATCH (n:A) WITH min(n) AS lo, max(n) AS hi RETURN lo, hi"
-        rows: [[{name: "c"}, {name: "a"}]]
+        cypher: "MATCH (n:A) WITH min(n) AS lo, max(n) AS hi MATCH (m:A) WITH lo, hi, m ORDER BY id(m) WITH lo, hi, collect(m.name) AS byId RETURN [lo.name, hi.name] = [head(byId), last(byId)] AS r"
+        rows: [true]
       - only: [neo4j, sql]
-        cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY coalesce(n, n)"
-        rows: ["c", "b", "a"]
+        cypher: "MATCH (n:A) WITH n ORDER BY coalesce(n, n) WITH collect(id(n)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] < ids[i]) AS r"
+        rows: [true]
       - only: [neo4j, sql]
-        cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY [n]"
-        rows: ["c", "b", "a"]
+        cypher: "MATCH (n:A) WITH n ORDER BY [n] WITH collect(id(n)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] < ids[i]) AS r"
+        rows: [true]
       - only: [neo4j]
-        cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY {a: n} DESC"
-        rows: ["a", "b", "c"]
+        cypher: "MATCH (n:A) WITH n ORDER BY {a: n} DESC WITH collect(id(n)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] > ids[i]) AS r"
+        rows: [true]
       - only: [neo4j]
-        cypher: "MATCH (n:A) WITH min([n]) AS lo, max([n]) AS hi RETURN lo, hi"
-        rows: [[[{name: "c"}], [{name: "a"}]]]
+        cypher: "MATCH (n:A) WITH min([n]) AS lo, max([n]) AS hi MATCH (m:A) WITH lo, hi, min(id(m)) AS least, max(id(m)) AS greatest RETURN id(lo[0]) = least AND id(hi[0]) = greatest AS r"
+        rows: [true]
       - note: "A map projection that holds the node orders by its keys' values first: by name here (recorded on Neo4j 2026.11.0)."
         only: [neo4j]
         cypher: "MATCH (n:A) RETURN n.name AS r ORDER BY n {.*, s: n}"
         rows: ["a", "b", "c"]
       - note: "An item of a list that holds nodes beside a map, a text and a list: the map first, then the nodes by their ids, then the list and the text, as Cypher orders their kinds, where a SQL store ordered a node's token as a map, after the map and by its id's text (#931)."
         only: [neo4j, sql]
-        cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x RETURN collect(x) AS r"
-        rows: [[{name: "z"}, {name: "c"}, {name: "b"}, {name: "a"}, [1], "a"]]
+        cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x WITH collect(x) AS xs MATCH (m:A) WITH xs, m ORDER BY id(m) WITH xs, collect(m.name) AS byId RETURN [xs[0], xs[4], xs[5]] AS r, [y IN xs[1..4] | y.name] = byId AS nodes"
+        rows: [[[{name: "z"}, [1], "a"], true]]
       - only: [neo4j, sql]
-        cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x DESC RETURN collect(x) AS r"
-        rows: [["a", [1], {name: "a"}, {name: "b"}, {name: "c"}, {name: "z"}]]
+        cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x DESC WITH collect(x) AS xs MATCH (m:A) WITH xs, m ORDER BY id(m) DESC WITH xs, collect(m.name) AS byId RETURN [xs[0], xs[1], xs[5]] AS r, [y IN xs[2..5] | y.name] = byId AS nodes"
+        rows: [[["a", [1], {name: "z"}], true]]
 
   - name: "Relationships ordered by their identity"
-    description: "As \"Nodes ordered by their identity\", of relationships made in an order their w reverses: ORDER BY r, min() and max() order them by id on each store (liberation-data/drivine-cypher-spec#931). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "As \"Nodes ordered by their identity\", of relationships made in an order their w reverses: ORDER BY r, min() and max() order them by id on each store (liberation-data/drivine-cypher-spec#931), each step comparing the order with their ids. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (a:CyWrite:A {name:'x'}), (b:CyWrite:A {name:'y'}), (a)-[:R {w: 3}]->(b), (a)-[:R {w: 2}]->(b), (a)-[:R {w: 1}]->(b)"
       - only: [neo4j, sql]
-        cypher: "MATCH ()-[r:R]->() RETURN r.w AS w ORDER BY r"
-        rows: [3, 2, 1]
+        cypher: "MATCH ()-[r:R]->() WITH r ORDER BY r WITH collect(id(r)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] < ids[i]) AS r"
+        rows: [true]
       - only: [neo4j, sql]
-        cypher: "MATCH ()-[r:R]->() RETURN min(r) AS lo, max(r) AS hi"
-        rows: [[{w: 3}, {w: 1}]]
+        cypher: "MATCH ()-[r:R]->() WITH min(r) AS lo, max(r) AS hi MATCH ()-[q:R]->() WITH lo, hi, q ORDER BY id(q) WITH lo, hi, collect(q.w) AS byId RETURN [lo.w, hi.w] = [head(byId), last(byId)] AS r"
+        rows: [true]
       - only: [neo4j, sql]
-        cypher: "MATCH ()-[r:R]->() RETURN r.w AS w ORDER BY coalesce(r, r)"
-        rows: [3, 2, 1]
+        cypher: "MATCH ()-[r:R]->() WITH r ORDER BY coalesce(r, r) WITH collect(id(r)) AS ids RETURN all(i IN range(1, size(ids) - 1) WHERE ids[i - 1] < ids[i]) AS r"
+        rows: [true]
 
   - name: "Nodes and relationships compared by <, <=, > and >= by their ids"
     description: "Neo4j orders a node or a relationship by its id in <, <=, > and >=, alone or held in a list or a map, not by its properties, and gives null of one beside a number, a text, a truth value or null: of two nodes with equal properties, the one of the lesser id is less. The SQL stores gave null of two nodes and of two lists of them, held as maps of their properties, and compared a list that holds one among other values by its properties (liberation-data/drivine-cypher-spec#931). Each now orders two nodes, two relationships and two lists of either alone by their ids, as Neo4j does, and gives null beside a value of another kind (liberation-data/drivine-cypher-spec#931); two values that may each be or hold one among other values are refused by name (refusals.yaml's \"Two values that may hold a node, compared by <, <=, > or >=\"), where a SQL store gave null, and a list of them beside a list of other values is compared item by item, so `[n] < []` is false, as in Neo4j. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
