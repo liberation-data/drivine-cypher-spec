@@ -507,7 +507,10 @@ class StoreDdlTest {
             assertTrue("compile('${name.uppercase()}', ${org.drivine.cypher.store.OracleSql.clob(function)});" in ensuring, name)
         }
         assertEquals(oracle.functions.size, Regex("""\bcompile\('""").findAll(ensuring).count(), ensuring)
-        assertEquals(2, Regex("EXECUTE IMMEDIATE").findAll(ensuring).count(), "only make and compile run a statement:\n$ensuring")
+        // And the delete of the records of Drivine for TypeScript 3.0 to 3.2's leftovers (liberation-data/drivine-cypher-spec#999),
+        // a write of rows, not DDL, so not one of make's.
+        assertEquals(3, Regex("EXECUTE IMMEDIATE").findAll(ensuring).count(), "only make, compile and the delete of leftover records run a statement:\n$ensuring")
+        assertEquals(1, Regex("EXECUTE IMMEDIATE 'DELETE FROM ${oracle.catalog} WHERE kind IN \\(''RANGE'', ''UNIQUE''\\) ").findAll(ensuring).count(), ensuring)
     }
 
     @Test
