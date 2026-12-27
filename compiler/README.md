@@ -232,7 +232,7 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
    and no row where none is made, or where what was made is gone, as a table dropped by hand. The search then reads
    without it. Where the FTS5 table itself was dropped, the triggers on the node table still name it, so every delete of a
    node, and every change to a node's labels or properties, of any label, fails until an ensure makes the index again
-   (liberation-data/drivine-cypher-spec#986); the index's drop takes the triggers with it. It is null on the graph engines.
+   (liberation-data/drivine-cypher-spec#986); the index's drop takes the triggers with it. `lookup` is null on the graph engines.
    `label` is the one the index is on, and `properties` every property the index covers, in the order its declaration
    gives them, as the record holds them: not only one a caller named to choose the index. Choosing the index, and refusing a
    property no index covers, is the library's, as drivine4j's `FullTextIndexResolver` chooses it. The search's `labels` are
