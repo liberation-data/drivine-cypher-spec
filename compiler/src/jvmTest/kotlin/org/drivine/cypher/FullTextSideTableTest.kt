@@ -145,11 +145,12 @@ class FullTextSideTableTest {
     fun `an index one of whose objects was dropped by hand is not listed, and made again it is listed and kept`() {
         val vector = org.drivine.schema.VectorIndexSpec("Doc", "e", 2, org.drivine.schema.SimilarityFunction.COSINE)
         val vectorSide = SqliteDdl(GRAPH).vectors("Doc", "e")
+        // The statistics table is every full-text index's, whose triggers write to it.
         val shapes = listOf(
-            Triple("full text", side, listOf("", "_q", "_v", "_i", "_d", "_u")),
-            Triple("vector", vectorSide, listOf("", "_q", "_i", "_d", "_u")),
+            Triple("full text", side, listOf("", "_q", "_v", "_i", "_d", "_u").map { side + it } + stats),
+            Triple("vector", vectorSide, listOf("", "_q", "_i", "_d", "_u").map { vectorSide + it }),
         )
-        for ((what, table, parts) in shapes) for (part in parts) store().use { store ->
+        for ((what, table, names) in shapes) for (name in names) store().use { store ->
             fun make() = if (what == "vector") SqliteDdl(GRAPH).createIndex(vector, null).forEach { store.sql((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
             else store.fullTextIndex("Doc", "body")
             val kind = if (what == "vector") org.drivine.schema.SchemaItemKind.VECTOR_INDEX else org.drivine.schema.SchemaItemKind.FULLTEXT_INDEX
@@ -157,10 +158,9 @@ class FullTextSideTableTest {
             store.run("CREATE (:Doc {id: 'a', body: 'alpha', e: [1.0, 0.0]}), (:Doc {id: 'b', body: 'beta', e: [0.0, 1.0]})")
             make()
             assertTrue(listed(), "$what is listed once made")
-            val name = table + part
             val type = store.sql("SELECT type FROM sqlite_master WHERE name = '$name'").single().single()
-            if (part == "_v") store.sql("DROP TABLE $name") else if (type == "trigger") store.sql("DROP TRIGGER $name") else {
-                if (part == "") store.sql("DROP TABLE IF EXISTS ${table}_v")
+            if (name == "${table}_v") store.sql("DROP TABLE $name") else if (type == "trigger") store.sql("DROP TRIGGER $name") else {
+                if (name == table) store.sql("DROP TABLE IF EXISTS ${table}_v")
                 store.sql("DROP TABLE $name")
             }
             assertFalse(listed(), "$what with $name dropped by hand is not listed, so an ensure makes it again")

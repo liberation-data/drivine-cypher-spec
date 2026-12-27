@@ -303,7 +303,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      *   ([SqliteSql.fullTextCatchUp]).
      * Every node of the label the side table doesn't hold is queued, and the queue caught up, and the statistics are counted
      * again: so an ensure that makes the index again over what an earlier one left, its side table dropped by hand or a
-     * trigger, leaves it whole, as one made anew.
+     * trigger, leaves it whole, as one made anew, but for a row of a node changed or deleted while its `_u` or `_d` trigger
+     * was gone, which is not written again.
      */
     private fun fullText(spec: FullTextIndexSpec, side: String): List<String> {
         val dirty = SqliteSql.fullTextQueue(side)
@@ -396,22 +397,22 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         statement("UPDATE $catalog SET name = ${item.name?.let(::literal) ?: "name"}, object_name = ${literal(objectName)}, details = json_set(details, '$.$FORM', ${currentForm(item.kind)}) WHERE ${recordOf(item)}")
 
     /**
+     * Whether the object a record names is there: its index, or for a full-text or a vector index ([made]'s [parts]) every
+     * object its create makes, the side table, its queue, its triggers, and a full-text index's vocabulary and
+     * [fullTextStats], so an ensure makes again an index one of whose objects was dropped by hand, as it would leave writes
+     * failing or the side table behind the nodes written after (liberation-data/drivine-cypher-spec#989).
+     */
+    private fun present(objectType: String, parts: List<String>): String =
+        if (parts.isEmpty()) "EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name)"
+        else "(SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, ${parts.joinToString()})) = ${parts.size + 1}"
+
+    /**
      * What is recorded of [kinds], and still there: an index dropped by hand is not listed, so that it is made again when
      * asked for. After the records, where [objects] names any, a row for each object of `sqlite_master` under a name
      * Drivine gives an object of [objects], recorded or not: its `type`, its `table`, the statement that made it (`sql`),
      * and of an index whether it is `unique` (`pragma_index_list`), which `store.schema` reads to tell another item under
      * the name ([org.drivine.cypher.store.schema.ItemForm]).
      */
-    /**
-     * Whether the object a record names is there: its index, or for a full-text or a vector index ([made]'s [parts]) every
-     * object its create makes, the side table, its queue, its triggers and a full-text index's vocabulary, so an ensure
-     * makes again an index one of whose objects was dropped by hand, as it would leave writes failing or the side table
-     * behind the nodes (liberation-data/drivine-cypher-spec#989).
-     */
-    private fun present(objectType: String, parts: List<String>): String =
-        if (parts.isEmpty()) "EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name)"
-        else "(SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, ${parts.joinToString { "c.object_name || ${literal(it)}" }})) = ${parts.size + 1}"
-
     private fun listed(kinds: String, objects: List<String>, objectType: String = "'index'", parts: List<String> = emptyList()): String = if (objects.isEmpty()) """
         $JSON_ROWS
         SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
@@ -443,10 +444,10 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         made(kind),
     )
 
-    /** What a full-text or a vector index's create makes beside its side table, by the suffix of its name: see [present]. */
+    /** The names of what a full-text or a vector index's create makes beside its side table, `c.object_name`: see [present]. */
     private fun made(kind: SchemaItemKind): List<String> = when (kind) {
-        SchemaItemKind.VECTOR_INDEX -> listOf("_q", "_i", "_d", "_u")
-        SchemaItemKind.FULLTEXT_INDEX -> listOf("_q", "_v", "_i", "_d", "_u")
+        SchemaItemKind.VECTOR_INDEX -> listOf("_q", "_i", "_d", "_u").map { "c.object_name || ${literal(it)}" }
+        SchemaItemKind.FULLTEXT_INDEX -> listOf("_q", "_v", "_i", "_d", "_u").map { "c.object_name || ${literal(it)}" } + literal(fullTextStats)
         else -> emptyList()
     }
 
