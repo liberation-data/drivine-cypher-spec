@@ -206,11 +206,11 @@ object FullTextSearch {
         val sql = if (store == SearchStore.POSTGRES) {
             "SELECT details FROM ${PostgresDdl(graph.name).catalog} WHERE $key AND object_name IS NOT NULL AND to_regclass(object_name) IS NOT NULL"
         } else if (store == SearchStore.SQLITE) {
-            // The FTS5 table, its vocabulary and its queue still there, as Postgres's index is asked for: a search of a
-            // table dropped by hand failed, where the search without it answers.
-            val parts = listOf("c.object_name", "c.object_name || '_v'", "c.object_name || '_q'")
-            "SELECT object_name FROM ${SqliteDdl(graph.name).catalog} c WHERE $key AND object_name IS NOT NULL" +
-                " AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (${parts.joinToString(", ")})) = ${parts.size}"
+            // Every object the index's create makes still there, as an ensure's listing asks (SqliteDdl.everyObjectMade):
+            // a search of a table dropped by hand failed, and one whose trigger was dropped read a table behind the nodes,
+            // where the search without it answers right (liberation-data/drivine-cypher-spec#987, #989).
+            val ddl = SqliteDdl(graph.name)
+            "SELECT object_name FROM ${ddl.catalog} c WHERE $key AND object_name IS NOT NULL AND ${ddl.everyObjectMade(SchemaItemKind.FULLTEXT_INDEX)}"
         } else {
             "SELECT object_name FROM ${OracleDdl(graph.name).catalog} WHERE $key AND object_name IS NOT NULL"
         }

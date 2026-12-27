@@ -164,6 +164,9 @@ class FullTextSideTableTest {
                 store.sql("DROP TABLE $name")
             }
             assertFalse(listed(), "$what with $name dropped by hand is not listed, so an ensure makes it again")
+            // A search's lookup asks what the listing asks, so it reads no side table an ensure would make again (#987).
+            val lookup = FullTextSearch.lookup(SearchStore.SQLITE, GraphOptions(GRAPH), "Doc", listOf("body"))!!
+            if (what == "full text") assertEquals(emptyList(), store.select(lookup.sql, lookup.parameters), "the lookup with $name dropped by hand")
             // Written while a trigger is gone, as writes then go on: the side table falls behind them, and made again it is
             // emptied and derived anew, not left holding the rows of the nodes changed meanwhile (#989).
             if (type == "trigger") {
@@ -172,6 +175,7 @@ class FullTextSideTableTest {
             }
             make()
             assertTrue(listed(), "$what made again after $name was dropped")
+            if (what == "full text") assertEquals(listOf(listOf<Any?>(table)), store.select(lookup.sql, lookup.parameters), "the lookup once made again after $name was dropped")
             store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'gamma') WHERE props ->> '$.id' = 'a'")
             store.sql("DELETE FROM $nodes WHERE props ->> '$.id' = 'b'")
             store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"id\": \"c\", \"body\": \"delta\"}')")

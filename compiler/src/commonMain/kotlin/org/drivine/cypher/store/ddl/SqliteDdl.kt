@@ -455,6 +455,13 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         made(kind),
     )
 
+    /**
+     * Whether every object the create of the full-text or vector index whose record is `c` makes is there ([present]):
+     * what an ensure's listing and a search's lookup ask alike, so a search reads no side table an ensure would make
+     * again, as one whose trigger was dropped would be behind the nodes (liberation-data/drivine-cypher-spec#987, #989).
+     */
+    fun everyObjectMade(kind: SchemaItemKind): String = present("'table'", made(kind))
+
     /** The names of what a full-text or a vector index's create makes beside its side table, `c.object_name`: see [present]. */
     private fun made(kind: SchemaItemKind): List<String> = when (kind) {
         SchemaItemKind.VECTOR_INDEX -> listOf("_q", "_i", "_d", "_u").map { "c.object_name || ${literal(it)}" }
