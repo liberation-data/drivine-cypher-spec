@@ -262,6 +262,10 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * pool, as on a small server many first connections meet at once) is compiled again after a pause, up to
      * [COMPILE_ATTEMPTS] tries, and then fails the block with [COMPILE_FAILED], naming the function and what the compiler
      * said of it, read from `user_errors` (liberation-data/drivine#818).
+     *
+     * Last, each index of the node table Drivine for TypeScript 3.0 to 3.2 made ([typeScriptEarlier]) is dropped, and the
+     * catalog's `RANGE` and `UNIQUE` records naming one are deleted: nothing on a store that has none. The delete is
+     * committed, as a write of rows isn't as it runs and a driver may not auto-commit the block.
      */
     val ensuring: String by lazy { """
         DECLARE
@@ -342,8 +346,24 @@ ${made.entries.joinToString("\n") { (function, making) ->
                 "END IF;",
             ).joinToString("\n") { "            $it" }
         }}
+            -- Layout 1's range indexes and uniqueness constraints as Drivine for TypeScript 3.0 to 3.2 made them, recorded as
+            -- RANGE and UNIQUE, which nothing since lists: dropped with their records where a migrated store still holds them.
+            FOR it IN (SELECT index_name FROM user_indexes WHERE table_name = '${nodes.uppercase()}' AND REGEXP_LIKE(index_name, '$typeScriptEarlier', 'c')) LOOP
+                make('DROP INDEX IF EXISTS "' || it.index_name || '"');
+            END LOOP;
+            EXECUTE IMMEDIATE ${OracleSql.literal("DELETE FROM $catalog WHERE kind IN ('RANGE', 'UNIQUE') AND REGEXP_LIKE(object_name, '$typeScriptEarlier', 'c')")};
+            COMMIT;
         END;
     """.trimIndent() }
+
+    /**
+     * The whole name, as Oracle holds it, of a range index's or a uniqueness constraint's index that Drivine for TypeScript
+     * 3.0 to 3.2 made on the node table, recorded as `RANGE` or `UNIQUE`: the graph's name, `_R_` or `_U_`, and the first
+     * twelve hex digits of a SHA-1, all upper case, as it wrote the name unquoted and upper cased. Layout 1's, which
+     * [ensuring] drops with its record on a store migrated to layout 2 that still holds it (liberation-data/drivine-cypher-spec#999),
+     * as [org.drivine.cypher.store.marker.StoreLayout.drops] does in the migration.
+     */
+    private val typeScriptEarlier: String get() = "^${name.uppercase()}_[RU]_[0-9A-F]{12}\$"
 
     /** [text] as a schema statement. */
     private fun statement(text: String): String = text.trimIndent()

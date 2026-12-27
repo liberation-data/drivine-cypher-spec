@@ -229,10 +229,21 @@ object StoreLayout {
 
     /**
      * A whole name the store [ddl] generates for the graph ([SqlStoreDdl.objectName]), its readable part, its hash and what is
-     * made beside it, so that another graph's, whose name begins with this one's, is never taken for it.
+     * made beside it, so that another graph's, whose name begins with this one's, is never taken for it. On Oracle, layout 1's
+     * too as Drivine for TypeScript 3.0 to 3.2 named a range index's and a uniqueness constraint's index, which it recorded as
+     * `RANGE` and `UNIQUE`: `<GRAPH>_R_<hash>` and `<GRAPH>_U_<hash>`, the hash the first twelve hex digits of a SHA-1 ([TS_EARLIER]).
+     * Their group 2, the layout, is empty, so they are layout 1's.
      */
     private fun generated(ddl: SqlStoreDdl) =
-        Regex("^${Regex.escape(ddl.name)}_(ix|lx|uq|t|v)([0-9]*)_[a-z0-9]*_[0-9a-f]{1,8}(_t|_i)?$", RegexOption.IGNORE_CASE)
+        Regex("^${Regex.escape(ddl.name)}_(?:(ix|lx|uq|t|v)([0-9]*)_[a-z0-9]*_[0-9a-f]{1,8}(_t|_i)?${if (ddl is OracleDdl) "|$TS_EARLIER" else ""})$", RegexOption.IGNORE_CASE)
+
+    /**
+     * After the graph's name and `_`, the name Drivine for TypeScript 3.0 to 3.2 gave a range index (`R`) or a uniqueness
+     * constraint's unique index (`U`) on Oracle, as [OracleDdl.ensuring] drops one a store of layout 2 still holds
+     * (liberation-data/drivine-cypher-spec#999). Oracle lists names lowercased ([StoreStampStatements.layoutObjects]), so it is
+     * matched in either case there.
+     */
+    private const val TS_EARLIER = "[ru]_[0-9a-f]{12}"
 
     /** The layout the lock table [name] of the store [ddl] carries (`g_lock2`, a later layout's `g_lock3`); null where [name] is no lock table. */
     private fun lockLayout(ddl: SqlStoreDdl, name: String): Int? =

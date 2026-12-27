@@ -1786,6 +1786,13 @@ tables:
           RETURN r;
       END;');
                   END IF;
+                  -- Layout 1's range indexes and uniqueness constraints as Drivine for TypeScript 3.0 to 3.2 made them, recorded as
+                  -- RANGE and UNIQUE, which nothing since lists: dropped with their records where a migrated store still holds them.
+                  FOR it IN (SELECT index_name FROM user_indexes WHERE table_name = 'DRIVINE_NODE' AND REGEXP_LIKE(index_name, '^DRIVINE_[RU]_[0-9A-F]{12}$', 'c')) LOOP
+                      make('DROP INDEX IF EXISTS "' || it.index_name || '"');
+                  END LOOP;
+                  EXECUTE IMMEDIATE 'DELETE FROM drivine_schema WHERE kind IN (''RANGE'', ''UNIQUE'') AND REGEXP_LIKE(object_name, ''^DRIVINE_[RU]_[0-9A-F]{12}$'', ''c'')';
+                  COMMIT;
               END;
   sqlite:
     ddl:
