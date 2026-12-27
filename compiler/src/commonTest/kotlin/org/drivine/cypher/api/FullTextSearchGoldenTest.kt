@@ -22,7 +22,9 @@ import kotlin.test.fail
  * same request as JSON. On a SQL store drivine4j's statement goes on past the ranked candidates, to its own projection of
  * each node's row: drivine4j's candidates carried `nid` alone and it joined them back to the node table, where the module's
  * now carry each node's row, which a library reads with no second join (#223). So the golden's statement is the module's
- * without that row and with drivine4j's projection put back ([projected]), and the rest of it byte for byte.
+ * without that row and with drivine4j's projection put back ([projected]), and the rest of it byte for byte. Oracle's
+ * joins of a candidate back to the node table compare their keys as the compiler's node joins do, `(a = b + 0 AND b = a + 0)`
+ * (#1000): that alone was added.
  */
 @OptIn(org.drivine.DrivineInternalApi::class)
 class FullTextSearchGoldenTest {
@@ -185,5 +187,18 @@ class FullTextSearchGoldenTest {
     private companion object {
         /** The document Oracle's graph makes of a node's row, as drivine4j's projection reads it (`OracleSql.transform`). */
         const val ORACLE_DOC = "JSON_TRANSFORM(c.props, SET '\$.labels' = c.labels, SET '\$.\"__drivine.stamp\"' = c.stamp)"
+    }
+
+    /**
+     * Each Oracle search the golden asks for compares two keys only as the compiler's node joins do, `(a = b + 0 AND b = a + 0)`,
+     * never column to column (#1000): so no plan, of any request, loses the guard.
+     */
+    @Test
+    fun everyOracleJoinOfTwoKeysComparesThemAsTheCompilersNodeJoinsDo() {
+        val bare = Regex("""\b\w+\.nid\s*=\s*\w+\.nid\b(?!\s*\+)""")
+        val oracle = golden["entries"]!!.map { it as ObjectNode }.filter { it["request"]!!["store"]!!.textValue() == "oracle" }
+        val unguarded = oracle.filter { entry -> bare.containsMatchIn(CompileJson.compile(CypherJson.writeValueAsString(entry["request"]!!))) }
+        assertTrue(oracle.isNotEmpty(), "the golden asks Oracle for searches")
+        assertTrue(unguarded.isEmpty(), "${unguarded.size} of ${oracle.size} Oracle searches compare two keys column to column, as ${unguarded.firstOrNull()?.let { CypherJson.writeValueAsString(it["request"]!!) }}")
     }
 }

@@ -1,5 +1,5 @@
 {
-  "source" : "drivine4j dd4a66f0, its reads of a property as text then made to read a temporal value's tag as its text v, as the store layout 2 holds one (liberation-data/drivine-cypher-spec#161), by the module's own SQL helpers; written by its own code (SearchGoldenWriter, not committed): only parameter names are normalized, $_pN to $_cy_ft<N+1>, and the graph engines' $_fullTextQuery and $_fullTextIndexLimit to $_cy_ft1 and $_cy_ft2. The graph engines' 14 answers whose index name or label holds a quote or a backslash were then edited by hand to write it as an escaped Cypher string (liberation-data/drivine4j#767). FalkorDB's 129 answers were then written again by the module, which gives its index the query in RediSearch's syntax and refuses one with no word, as the SQL stores do (liberation-data/drivine4j#666).",
+  "source" : "drivine4j dd4a66f0, its reads of a property as text then made to read a temporal value's tag as its text v, as the store layout 2 holds one (liberation-data/drivine-cypher-spec#161), by the module's own SQL helpers; written by its own code (SearchGoldenWriter, not committed): only parameter names are normalized, $_pN to $_cy_ft<N+1>, and the graph engines' $_fullTextQuery and $_fullTextIndexLimit to $_cy_ft1 and $_cy_ft2. The graph engines' 14 answers whose index name or label holds a quote or a backslash were then edited by hand to write it as an escaped Cypher string (liberation-data/drivine4j#767). FalkorDB's 129 answers were then written again by the module, which gives its index the query in RediSearch's syntax and refuses one with no word, as the SQL stores do (liberation-data/drivine4j#666). Oracle's answers that join a candidate back to the node table were then edited by a script to compare the two keys as the compiler's node joins do, (a = b + 0 AND b = a + 0) (liberation-data/drivine-cypher-spec#1000).",
   "entries" : [ {
     "request" : {
       "store" : "postgres",
@@ -92,7 +92,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {databases})"
       }
@@ -375,7 +375,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kotlin} ACCUM {graph} ACCUM {store}) AND {kotlin} AND {store} NOT {python} NOT {rust}"
       }
@@ -570,7 +570,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data} ACCUM data% ACCUM {ada})"
       }
@@ -773,7 +773,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data} ACCUM {snake_case} ACCUM data%) AND {snake_case} NOT {python} NOT {rust}"
       }
@@ -951,7 +951,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({c})"
       }
@@ -1123,7 +1123,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({a b})"
       }
@@ -1302,7 +1302,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({near} ACCUM {about})"
       }
@@ -1791,7 +1791,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {store} ACCUM {index}) AND {store} NOT {python}"
       }
@@ -1968,7 +1968,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph})"
       }
@@ -2578,7 +2578,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data})"
       }
@@ -2749,7 +2749,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({ada})"
       }
@@ -2921,7 +2921,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({foo bar})"
       }
@@ -3096,7 +3096,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kotlin}) AND {kotlin}"
       }
@@ -3272,7 +3272,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kotlin}) NOT {python}"
       }
@@ -3452,7 +3452,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kotlin}) NOT {python} NOT {rust}"
       }
@@ -3624,7 +3624,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(pre%)"
       }
@@ -3796,7 +3796,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph pre})"
       }
@@ -3983,7 +3983,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {kotlin} ACCUM {python})"
       }
@@ -4158,7 +4158,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({pre})"
       }
@@ -4328,7 +4328,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(pre%)"
       }
@@ -4502,7 +4502,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({https example com docs})"
       }
@@ -4675,7 +4675,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({example com docs})"
       }
@@ -4862,7 +4862,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({say} ACCUM {hello} ACCUM {world})"
       }
@@ -5039,7 +5039,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({say hello now})"
       }
@@ -5211,7 +5211,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data})"
       }
@@ -5398,7 +5398,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {store} ACCUM {python})"
       }
@@ -5574,7 +5574,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({foo bar})"
       }
@@ -5746,7 +5746,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({domain user})"
       }
@@ -5918,7 +5918,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({users bob})"
       }
@@ -6089,7 +6089,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph})"
       }
@@ -6274,7 +6274,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({pn 4471 b} ACCUM {order}) AND {pn 4471 b}"
       }
@@ -6456,7 +6456,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({c} ACCUM {foo})"
       }
@@ -6637,7 +6637,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({pre} ACCUM {foo})"
       }
@@ -6811,7 +6811,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({c and})"
       }
@@ -6983,7 +6983,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({foo bar})"
       }
@@ -7155,7 +7155,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph pre})"
       }
@@ -7334,7 +7334,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {python})"
       }
@@ -7515,7 +7515,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {store})"
       }
@@ -7689,7 +7689,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({of sou})"
       }
@@ -7859,7 +7859,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(sou%)"
       }
@@ -8032,7 +8032,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(kiw%) AND kiw%"
       }
@@ -8205,7 +8205,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({of sou})"
       }
@@ -8377,7 +8377,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({of sou})"
       }
@@ -8548,7 +8548,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kiw})"
       }
@@ -8719,7 +8719,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({\u0915\u093F\u0924\u093E\u092C})"
       }
@@ -8890,7 +8890,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({b\u217Bb})"
       }
@@ -9062,7 +9062,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({m x})"
       }
@@ -9234,7 +9234,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({1 2})"
       }
@@ -9405,7 +9405,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({\u0663\u0664})"
       }
@@ -9577,7 +9577,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({m x})"
       }
@@ -9748,7 +9748,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kiwi})"
       }
@@ -9920,7 +9920,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({of soup})"
       }
@@ -10090,7 +10090,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(kiw%)"
       }
@@ -10261,7 +10261,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({caf\u00E9})"
       }
@@ -10432,7 +10432,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({\u043A\u043E\u0442})"
       }
@@ -10603,7 +10603,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({la la})"
       }
@@ -10775,7 +10775,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({la di la})"
       }
@@ -10946,7 +10946,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kiwis kiwi})"
       }
@@ -11118,7 +11118,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kiwis bird kiwi})"
       }
@@ -11290,7 +11290,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({kiwi kiwis})"
       }
@@ -11463,7 +11463,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({ki kiwi bird})"
       }
@@ -11635,7 +11635,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({a1 a12})"
       }
@@ -11807,7 +11807,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({_a a_b})"
       }
@@ -11978,7 +11978,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({a_1})"
       }
@@ -12148,7 +12148,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({b\u24D0b})"
       }
@@ -12319,7 +12319,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({b b})"
       }
@@ -12491,7 +12491,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({\u090F\u0915 \u0915\u093F\u0924\u093E\u092C})"
       }
@@ -12678,7 +12678,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {data}) AND {data} NOT {noise}"
       }
@@ -12853,7 +12853,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph})"
       }
@@ -13033,7 +13033,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({\u03BF\u03B4\u03C5\u03C3\u03C3\u03B5\u03C5\u03C2} ACCUM {\u03B1\u03C3 \u03B2})"
       }
@@ -13223,7 +13223,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({i stanbul} ACCUM {strasse} ACCUM {\u01C6emal})"
       }
@@ -13414,7 +13414,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({100} ACCUM {of_it} ACCUM {_x})"
       }
@@ -13599,7 +13599,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({it s} ACCUM {o brien})"
       }
@@ -13772,7 +13772,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({lone})"
       }
@@ -13951,7 +13951,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({emoji} ACCUM {x})"
       }
@@ -14132,7 +14132,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({\uFB01ne} ACCUM {\u0149})"
       }
@@ -14313,7 +14313,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({a1\u03C2} ACCUM {x})"
       }
@@ -14486,7 +14486,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graphobjectmanager})"
       }
@@ -14673,7 +14673,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({agent} ACCUM {process} ACCUM {persistence})"
       }
@@ -14848,7 +14848,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({jinja})"
       }
@@ -15028,7 +15028,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({full text} ACCUM {search})"
       }
@@ -15209,7 +15209,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({vector} ACCUM {index})"
       }
@@ -15390,7 +15390,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({transaction} ACCUM {rollback})"
       }
@@ -15579,7 +15579,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({optimistic} ACCUM {locking} ACCUM {stamp})"
       }
@@ -15762,7 +15762,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({schema} ACCUM {marker})"
       }
@@ -15943,7 +15943,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({cascade} ACCUM {delete})"
       }
@@ -16148,7 +16148,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({cypher} ACCUM {on} ACCUM {a} ACCUM {relational} ACCUM {database})"
       }
@@ -16335,7 +16335,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({polymorphic} ACCUM {subtype})"
       }
@@ -16516,7 +16516,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({connection} ACCUM {provider})"
       }
@@ -16705,7 +16705,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({spring} ACCUM {boot} ACCUM {configuration})"
       }
@@ -16888,7 +16888,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({query} ACCUM {dsl})"
       }
@@ -17061,7 +17061,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({memgraph})"
       }
@@ -17232,7 +17232,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({pgvector})"
       }
@@ -17411,7 +17411,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({keyset} ACCUM {pagination})"
       }
@@ -17592,7 +17592,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({property} ACCUM {bag})"
       }
@@ -17773,7 +17773,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({relationship} ACCUM {direction})"
       }
@@ -17954,7 +17954,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({oracle} ACCUM {text})"
       }
@@ -18135,7 +18135,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({test} ACCUM {containers})"
       }
@@ -18324,7 +18324,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({save} ACCUM {all} ACCUM {atomically})"
       }
@@ -18507,7 +18507,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {databases})"
       }
@@ -18774,7 +18774,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {data}) AND {data} NOT {noise}"
       }
@@ -18965,7 +18965,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data} ACCUM data% ACCUM {ada})"
       }
@@ -19147,7 +19147,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(kiw% ACCUM {melon})"
       }
@@ -19466,7 +19466,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({la la})"
       }
@@ -19647,7 +19647,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) AS score FROM g_t_Chunktitlebody_94419dd s WHERE JSON_TEXTCONTAINS(s.doc, '$.title', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.body', $_cy_ft1, 2)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({it s} ACCUM {o brien})"
       }
@@ -19828,7 +19828,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {databases})"
       }
@@ -20095,7 +20095,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {data}) AND {data} NOT {noise}"
       }
@@ -20286,7 +20286,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data} ACCUM data% ACCUM {ada})"
       }
@@ -20468,7 +20468,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(kiw% ACCUM {melon})"
       }
@@ -20787,7 +20787,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({la la})"
       }
@@ -20968,7 +20968,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) AS score FROM g_t_Chunktext_16a97b00 s WHERE JSON_TEXTCONTAINS(s.doc, '$.text', $_cy_ft1, 1)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Chunk\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Doc\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({it s} ACCUM {o brien})"
       }
@@ -21149,7 +21149,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {databases})"
       }
@@ -21416,7 +21416,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph} ACCUM {data}) AND {data} NOT {noise}"
       }
@@ -21607,7 +21607,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({graph data} ACCUM data% ACCUM {ada})"
       }
@@ -21789,7 +21789,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "(kiw% ACCUM {melon})"
       }
@@ -22108,7 +22108,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({la la})"
       }
@@ -22289,7 +22289,7 @@
       }
     },
     "answer" : {
-      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON c.nid = k.nid\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
+      "drivine4j" : "SELECT h.nid, h.labels, h.props, h.stamp, h.doc, h.score / MAX(h.score) OVER () AS score\nFROM (\n    SELECT c.nid, c.labels, c.props, c.stamp, JSON_TRANSFORM(c.props, SET '$.labels' = c.labels, SET '$.\"__drivine.stamp\"' = c.stamp) AS doc, k.score\n    FROM (SELECT s.nid, SCORE(1) + SCORE(2) + SCORE(3) AS score FROM g_t_OddLabelthetextabits_8238b469 s WHERE JSON_TEXTCONTAINS(s.doc, '$.\"the text\"', $_cy_ft1, 1) OR JSON_TEXTCONTAINS(s.doc, '$.\"a.b\"', $_cy_ft1, 2) OR JSON_TEXTCONTAINS(s.doc, '$.\"it''s\"', $_cy_ft1, 3)) k\n    JOIN g_node c ON (c.nid = k.nid + 0 AND k.nid = c.nid + 0)\n    WHERE INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Odd Label\",\"') > 0 AND INSTR(',' || LTRIM(RTRIM(JSON_SERIALIZE(c.labels), ']'), '[') || ',\"', ',\"Q''uote\\\"d`\",\"') > 0\n) h\nWHERE h.score > 0",
       "parameters" : {
         "_cy_ft1" : "({it s} ACCUM {o brien})"
       }

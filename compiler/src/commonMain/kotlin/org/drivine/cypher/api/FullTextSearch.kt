@@ -318,7 +318,7 @@ object FullTextSearch {
             FROM (
                 SELECT ${Bm25.row("c")}, k.score
                 FROM (SELECT s.nid, ${keys.indices.joinToString(" + ") { "SCORE(${it + 1})" }} AS score FROM $texts s WHERE ${contains.joinToString(" OR ")}) k
-                JOIN ${ddl.nodes} c ON c.nid = k.nid
+                JOIN ${ddl.nodes} c ON ${OracleSql.sameKey("c.nid", "k.nid")}
                 WHERE ${oracleLabels("c", request.labels)}
             ) h
             WHERE h.score > 0
