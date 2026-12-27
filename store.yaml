@@ -2142,7 +2142,7 @@ catalog:
           SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
           FROM drivine_schema c
           WHERE kind IN ('VECTOR_INDEX')
-            AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = c.object_name))
+            AND (object_name IS NULL OR (SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, c.object_name || '_q', c.object_name || '_i', c.object_name || '_d', c.object_name || '_u')) = 5)
           ORDER BY label, properties
         RANGE_INDEX: |-
           /* drivine:json */
@@ -2164,7 +2164,7 @@ catalog:
           SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
           FROM drivine_schema c
           WHERE kind IN ('FULLTEXT_INDEX')
-            AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = c.object_name))
+            AND (object_name IS NULL OR (SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, c.object_name || '_q', c.object_name || '_v', c.object_name || '_i', c.object_name || '_d', c.object_name || '_u')) = 6)
           ORDER BY label, properties
         UNIQUENESS_CONSTRAINT: |-
           /* drivine:json */

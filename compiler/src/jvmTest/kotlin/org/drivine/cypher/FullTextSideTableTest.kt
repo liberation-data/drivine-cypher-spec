@@ -12,6 +12,7 @@ import org.drivine.cypher.store.ddl.SqliteDdl
 import org.junit.jupiter.api.Test
 import java.sql.SQLException
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -138,6 +139,38 @@ class FullTextSideTableTest {
         store.fullTextIndex("Doc", "body")
         assertIndexed(store, "the index was made again")
         assertEquals(listOf(listOf<Any?>(side)), store.select(lookup.sql, lookup.parameters), "the lookup of the index made again")
+    }
+
+    @Test
+    fun `an index one of whose objects was dropped by hand is not listed, and made again it is listed and kept`() {
+        val vector = org.drivine.schema.VectorIndexSpec("Doc", "e", 2, org.drivine.schema.SimilarityFunction.COSINE)
+        val vectorSide = SqliteDdl(GRAPH).vectors("Doc", "e")
+        val shapes = listOf(
+            Triple("full text", side, listOf("", "_q", "_v", "_i", "_d", "_u")),
+            Triple("vector", vectorSide, listOf("", "_q", "_i", "_d", "_u")),
+        )
+        for ((what, table, parts) in shapes) for (part in parts) store().use { store ->
+            fun make() = if (what == "vector") SqliteDdl(GRAPH).createIndex(vector, null).forEach { store.sql((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+            else store.fullTextIndex("Doc", "body")
+            val kind = if (what == "vector") org.drivine.schema.SchemaItemKind.VECTOR_INDEX else org.drivine.schema.SchemaItemKind.FULLTEXT_INDEX
+            fun listed() = store.sql(SqliteDdl(GRAPH).listIndexesQuery(kind)).joinToString().contains("Doc")
+            store.run("CREATE (:Doc {id: 'a', body: 'alpha', e: [1.0, 0.0]}), (:Doc {id: 'b', body: 'beta', e: [0.0, 1.0]})")
+            make()
+            assertTrue(listed(), "$what is listed once made")
+            val name = table + part
+            val type = store.sql("SELECT type FROM sqlite_master WHERE name = '$name'").single().single()
+            if (part == "_v") store.sql("DROP TABLE $name") else if (type == "trigger") store.sql("DROP TRIGGER $name") else {
+                if (part == "") store.sql("DROP TABLE IF EXISTS ${table}_v")
+                store.sql("DROP TABLE $name")
+            }
+            assertFalse(listed(), "$what with $name dropped by hand is not listed, so an ensure makes it again")
+            make()
+            assertTrue(listed(), "$what made again after $name was dropped")
+            store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'gamma') WHERE props ->> '$.id' = 'a'")
+            store.sql("DELETE FROM $nodes WHERE props ->> '$.id' = 'b'")
+            store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"id\": \"c\", \"body\": \"delta\"}')")
+            if (what == "full text") assertIndexed(store, "$name dropped by hand and the index made again")
+        }
     }
 
     @Test

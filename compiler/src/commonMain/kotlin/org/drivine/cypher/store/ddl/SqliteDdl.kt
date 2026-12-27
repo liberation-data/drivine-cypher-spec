@@ -402,12 +402,22 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * and of an index whether it is `unique` (`pragma_index_list`), which `store.schema` reads to tell another item under
      * the name ([org.drivine.cypher.store.schema.ItemForm]).
      */
-    private fun listed(kinds: String, objects: List<String>, objectType: String = "'index'"): String = if (objects.isEmpty()) """
+    /**
+     * Whether the object a record names is there: its index, or for a full-text or a vector index ([made]'s [parts]) every
+     * object its create makes, the side table, its queue, its triggers and a full-text index's vocabulary, so an ensure
+     * makes again an index one of whose objects was dropped by hand, as it would leave writes failing or the side table
+     * behind the nodes (liberation-data/drivine-cypher-spec#989).
+     */
+    private fun present(objectType: String, parts: List<String>): String =
+        if (parts.isEmpty()) "EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name)"
+        else "(SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, ${parts.joinToString { "c.object_name || ${literal(it)}" }})) = ${parts.size + 1}"
+
+    private fun listed(kinds: String, objects: List<String>, objectType: String = "'index'", parts: List<String> = emptyList()): String = if (objects.isEmpty()) """
         $JSON_ROWS
         SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
         FROM $catalog c
         WHERE kind IN ($kinds)
-          AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name))
+          AND (object_name IS NULL OR ${present(objectType, parts)})
         ORDER BY label, properties
     """.trimIndent() else """
         $JSON_ROWS
@@ -415,7 +425,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             SELECT 0 AS part, label, properties, json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details)) AS listed
             FROM $catalog c
             WHERE kind IN ($kinds)
-              AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name))
+              AND (object_name IS NULL OR ${present(objectType, parts)})
             UNION ALL
             SELECT 1, m.name, NULL,
                    json_object('object', m.name, 'type', m.type, 'table', m.tbl_name, 'sql', m.sql,
@@ -430,7 +440,15 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     override fun listIndexesQuery(kind: SchemaItemKind): String = listed(
         literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(),
         if (kind == SchemaItemKind.FULLTEXT_INDEX || kind == SchemaItemKind.VECTOR_INDEX) "'table'" else "'index'",
+        made(kind),
     )
+
+    /** What a full-text or a vector index's create makes beside its side table, by the suffix of its name: see [present]. */
+    private fun made(kind: SchemaItemKind): List<String> = when (kind) {
+        SchemaItemKind.VECTOR_INDEX -> listOf("_q", "_i", "_d", "_u")
+        SchemaItemKind.FULLTEXT_INDEX -> listOf("_q", "_v", "_i", "_d", "_u")
+        else -> emptyList()
+    }
 
     override fun listConstraintsQuery(): String = listed(literal(SchemaItemKind.UNIQUENESS_CONSTRAINT.name), listOf(UNIQUE))
 
