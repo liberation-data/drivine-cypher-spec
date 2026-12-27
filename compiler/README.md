@@ -1567,7 +1567,7 @@ moment may have in it, none in an hour the zone skips and two in an hour it repe
 rules into `java.time`'s own (`ZoneRules.of`) and asks both alike, so the test JDK's own database, of whatever release, plays
 no part; `gen/tz-data.sh --check` fails where the committed tables are not the image's. When Neo4j moves to a JDK of another
 IANA release, set the script's default image to the new one, run it and review the change. SQLite's host reads them
-(`drivine_zone`, below), where a moment in a time zone by name is held; Postgres and Oracle still refuse zones by name, until
+(`drivine_zone`, above), where a moment in a time zone by name is held; Postgres and Oracle still refuse zones by name, until
 a later step of #255.
 
 What is generated on Neo4j's JVM and committed (`gen/UnicodeData.java`, run by `gen/unicode-data.sh` in the Neo4j image the
