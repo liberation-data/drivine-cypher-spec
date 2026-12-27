@@ -112,6 +112,10 @@ class VectorSearchGoldenTest {
         assertTrue(wrong.isEmpty(), "${wrong.size} unlike drivine4j's, such as:\n" + wrong.take(5).joinToString("\n\n"))
     }
 
+    /**
+     * Each Oracle search the golden asks for, nearest and among, compares two keys only as the compiler's node joins do,
+     * `(a = b + 0 AND b = a + 0)`, never column to column (#1000).
+     */
     @Test
     fun everyOracleJoinOfTwoKeysComparesThemAsTheCompilersNodeJoinsDo() {
         val oracle = entries.map { it["request"] as ObjectNode }.filter { it["store"]!!.textValue() == "oracle" }
@@ -213,13 +217,13 @@ class VectorSearchGoldenTest {
     }
 
     private companion object {
-        /** The document Oracle's graph makes of a node's row, as drivine4j's projection reads it (`OracleSql.transform`). */
         /**
          * Two keys compared column to column, `<a>.nid = <b>.nid`, not as [org.drivine.cypher.store.OracleSql.sameKey] compares
          * them, `(<a>.nid = <b>.nid + 0 AND <b>.nid = <a>.nid + 0)` (#1000).
          */
         val BARE_KEYS = Regex("""\b\w+\.nid\s*=\s*\w+\.nid\b(?!\s*\+)""")
 
-        const val ORACLE_DOC ="JSON_TRANSFORM(c.props, SET '\$.labels' = c.labels, SET '\$.\"__drivine.stamp\"' = c.stamp)"
+        /** The document Oracle's graph makes of a node's row, as drivine4j's projection reads it (`OracleSql.transform`). */
+        const val ORACLE_DOC = "JSON_TRANSFORM(c.props, SET '\$.labels' = c.labels, SET '\$.\"__drivine.stamp\"' = c.stamp)"
     }
 }
