@@ -22,6 +22,7 @@ import org.drivine.schema.SchemaItemInfo
 import org.drivine.schema.SchemaItemSpec
 import org.drivine.schema.VectorIndexSpec
 import org.drivine.schema.made
+import kotlin.jvm.JvmOverloads
 
 /**
  * What a schema manager knows of a store beyond the statements that make, drop and list its schema ([ddl]): how it reads
@@ -304,13 +305,17 @@ interface StoreSchema {
         /** The key of a record's `details` that holds its aliases, as the module's DDL writes them there. */
         const val ALIASES = SqlStoreDdl.ALIASES
 
-        /** The schema of the store [ddl] makes: for [Neo4jDdl], Neo4j 5's and later (see [Neo4jSchema] for Neo4j 4's). */
-        fun of(ddl: StoreDdl): StoreSchema = when (ddl) {
+        /**
+         * The schema of the store [ddl] makes: for [Neo4jDdl], Neo4j 5's and later (see [Neo4jSchema] for Neo4j 4's). On
+         * Oracle, [casingStored] is [OracleSchema.casingStored]; elsewhere it is read past.
+         */
+        @JvmOverloads
+        fun of(ddl: StoreDdl, casingStored: Boolean = true): StoreSchema = when (ddl) {
             Neo4jDdl -> Neo4jSchema()
             is MemgraphDdl -> MemgraphSchema(ddl)
             FalkorDbDdl -> FalkorDbSchema
             is PostgresDdl -> PostgresSchema(ddl)
-            is OracleDdl -> OracleSchema(ddl)
+            is OracleDdl -> OracleSchema(ddl, casingStored)
             is SqliteDdl -> SqliteSchema(ddl)
             else -> throw IllegalArgumentException("No schema is known for ${ddl.engine}")
         }

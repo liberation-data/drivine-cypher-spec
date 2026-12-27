@@ -26,7 +26,8 @@ import org.drivine.schema.made
  * the module wrote.
  *
  * Each request names its store, as `storeStatements` does (`{"store": "postgres", "graph": "g"}`, a graph engine with no
- * graph), and one of:
+ * graph), on Oracle `casingStored` (true where left out), as a statement's graph gives it and its probe finds it, which the
+ * sample of a refill's lowercased keys calls `<graph>_lower_short` by (#919), and one of:
  * - `"validate": <request>`: why the request is refused before anything is applied ([SchemaPlanner.validate]). Answered
  *   `{"refusal": "…"}`, null where nothing conflicts.
  * - `"start": <request>, "now": <ms>`: the first round, planned at `now`, the host's clock in milliseconds since the epoch.
@@ -73,7 +74,7 @@ internal object SchemaPlanJson {
             given.has("runtimeAfter") -> runtimeAfter(given["runtimeAfter"])
             given.has("runtimeOn") -> runtimeOn(given["runtimeOn"])
             else -> {
-                val store = StoreSchema.of(StoreJson.ddl(given, KIND))
+                val store = StoreSchema.of(StoreJson.ddl(given, KIND), casingStored(given))
                 val planner = SchemaPlanner(store)
                 when {
                     given.has("listings") -> listings(store)
@@ -95,6 +96,16 @@ internal object SchemaPlanJson {
     } catch (e: Exception) {
         // As every other request answers a failure: a host is answered, never thrown at.
         CompileJson.error(e.message ?: e.toString())
+    }
+
+    /**
+     * The request's `casingStored`, true where left out, as a statement's graph gives it: on Oracle, whether the sample of a
+     * refill's keys calls `<graph>_lower_short` or writes the lowering out ([org.drivine.cypher.store.schema.OracleSchema]).
+     */
+    private fun casingStored(given: ObjectNode): Boolean {
+        val flag = given["casingStored"]?.takeUnless { it.isNull } ?: return true
+        require(flag.isBoolean) { "A $KIND request gives casingStored as true or false." }
+        return flag.booleanValue()
     }
 
     private fun now(given: ObjectNode): Long =

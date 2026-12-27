@@ -130,7 +130,8 @@ class OracleEmptyTextTest {
         assertTrue(sql("RETURN \$e + \$e").contains(
             "CASE WHEN JSON_VALUE(JSON(\$_cy_e), '\$.length()') = 0 AND JSON_VALUE(JSON(\$_cy_e), '\$.length()') = 0 THEN JSON('\"\"') WHEN "))
         val reversed = sql("WITH [\$t] AS l RETURN reverse(l)")
-        assertTrue(reversed.substringAfter("WHEN 'array' THEN").let { it != reversed && !it.contains("length()") }, reversed)
+        // A list the statement knows is one is reversed as a list's alone (OracleListSumTest): no text's branch, so no length.
+        assertTrue(reversed.substringAfter("= 'array' THEN").let { it != reversed && !it.contains("length()") } && !reversed.contains("WHEN 'string'"), reversed)
     }
 
     @Test

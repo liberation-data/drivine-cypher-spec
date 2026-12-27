@@ -72,7 +72,7 @@ class NonFiniteCompileTest {
     }
 
     @Test
-    fun `count(DISTINCT …) and collect(DISTINCT …) keep NaN apart only where a value may be NaN, by its identity too`() {
+    fun `count(DISTINCT …) and collect(DISTINCT …) keep NaN apart only where a value may be NaN`() {
         // drivine4j#558: what each gives is the spec's, in "NaN worked out"; here, where the test of NaN is compiled at all.
         val nan = mapOf("l" to listOf(Double.NaN, 1.0))
         fun counted(sql: String) = sql.contains("count(CASE WHEN")
@@ -91,9 +91,23 @@ class NonFiniteCompileTest {
             val cypher = "UNWIND \$l AS x RETURN count(DISTINCT $value)"
             assertFalse(counted(PostgresCypherCompiler("g").compile(cypher, nan).sql), cypher)
         }
-        // A value kept by its identity, as one read from a map that holds a node, keeps NaN apart as its identity does, so the two stay as long.
+        // A value read from a map that holds a node may be the node's token (liberation-data/drivine-cypher-spec#931): its NaN kept
+        // apart as the store keeps a value of open kind's, so the two stay as long.
         val identified = OracleCypherCompiler("g").compile("UNWIND [0.0] AS z MATCH (p:A) WITH {p: p, x: z / z} AS m RETURN collect(DISTINCT m.x)").sql
-        assertEquals(2, Regex("THEN e\\.item_no END").findAll(identified).count(), identified)
+        val plain = OracleCypherCompiler("g").compile("UNWIND [0.0] AS z MATCH (p:A) WITH {p: 1, x: z / z} AS m RETURN collect(DISTINCT m.x)").sql
+        assertTrue(Regex("IS NAN").containsMatchIn(identified), identified)
+        assertEquals(Regex("THEN [a-z]\\.item_no END").findAll(plain).count(), Regex("THEN [a-z]\\.item_no END").findAll(identified).count(), identified)
+        // As it runs: each NaN apart, the infinities and 1 and 1.0 each once, as without the node (queries.yaml's "NaN worked out"),
+        // and a map holding one compared as any other.
+        SqliteStore().use { store ->
+            store.run("CREATE (:A)")
+            val maps = "MATCH (p:A) UNWIND [0.0 / 0.0, 0.0 / 0.0, 1.0 / 0.0, 1.0 / 0.0, -1.0 / 0.0, 1, 1.0] AS v WITH {p: p, x: v} AS m"
+            listOf(
+                "$maps RETURN count(DISTINCT m.x)" to "[5]", "$maps RETURN size(collect(DISTINCT m.x))" to "[5]",
+                "$maps WITH DISTINCT m.x AS x RETURN count(*)" to "[5]", "$maps WITH m.x AS x, count(*) AS c RETURN count(*)" to "[5]",
+                "$maps RETURN count(DISTINCT m)" to "[4]", "$maps WITH [m.p, m.x] AS l RETURN count(DISTINCT l[1]), count(DISTINCT l)" to "[[5,4]]",
+            ).forEach { (cypher, expected) -> assertEquals(expected, store.table(cypher).map { row -> row.singleOrNull() ?: row.joinToString(",", "[", "]") }.toString(), cypher) }
+        }
     }
 
     @Test

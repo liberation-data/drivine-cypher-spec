@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Writes src/commonMain/kotlin/org/drivine/cypher/text/UnicodeTables.kt on Neo4j's own JVM: gen/UnicodeData.java, compiled
-# for Java 21, run by the java of the Neo4j image the spec measures (liberation-data/drivine-cypher-spec#939). With --check,
+# for Java 21, run by the java of the Neo4j image the spec measures (liberation-data/drivine-cypher-spec#939), with the
+# image's own classes on the class path for the map key tables (#966). With --check,
 # it writes them to a scratch file and fails where they differ from the committed ones. Run it from compiler/, where Docker
 # runs; it pulls the image where it isn't there.
 #
@@ -21,7 +22,7 @@ fi
 docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
 digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$image" 2>/dev/null || echo "$image")"
 docker run --rm --user "$(id -u):$(id -g)" -v "$work/classes:/classes:ro" -v "$work/out:/out" --entrypoint java "$image" \
-    -cp /classes UnicodeData /out/UnicodeTables.kt "$image ($digest)"
+    -cp '/classes:/var/lib/neo4j/lib/*' UnicodeData /out/UnicodeTables.kt "$image ($digest)"
 if $check; then
     if diff -q "$committed" "$work/out/UnicodeTables.kt" >/dev/null; then
         echo "The committed Unicode tables are those $image's JVM writes."
