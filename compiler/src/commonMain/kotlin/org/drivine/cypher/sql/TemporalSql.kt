@@ -337,11 +337,25 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open fun era(text: String): String = text
 
-    /** The texts [knownAd] has been told are AD, where the SQL it writes reads them. */
-    private val ad = ArrayList<String>()
+    /**
+     * What the SQL being written knows of the statement it is in ([knownAd]): made anew as each statement or fragment starts
+     * ([started]), as each helper's state of a statement is (see `SqlCypherCompiler.StatementState`).
+     */
+    private class StatementState {
+        /** The texts [knownAd] has been told are AD, where the SQL it writes reads them. */
+        val ad = ArrayList<String>()
 
-    /** Whether [eraOf] has read a text [knownAd] was told is AD, since the [knownAd] it is in began. */
-    private var readAd = false
+        /** Whether [eraOf] has read a text [knownAd] was told is AD, since the [knownAd] it is in began. */
+        var readAd = false
+    }
+
+    /** The statement or fragment being written: see [StatementState]. */
+    private var statement = StatementState()
+
+    /** Starts a statement or a fragment, as the compiler does ([SqlCypherCompiler.started]): what the one before knew is dropped. */
+    internal open fun started() {
+        statement = StatementState()
+    }
 
     /**
      * The SQL [block] writes, reading each of [texts] as a text of a year from 1000 on, as a store reads ISO 8601: where a
@@ -350,20 +364,20 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      * SQL is what [block] writes anyway.
      */
     fun knownAd(texts: List<String>, block: () -> String): Pair<String, Boolean> {
-        val outer = readAd
-        readAd = false
-        ad += texts
+        val outer = statement.readAd
+        statement.readAd = false
+        statement.ad += texts
         try {
             val sql = block()
-            return sql to readAd
+            return sql to statement.readAd
         } finally {
-            repeat(texts.size) { ad.removeAt(ad.lastIndex) }
-            readAd = outer || readAd
+            repeat(texts.size) { statement.ad.removeAt(statement.ad.lastIndex) }
+            statement.readAd = outer || statement.readAd
         }
     }
 
     /** Whether [text] is [knownAd] where the SQL being written reads it, which it then reads as a store reads ISO 8601. */
-    fun readsAd(text: String): Boolean = (text in ad).also { if (it) readAd = true }
+    fun readsAd(text: String): Boolean = (text in statement.ad).also { if (it) statement.readAd = true }
 
     /**
      * The SQL [block] writes, each of [derived] [knownAd] in it where [of] is: a value worked out of [of] whose year is after 0

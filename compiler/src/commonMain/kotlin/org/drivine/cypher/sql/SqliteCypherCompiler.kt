@@ -37,7 +37,7 @@ import org.drivine.cypher.text.JavaText
  * see [procedure].
  *
  * An infinity is the number SQLite's JSON writes for one, `9.0e+999`, which it reads as the infinity. NaN SQLite's JSON holds as no
- * number, so a statement given one ([nonFinite]) writes it as `{"${'$'}numberDouble": "NaN"}` ([SqliteCypherValues.NAN]), which it
+ * number, so a statement given one ([StatementState.nonFinite]) writes it as `{"${'$'}numberDouble": "NaN"}` ([SqliteCypherValues.NAN]), which it
  * takes for a number ([typeOf]), equal to nothing and ordered with nothing; arithmetic over it gives it, as does arithmetic over an
  * infinity that gives NaN, and it is written as Java writes it. The rows give it back as NaN (see
  * [org.drivine.mapper.JdbcResultMapper]). A statement that writes refuses NaN, as the store would keep that map in its place, and
@@ -67,8 +67,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** Whether the JSON [json] is NaN, as a statement given one writes it: see the class. */
     private fun isNaN(json: String) = "(json_type($json) = 'object' AND json_extract($json, '\$.\"\$numberDouble\"') = 'NaN')"
 
-    /** Only where the statement is given or works out NaN ([nonFinite]): SQLite's JSON holds none. */
-    override fun nanOf(json: String) = if (nonFinite) isNaN(json) else null
+    /** Only where the statement is given or works out NaN ([StatementState.nonFinite]): SQLite's JSON holds none. */
+    override fun nanOf(json: String) = if (statement.nonFinite) isNaN(json) else null
 
     /** SQLite's JSON holds an infinity, given, worked out or stored, as a real past any double. */
     override fun infiniteOf(json: String) = "(json_type($json) = 'real' AND abs($json ->> '\$') > 1.7976931348623157e308)"
@@ -77,11 +77,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override val nonFiniteHeld get() = true
 
     /** NaN where the statement is given or works out one ([nanOf]), and an infinity, a real past any double, by its sign. */
-    override fun nonFiniteName(json: String) = "CASE ${if (nonFinite) "WHEN ${isNaN(json)} THEN 'NaN' " else ""}" +
+    override fun nonFiniteName(json: String) = "CASE ${if (statement.nonFinite) "WHEN ${isNaN(json)} THEN 'NaN' " else ""}" +
         "WHEN json_type($json) = 'real' AND abs($json ->> '\$') > 1.7976931348623157e308 THEN CASE WHEN ($json ->> '\$') > 0 THEN 'Infinity' ELSE '-Infinity' END END"
 
-    /** Where the statement is given or works out NaN or an infinity ([nonFinite]): SQLite's JSON holds no NaN, whose write is refused. */
-    override fun bareNaN(json: String) = if (!nonFinite) null else isNaN(json)
+    /** Where the statement is given or works out NaN or an infinity ([StatementState.nonFinite]): SQLite's JSON holds no NaN, whose write is refused. */
+    override fun bareNaN(json: String) = if (!statement.nonFinite) null else isNaN(json)
 
     /** Whether the JSON [json] is a number, an integer or a float: SQLite's `json_type` tells the two apart. */
     private fun isNumber(json: String) = "json_type($json) IN ('integer', 'real')"
@@ -185,7 +185,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     }
 
     /** NaN, where the statement is given one, is a number: see the class. */
-    override fun typeOf(json: String) = if (nonFinite) shared(json) { (x) -> "(CASE WHEN ${isNaN(x)} THEN 'number' ELSE ${kindOf(x)} END)" } else kindOf(json)
+    override fun typeOf(json: String) = if (statement.nonFinite) shared(json) { (x) -> "(CASE WHEN ${isNaN(x)} THEN 'number' ELSE ${kindOf(x)} END)" } else kindOf(json)
 
     /** The kind of the JSON [json], as [typeOf] names it, but for NaN. */
     private fun kindOf(json: String) =
@@ -201,12 +201,12 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun number(json: String) = shared(json) { (x) -> "CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '$' END" }
 
     /**
-     * Where the statement is given or works out NaN ([nonFinite]), NaN is a number too, as [sum] gives it, which SQLite's JSON holds
+     * Where the statement is given or works out NaN ([StatementState.nonFinite]), NaN is a number too, as [sum] gives it, which SQLite's JSON holds
      * as an object ([isNaN]). [isNaN] is null for an object with no such key, so it is read as false there: else a map would pass as
      * a number.
      */
     override fun notNumber(json: String) = shared(json) { (x) ->
-        "(COALESCE(json_type($x), 'null') NOT IN ('null', 'integer', 'real')" + (if (nonFinite) " AND NOT COALESCE(${isNaN(x)}, FALSE)" else "") + ")"
+        "(COALESCE(json_type($x), 'null') NOT IN ('null', 'integer', 'real')" + (if (statement.nonFinite) " AND NOT COALESCE(${isNaN(x)}, FALSE)" else "") + ")"
     }
 
     override fun integral(json: String) = "(json_type($json) = 'integer')"
@@ -230,9 +230,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun listSize(json: String) = "json_array_length($json)"
 
-    /** NaN, an object here where the statement is given or works one out ([nonFinite]), is a number, and so null, not a map. */
+    /** NaN, an object here where the statement is given or works one out ([StatementState.nonFinite]), is a number, and so null, not a map. */
     override fun conditionRead(json: String, maps: Boolean) = shared(json) { (x) ->
-        val number = if (nonFinite) " AND NOT COALESCE(${isNaN(x)}, 0)" else ""
+        val number = if (statement.nonFinite) " AND NOT COALESCE(${isNaN(x)}, 0)" else ""
         "CASE json_type($x) WHEN 'true' THEN 1 WHEN 'false' THEN 0 WHEN 'array' THEN ${listSize(x)} > 0 " +
             (if (maps) "WHEN 'object' THEN CASE WHEN ${tagKind(x)} IS NULL$number THEN 1 END " else "") + "END"
     }
@@ -478,11 +478,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun unstorableItem(json: String, entries: Boolean): String {
         // NaN, held as a map ([isNaN]), is a number here, so the write fails for it, as [finite] fails it.
         fun tag(x: String) = "COALESCE(json_extract($x, '\$.\"${ValueLayout.KIND}\"') IN ($tagWords) AND json_type($x, '\$.${ValueLayout.TEXT}') = 'text', 0)" +
-            if (nonFinite) " OR COALESCE(${isNaN(x)}, 0)" else ""
+            if (statement.nonFinite) " OR COALESCE(${isNaN(x)}, 0)" else ""
         // An item's value is JSON only where it is a map or a list: a text item's is its text, which no JSON function reads.
         fun item(type: String, x: String) = "CASE $type WHEN 'object' THEN CASE WHEN ${tag(x)} THEN 0 ELSE $UNSTORABLE_MAP END " +
             "WHEN 'array' THEN (SELECT CASE WHEN MAX(CASE ui.type WHEN 'array' THEN 1 WHEN 'object' THEN NOT (${tag("ui.value")}) ELSE 0 END) THEN $UNSTORABLE_NESTED " +
-            "WHEN COUNT(DISTINCT CASE ui.type WHEN 'object' THEN CASE WHEN ${if (nonFinite) "COALESCE(${isNaN("ui.value")}, 0)" else "0"} THEN 'number' ELSE json_extract(ui.value, '\$.\"${ValueLayout.KIND}\"') END " +
+            "WHEN COUNT(DISTINCT CASE ui.type WHEN 'object' THEN CASE WHEN ${if (statement.nonFinite) "COALESCE(${isNaN("ui.value")}, 0)" else "0"} THEN 'number' ELSE json_extract(ui.value, '\$.\"${ValueLayout.KIND}\"') END " +
             "WHEN 'integer' THEN 'number' WHEN 'real' THEN 'number' WHEN 'true' THEN 'boolean' WHEN 'false' THEN 'boolean' WHEN 'null' THEN NULL ELSE ui.type END) > 1 THEN $UNSTORABLE_MIXED ELSE 0 END " +
             "FROM json_each($x) ui) ELSE 0 END"
         return if (!entries) item("json_type($json)", json)
@@ -519,7 +519,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /** NaN, where the statement is given one, is ordered with nothing: the comparison is false, as in Cypher. */
     override fun ordered(x: String, operator: String, y: String) =
-        if (nonFinite) "(CASE WHEN ${isNaN(x)} OR ${isNaN(y)} THEN 0 ELSE (($x ->> '$') $operator ($y ->> '$')) END)"
+        if (statement.nonFinite) "(CASE WHEN ${isNaN(x)} OR ${isNaN(y)} THEN 0 ELSE (($x ->> '$') $operator ($y ->> '$')) END)"
         else "(($x ->> '$') $operator ($y ->> '$'))"
 
     /**
@@ -532,7 +532,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * `abs()` of the sides first, and failed on the least long ("integer overflow"), which it may multiply by 1 (#822).
      */
     override fun arithmetic(a: String, b: String, operator: String, integers: Boolean, ranged: Boolean): String {
-        if (!nonFinite) return super.arithmetic(a, b, operator, integers, ranged)
+        if (!statement.nonFinite) return super.arithmetic(a, b, operator, integers, ranged)
         return shared(a, b) { (x, y) ->
             val result = super.arithmetic(x, y, operator, integers, ranged = true)
             val given = if (ranged) result else super.arithmetic(x, y, operator, integers, ranged)
@@ -557,7 +557,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * (#408). An integer by an integer zero fails ([byIntegerZero]), as on Neo4j (drivine4j#554).
      */
     override fun remainder(a: String, b: String, integers: Boolean): String {
-        if (!nonFinite) return super.remainder(a, b, integers)
+        if (!statement.nonFinite) return super.remainder(a, b, integers)
         return shared(a, b) { (x, y) ->
             "CASE ${byIntegerZero(x, y)}WHEN ${typeOf(x)} = 'number' AND ${typeOf(y)} = 'number' AND (${isNaN(x)} OR ${isNaN(y)} OR abs(${number(x)}) = $INFINITY " +
                 "OR ${number(y)} = 0) THEN $NAN_JSON ELSE ${super.remainder(x, y, integers)} END"
@@ -570,7 +570,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * (liberation-data/drivine-cypher-spec#811). Of NaN or an infinity, `powerKept` gives Java's before this is read.
      */
     override fun power(x: String, y: String): String {
-        if (!nonFinite) return super.power(x, y)
+        if (!statement.nonFinite) return super.power(x, y)
         return shared(x, y) { (a, b) ->
             val result = super.power(a, b)
             "CASE WHEN ${typeOf(a)} = 'number' AND ${typeOf(b)} = 'number' AND $result IS NULL THEN $NAN_JSON ELSE $result END"
@@ -641,7 +641,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "${SqliteFunctions.PERCENTILE}($list, $fraction, ${literal(name)})"
 
     /** [summed], of the JSON values [json] of a group, or NaN as [sum] gives it. */
-    private fun nanOfGroup(json: String, summed: String) = "(CASE WHEN " + (if (nonFinite) "max(${isNaN(json)}) = 1 OR " else "") +
+    private fun nanOfGroup(json: String, summed: String) = "(CASE WHEN " + (if (statement.nonFinite) "max(${isNaN(json)}) = 1 OR " else "") +
         "max(${number(json)}) = $INFINITY AND min(${number(json)}) = -$INFINITY THEN $NAN_JSON ELSE $summed END)"
 
     /** By [SqliteFunctions.LIST_ORDER], which walks the two as Cypher does. */
@@ -669,8 +669,8 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * number, whose text the value is, which comes after every number.
      */
     override fun openSortKey(json: String) = shared(json) { (x) ->
-        (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '5' ELSE " else "") + "CASE json_type($x) WHEN 'object' THEN ${tagRank(x, "'1'") { "'2~$it' || COALESCE(${tagKey(x)}, ${tagText(x)})" }} WHEN 'array' THEN '2!' || ${SqliteFunctions.SORT_KEY}($x) WHEN 'text' THEN '3' " +
-            "WHEN 'true' THEN '4' WHEN 'false' THEN '4' WHEN 'integer' THEN '5' WHEN 'real' THEN '5' END" + if (nonFinite) " END" else ""
+        (if (statement.nonFinite) "CASE WHEN ${isNaN(x)} THEN '5' ELSE " else "") + "CASE json_type($x) WHEN 'object' THEN ${tagRank(x, "'1'") { "'2~$it' || COALESCE(${tagKey(x)}, ${tagText(x)})" }} WHEN 'array' THEN '2!' || ${SqliteFunctions.SORT_KEY}($x) WHEN 'text' THEN '3' " +
+            "WHEN 'true' THEN '4' WHEN 'false' THEN '4' WHEN 'integer' THEN '5' WHEN 'real' THEN '5' END" + if (statement.nonFinite) " END" else ""
     }.let { rank -> listOf(rank, shared(json) { (x) -> "($x ->> '$')" }) }
 
     /** SQLite puts null first when ascending, and Cypher last. */
@@ -678,9 +678,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /**
      * SQLite divides one whole number by another to a whole number, toward zero. By zero it gives null, so that fails, as on Neo4j
-     * (drivine4j#554), where the statement may divide by zero ([nonFinite]): else each divisor is a number it is given, not zero.
+     * (drivine4j#554), where the statement may divide by zero ([StatementState.nonFinite]): else each divisor is a number it is given, not zero.
      */
-    override fun wholeQuotient(a: String, b: String) = if (!nonFinite) "($a / $b)" else shared(b) { (y) -> "CASE WHEN $y = 0 THEN $BY_ZERO_FAILS ELSE ($a / $y) END" }
+    override fun wholeQuotient(a: String, b: String) = if (!statement.nonFinite) "($a / $b)" else shared(b) { (y) -> "CASE WHEN $y = 0 THEN $BY_ZERO_FAILS ELSE ($a / $y) END" }
 
     override fun aggregateList(value: String, order: String?) = "json_group_array(json($value)${order?.let { " ORDER BY $it" }.orEmpty()})"
 
@@ -742,9 +742,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "CASE WHEN (json_type($a) = 'array' AND ${isJsonNull(b)}) OR (json_type($b) = 'array' AND ${isJsonNull(a)}) THEN NULL " +
             "ELSE ${SqliteFunctions.ADD}($a, $b) END"
 
-    /** Whether the JSON [json] is a map: an object no tag of a temporal value, nor of NaN where the statement may meet one ([nonFinite]; [isNaN] is null of a map, not false). */
+    /** Whether the JSON [json] is a map: an object no tag of a temporal value, nor of NaN where the statement may meet one ([StatementState.nonFinite]; [isNaN] is null of a map, not false). */
     private fun mapOf(json: String) = "(json_type($json) = 'object' AND ${tagKind(json)} IS NULL" +
-        (if (nonFinite) " AND json_extract($json, '\$.\"\$numberDouble\"') IS NULL)" else ")")
+        (if (statement.nonFinite) " AND json_extract($json, '\$.\"\$numberDouble\"') IS NULL)" else ")")
 
     /**
      * The maps [a] and [b] put together as Neo4j's `+` puts them (#681): [a]'s keys in its order, each of [b]'s value where [b]
@@ -792,36 +792,36 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         "trim" -> scalar("trim(${text(json)}, $WHITESPACE)")
         // A string is itself; anything else is the text of its JSON.
         "tostring" -> shared(json) { (x) ->
-            (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '\"NaN\"' ELSE " else "") +
-            "CASE json_type($x) WHEN 'text' THEN $x WHEN 'null' THEN NULL WHEN 'real' THEN json_quote(${SqliteFunctions.FLOAT_TEXT}($x ->> '$')) ELSE json_quote('' || $x) END" + if (nonFinite) " END" else ""
+            (if (statement.nonFinite) "CASE WHEN ${isNaN(x)} THEN '\"NaN\"' ELSE " else "") +
+            "CASE json_type($x) WHEN 'text' THEN $x WHEN 'null' THEN NULL WHEN 'real' THEN json_quote(${SqliteFunctions.FLOAT_TEXT}($x ->> '$')) ELSE json_quote('' || $x) END" + if (statement.nonFinite) " END" else ""
         }
         // NaN, where the statement is given it, as Java casts it to a long, as Neo4j does: 0. An infinity is cast so already.
         // A text is read as Neo4j reads it: see [textInteger].
         "tointeger" -> shared(json) { (x) ->
-            (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
+            (if (statement.nonFinite) "CASE WHEN ${isNaN(x)} THEN '0' ELSE " else "") +
             "CASE json_type($x) WHEN 'integer' THEN $x WHEN 'real' THEN json_quote(CAST($x ->> '$' AS INTEGER)) WHEN 'true' THEN '1' WHEN 'false' THEN '0' " +
                 "WHEN 'text' THEN ${textInteger("($x ->> '$')")} END" +
-                if (nonFinite) " END" else ""
+                if (statement.nonFinite) " END" else ""
         }
         // A text is read first as Java reads it, then as a number Cypher writes, as Neo4j reads it: see [textFloat].
         "tofloat" -> shared(json) { (x) ->
-            (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN $x ELSE " else "") +
+            (if (statement.nonFinite) "CASE WHEN ${isNaN(x)} THEN $x ELSE " else "") +
             "CASE json_type($x) WHEN 'integer' THEN json_quote(CAST($x ->> '$' AS REAL)) WHEN 'real' THEN $x " +
-                "WHEN 'text' THEN ${textFloat("($x ->> '$')")} END" + if (nonFinite) " END" else ""
+                "WHEN 'text' THEN ${textFloat("($x ->> '$')")} END" + if (statement.nonFinite) " END" else ""
         }
         "head" -> "($json -> 0)"
         "last" -> "($json -> -1)"
         // NaN, which SQLite's JSON holds apart from its numbers, is itself, as Neo4j gives it (liberation-data/drivine-cypher-spec#626).
-        "abs" -> if (!nonFinite) absolute(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN $x ELSE ${absolute(x)} END" }
+        "abs" -> if (!statement.nonFinite) absolute(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN $x ELSE ${absolute(x)} END" }
         else -> null
     }
 
     /**
      * `abs()` of the JSON number [json], as JSON: of the least long, past a long's range, it fails by name, as the other stores
-     * do, where SQLite failed with "integer overflow" (#822); but where the statement knows the result within it ([absRanged]).
+     * do, where SQLite failed with "integer overflow" (#822); but where the statement knows the result within it ([StatementState.absRanged]).
      */
     private fun absolute(json: String) = scalar(
-        if (absRanged) "abs(${number(json)})"
+        if (statement.absRanged) "abs(${number(json)})"
         else shared(json) { (x) -> "CASE WHEN json_type($x) = 'integer' AND ($x ->> '$') = ${Long.MIN_VALUE} THEN ${failure(LONG_OVERFLOW, "'9223372036854775808'")} ELSE abs(${number(x)}) END" },
     )
 
@@ -843,7 +843,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      */
     private fun textFloat(text: String) =
         "CASE WHEN $text REGEXP ${literal(DECIMAL_TEXT)} AND (length($text) < 18 OR NOT $text REGEXP ${literal(LONG_DECIMAL_TEXT)}) THEN json_quote(CAST(trim($text) AS REAL)) " +
-            (if (nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
+            (if (statement.nonFinite) "WHEN $text REGEXP ${literal(NAN_TEXT)} THEN $NAN_JSON WHEN $text REGEXP ${literal(INFINITY_TEXT)} THEN json_quote($INFINITY) " +
                 "WHEN $text REGEXP ${literal(NEGATIVE_INFINITY_TEXT)} THEN json_quote(-$INFINITY) " else "") +
             "ELSE json(${SqliteFunctions.TO_FLOAT}($text)) END"
 
@@ -1062,14 +1062,14 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     /** NaN is 0, as Neo4j gives it (liberation-data/drivine-cypher-spec#626): SQLite's JSON holds it apart from its numbers. */
     override fun signOfJson(json: String) =
-        if (!nonFinite) super.signOfJson(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN 0 ELSE ${super.signOfJson(x)} END" }
+        if (!statement.nonFinite) super.signOfJson(json) else shared(json) { (x) -> "CASE WHEN ${isNaN(x)} THEN 0 ELSE ${super.signOfJson(x)} END" }
 
     /**
      * NaN rounded is NaN, as Neo4j gives it (liberation-data/drivine-cypher-spec#626), where a round of 0 by the same
      * precision and mode is no null: a null precision or mode gives null, and one out of range fails, as for any number.
      */
     override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
-        if (!nonFinite) round(value) else keptUnrounded(json(), round) { x -> isNaN(x) }
+        if (!statement.nonFinite) round(value) else keptUnrounded(json(), round) { x -> isNaN(x) }
 
     /** Half toward +infinity, by Drivine's function as a mode rounds: half up above 0, half down below. */
     override fun roundWhole(number: String) = shared(number) { (n) ->
@@ -1177,16 +1177,30 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val written = called(literal(steps))
         // Measured as it runs, its chains kept apart ([chainsFenced]): each kept apart is some 25 bytes longer than marked.
         if (JavaText.utf8(chainsFenced(written)).size <= MOST_STATEMENT_BYTES - HOST_ADDS) return written
-        boundSteps = steps
+        sqliteStatement.boundSteps = steps
         return called("\$$PROGRAM")
     }
 
-    /** The steps [procedure] binds, where it binds them, which [finished] binds at [PROGRAM]. */
-    private var boundSteps: String? = null
+    /**
+     * What SQLite's own SQL knows of the statement or fragment being compiled, beside [SqlCypherCompiler.StatementState]: made
+     * anew as each starts ([started]), as that is (#976).
+     */
+    private class SqliteStatementState {
+        /** The steps [procedure] binds, where it binds them, which [finished] binds at [PROGRAM]. */
+        var boundSteps: String? = null
+    }
+
+    /** The statement or fragment being compiled: see [SqliteStatementState]. */
+    private var sqliteStatement = SqliteStatementState()
+
+    override fun started() {
+        super.started()
+        sqliteStatement = SqliteStatementState()
+    }
 
     override fun finished(compiled: CompiledCypher): CompiledCypher {
-        val steps = boundSteps ?: return compiled
-        boundSteps = null
+        val steps = sqliteStatement.boundSteps ?: return compiled
+        sqliteStatement.boundSteps = null
         // The steps bound hold their chains' marks, as written ones do: kept apart here as there (drivine-cypher-spec#854).
         return compiled.copy(parameters = compiled.parameters + (PROGRAM to chainsFenced(steps)))
     }

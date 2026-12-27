@@ -1726,6 +1726,16 @@ each stand-in's answer, or the message it throws, against Java's on every target
 the case mapping Kotlin's own tables give a final sigma and Unicode 14's new case pairs, which no name the compiler
 compares can hold.
 
+A compiler may be kept and given one statement or fragment after another, as drivine4j keeps one for its fragments. What
+it knows of a statement is the statement's own: each compiler, and each helper that holds a statement's values, keeps it
+in one object made anew as each statement and each fragment starts (`SqlCypherCompiler.StatementState` and each store's
+beside it), and declares apart, each saying why, what it keeps across statements: the graph and its options. On the JVM,
+`ReusedCompilerSweepTest`, in `jvmTest`, compiles every statement of `corpus.jsonl` on each SQL store through one compiler
+for each store and graph's options, in the corpus's order, in reverse and in a shuffle of seed 977, and each of
+`fragments.yaml`'s cases alike, and fails on any answer that is not byte for byte a fresh compiler's: the corpus's own. Its
+failures name the store, the order, the statement and the one compiled before it, and are written whole to
+`build/reused-compiler-sweep.txt`. It takes about 35 seconds.
+
 ### The corpus's digest
 
 `compiler/corpus/` pins the corpus's answers: `postgres.tsv`, `oracle.tsv`, `sqlite.tsv`, and `other.tsv` for the graph

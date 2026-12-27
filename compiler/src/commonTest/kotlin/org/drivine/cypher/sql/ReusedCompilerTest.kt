@@ -151,6 +151,41 @@ class ReusedCompilerTest {
         }
     }
 
+    @Test
+    fun onOracleADateTruncatedAfterAnotherIsReadFrom1600AsByAFreshCompiler() {
+        // #975: the temporal SQL the first worked out was keyed by the names it bound, which the second binds its own values
+        // to: kept, the second's truncation was read as from 1600 on, and its test of a year past 9999 left out.
+        val before = "MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {day: n.d30}))"
+        val after = "MATCH (n:CyTemporal) RETURN toString(date.truncate('month', n.d, {year: 2023, day: n.d29}))"
+        val reused = OracleCypherCompiler("g")
+        reused.compile(before)
+        assertEquals(OracleCypherCompiler("g").compile(after).sql, reused.compile(after).sql)
+    }
+
+    @Test
+    fun eachStoreWritesToStringsNameCheckAfterAPatternAsAFreshCompilerDoes() {
+        // The last `=~`'s pattern was kept (#953): toString()'s check of a label's name was then written as though the
+        // statement had given that pattern.
+        val pattern = "MATCH (n:K) WHERE n.s =~ 'a.*' RETURN n.s"
+        val after = "MATCH (n:K) RETURN toString(n)"
+        for (store in stores) {
+            val reused = store()
+            reused.compile(pattern)
+            assertEquals(store().compile(after).sql, reused.compile(after).sql, reused::class.simpleName)
+        }
+    }
+
+    @Test
+    fun aFragmentAfterAStatementThatWarnedWarnsOfNothingAsByAFreshCompiler() {
+        val variables = mapOf("n" to FragmentVariable.Node("n_", listOf("K")))
+        for (store in stores) {
+            val reused = store()
+            reused.compile("MATCH (n:K) RETURN n.a, n.b")
+            reused.condition("n.i > 1", variables)
+            assertEquals(emptyList<String>(), reused.warnings, reused::class.simpleName)
+        }
+    }
+
     /** How toString() checks a name in [sql], from its `':' || ` to the failure it gives, each row's name left out. */
     private fun nameCheck(sql: String): String {
         val at = sql.indexOf("'[A-Za-z_][A-Za-z0-9_]*'")
