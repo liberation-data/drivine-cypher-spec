@@ -532,9 +532,10 @@ class FragmentsTest {
             "n.name = coalesce(${'$'}l, ${'$'}p)" to mapOf("l" to listOf(1L), "p" to "Ada"),
             "n.name = coalesce(${'$'}q, ${'$'}p)" to mapOf("q" to null, "p" to ""),
             "n.name = toString(${'$'}p)" to mapOf("p" to ""),
-            // A function worked() doesn't know, and one given a value of a kind it takes no text of.
+            // A function worked() doesn't know, and one given a value of a kind it takes no text of: a float, which Neo4j fails only
+            // as a row reads it, where it refuses an integer given when it plans the statement (drivine-cypher-spec#997).
             "n.name = reverse(${'$'}p)" to mapOf("p" to "Ada"),
-            "n.name = toLower(${'$'}n)" to mapOf("n" to 7L),
+            "n.name = toLower(${'$'}n)" to mapOf("n" to 7.5),
             // Oracle's TRIM, LTRIM and RTRIM take off spaces alone: a tab is left, and the text it leaves is past 4,000 bytes.
             "n.name = trim(${'$'}p)" to mapOf("p" to "Ada" + "\t".repeat(4000)),
             "n.name = ltrim(${'$'}p)" to mapOf("p" to "\t".repeat(4000) + "Ada"),

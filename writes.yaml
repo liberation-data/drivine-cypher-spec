@@ -10027,3 +10027,119 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN n.v"
         rows: [null]
+
+  - name: "A length or a start of a text function, or + beside a temporal value, of a value that may be of another kind"
+    description: "Neo4j 2026.11.0 fails left()'s or right()'s length, or substring()'s start or length, that is no number nor null as the row reads it, where it types the value as any value: an item of a list of a node and a number, a CASE or coalesce() of one, a property, a parameter's key (22N01, \"Invalid input for length value in function 'left()': Expected a numeric value\"), beside a text that is not null; where the SQL stores gave null. So it fails replace()'s or split()'s text and + beside a temporal value or a truth value that is a node or a relationship as the row reads it. The SQL stores fail each as the row reads it too (liberation-data/drivine-cypher-spec#997); a value Neo4j types as no number, or a node beside a temporal value, is refused when the statement is planned (refusals.yaml, \"A length or a start of a text function that is no number\"). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes."
+    steps:
+      - cypher: "CREATE (:CyWrite:A {name: 'abc', flag: true})-[:R]->(:CyWrite:B)"
+      - note: "A length or a start that is a node or a relationship as the row reads it, of a value Neo4j types as any value, fails (22N01, \"Expected a numeric value but got: (0)\")."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left('abc', [n, 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right('abc', [n, 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring('abc', [n, 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring('abc', 0, [n, 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left('abc', [r, 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right('abc', CASE WHEN true THEN n ELSE 1 END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left('abc', coalesce(n, 1))"
+        error: true
+      - note: "So does one that is a text, a truth value or a list as the row reads it, a property's too."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left('abc', ['x', 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right('abc', [true, 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring('abc', [[1], 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring('abc', 0, ['1', 1][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left('abc', CASE WHEN true THEN 'x' ELSE 1 END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring('abc', 0, n.name)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left('abc', n.flag)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['x', 1] AS c RETURN left('abc', c)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN left('abc', $p.k)"
+        parameters: {p: {k: "x"}}
+        error: true
+      - note: "A number where another value might be is read as before, a float cut toward zero, and null as null, beside a null text too."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [left('abc', [n, 1][1]), right('abc', [n, 1][1]), substring('abc', [n, 1][1]), substring('abc', 0, [n, 1][1])]"
+        rows: [["a", "c", "bc", "a"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [left('abc', [1.5, 1][0]), substring('abc', [1.0, 1][0])]"
+        rows: [["a", "bc"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [left('abc', n.missing), left('abc', [null, 1][0]), left(null, [n, 1][0])]"
+        rows: [[null, null, null]]
+      - note: "Over no rows, nothing fails."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A) WHERE n.name = 'none' RETURN left('abc', [n, 1][0])"
+        rows: []
+      - note: "In a statement that writes too, which then writes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() CREATE (:CyWrite:Z {v: left('abc', [n, 1][0])})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (z:Z) RETURN count(z)"
+        rows: [0]
+      - note: "replace()'s replacement and split()'s separator that is a node or a relationship as the row reads it fail (22N01), as the rest of their texts do (\"A function of texts, + or =~ of a value that may be a node or a relationship\"); a text there is read as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace('a', 'b', [n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace('a', 'b', [r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN split('a', [n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [replace('a', 'b', [n, 'x'][1]), split('a', [n, 'x'][1])]"
+        rows: [["a", ["a"]]]
+      - note: "+ of a node or a relationship as the row reads it beside a temporal value or a truth value fails (22N01, \"Cannot add `NodeIdReference` and `Date`\"); a text there is put together as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][0] + date()"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN date() + [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [r, 'x'][0] + duration('P1D')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][0] + true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN true + [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][1] + true"
+        rows: ["xtrue"]
+      - note: "In a statement that writes too, which then writes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() SET n.w = [n, 'x'][0] + true"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A) RETURN n.w"
+        rows: [null]

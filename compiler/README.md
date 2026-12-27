@@ -78,7 +78,8 @@ projection, `keys()`, `properties()`, `labels()` or `type()` of an item that may
 of it but where it is built of nodes and relationships alone (`m.a` of `{a: n}`), are refused by name, as of any value that
 isn't a node or a relationship the statement binds. A function of texts (`trim()`, `substring()`, `replace()`, `split()`
 and the rest, and `reverse()`), `+` beside a value that is no list, and `=~`'s pattern fail as a row reads a token there,
-as Neo4j fails a node there (liberation-data/drivine-cypher-spec#932). The statement's last `RETURN` writes each token as
+as Neo4j fails a node there (liberation-data/drivine-cypher-spec#932); so do a length or a start of `left()`, `right()`
+or `substring()`, and `+` beside a temporal value (#997). The statement's last `RETURN` writes each token as
 the node's or the relationship's properties, read as the statement ends, so a host never sees one: to the depth the
 compiler knows a token may be at, so a `reduce()` whose step nests what it gathers deeper than three lists or maps is
 refused by name.

@@ -11614,7 +11614,16 @@ abstract class SqlCypherCompiler(
             temporalBinary(binary.operator, left, right, binary.left, binary.right)?.let { worked ->
                 // A sum with a side Neo4j types as any value is of any kind to it too, where `-`, `*` and `/` of one are temporal (#451).
                 val anyTyped = binary.operator == Operator.ADD && (itemAnyTyped(left) || itemAnyTyped(right))
-                val tested = temporalRowTested(binary, left, right, worked)
+                val tested = temporalRowTested(binary, left, right, worked).let { tested ->
+                    // A side that may be a node or a relationship beside a temporal value fails as a row reads one, as Neo4j 2026.11.0
+                    // fails `[n, 'x'][0] + date()` then ("Cannot add `NodeIdReference` and `Date`"), where the SQL gave null (#997).
+                    if (binary.operator != Operator.ADD || tested !is Value.Json || !(mayBeToken(left) || mayBeToken(right))) tested
+                    else {
+                        // Its value in flight too ([inFlight]), which a sum around it reads.
+                        fun guarded(sql: String) = shared(comparable(carried(left)), comparable(carried(right))) { (x, y) -> entitySummed(left, right, x, y, sql) }
+                        tested.copy(sql = guarded(tested.sql), inflight = tested.inflight?.let(::guarded))
+                    }
+                }
                 return if (anyTyped && tested is Value.Json) tested.copy(anyTyped = true) else tested
             }
             // A temporal value Neo4j types as any value beside one Cypher has no arithmetic of with it, which [temporalOfKind] leaves
@@ -13104,21 +13113,21 @@ abstract class SqlCypherCompiler(
                 "substring" -> {
                     if (arguments.size !in 2..3) throw CompilerException("substring() takes a text, a start and a length.")
                     entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { length ->
-                        listOfNotNull(countOf(function, 1, "start", arguments, length), if (arguments.size == 3) countOf(function, 2, "length", arguments, length) else null)
+                        listOfNotNull(countOf(function, 1, "start", arguments, length, scope), if (arguments.size == 3) countOf(function, 2, "length", arguments, length, scope) else null)
                     }) { read ->
                         scalar(shared(read.single()) { (text) ->
-                            val start = countOf(function, 1, "start", arguments, text)
+                            val start = countOf(function, 1, "start", arguments, text, scope)
                             // The greatest start is past any text, so it is kept as it is rather than counted past Postgres's integer.
                             val position = shared(start) { (s) -> "CASE WHEN $s < $MAX_COUNT THEN $s + 1 ELSE $s END" }
-                            substr(text, position, if (arguments.size == 3) countOf(function, 2, "length", arguments, text) else null)
+                            substr(text, position, if (arguments.size == 3) countOf(function, 2, "length", arguments, text, scope) else null)
                         })
                     }, text = true))
                 }
                 "left", "right" -> {
                     if (arguments.size != 2) throw CompilerException("${function.name}() takes a text and a length.")
-                    entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it)) }) { read ->
+                    entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it, scope)) }) { read ->
                         scalar(shared(read.single()) { (text) ->
-                            val count = countOf(function, 1, "length", arguments, text)
+                            val count = countOf(function, 1, "length", arguments, text, scope)
                             if (name == "left") substr(text, "1", count) else rightText(text, count)
                         })
                     }, text = true))
@@ -13958,9 +13967,14 @@ abstract class SqlCypherCompiler(
          * parameter or read from data is cut toward zero, as Neo4j cuts it: 2.7 is 2, and -0.5 is 0. A number then below 0
          * or past 2147483647 is refused
          * where the text, [text] in SQL, is not null: when compiling, where the number and the text are given; and else
-         * when the row is read, by [failure], on every store alike.
+         * when the row is read, by [failure], on every store alike. A value of another kind, a node, a relationship, a text, a
+         * truth value, a list, a map or a temporal value, Neo4j types as one ([scope]) is refused before (`VariableKinds.counts`);
+         * one it types as any value, `[n, 1][0]`, `n.name` or `${'$'}p.k`, fails as a row reads it beside a text that is not null, as
+         * Neo4j 2026.11.0 fails it then (22N01, "Invalid input for length value in function 'left()': Expected a numeric value"),
+         * where the SQL gave null (liberation-data/drivine-cypher-spec#997, measured). A value the statement makes a number
+         * ([numberKind], [numberMade]), or null given, is not tested.
          */
-        private fun countOf(function: Expression.Function, index: Int, what: String, arguments: List<Value>, text: String): String {
+        private fun countOf(function: Expression.Function, index: Int, what: String, arguments: List<Value>, text: String, scope: Map<String, Value>): String {
             val outOfRange = "${function.name}() takes a $what from 0 to $MAX_COUNT, as in Neo4j."
             val count = function.arguments[index]
             val negated = count is Expression.Unary && count.operator == Expression.Unary.Operator.NEGATE
@@ -13982,8 +13996,17 @@ abstract class SqlCypherCompiler(
             }
             // Read only beside a text that is not null, so a number past SQL's integer beside a null text is null, and a
             // constant out of range is not worked out before any row.
-            return shared("CASE WHEN $text IS NOT NULL THEN ${temporalSql.trunc}(${number(comparable(json(arguments[index])))}) END") { (n) ->
+            fun counted(json: String) = shared("CASE WHEN $text IS NOT NULL THEN ${temporalSql.trunc}(${number(json)}) END") { (n) ->
                 "CASE WHEN $n < 0 OR $n > $MAX_COUNT THEN ${failure(outOfRange, n)} ELSE CAST($n AS INTEGER) END"
+            }
+            val argument = arguments[index]
+            // Null given, or a number the statement makes, is read as before.
+            if (isGiven(written) && given == null || argument is Value.Json && (numberKind(argument, count, scope) != null || numberMade(argument, count, scope, temporals = false))) {
+                return counted(comparable(json(argument)))
+            }
+            return shared(comparable(carried(argument))) { (x) ->
+                val kind = failureOf("${function.name}() takes an integer for its $what, not a", "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x)
+                "CASE WHEN $text IS NOT NULL AND ${typeOf(x)} <> 'number' AND NOT (${isJsonNull(x)}) THEN $kind ELSE ${counted(x)} END"
             }
         }
 

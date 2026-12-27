@@ -470,6 +470,15 @@ internal class VariableKinds(
             "replace" to listOf(0, 1, 2), "split" to listOf(0, 1),
         )
 
+        /**
+         * The functions of texts that take a length or a start, by the place of each and what it is, which Neo4j refuses a value
+         * it types as no number at when it plans the statement ([counts], liberation-data/drivine-cypher-spec#997, measured on
+         * Neo4j 2026.11.0), and which the compiler fails as a row reads one there (`SqlCypherCompiler`'s `countOf`).
+         */
+        val COUNT_ARGUMENTS = mapOf(
+            "left" to listOf(1 to "length"), "right" to listOf(1 to "length"), "substring" to listOf(1 to "start", 2 to "length"),
+        )
+
         /** Functions of a list alone, which Neo4j refuses of a value that is no list when it plans the statement ([iterated]). */
         private val LIST_FUNCTIONS = setOf("head", "last", "tail")
 
@@ -1286,13 +1295,15 @@ internal class VariableKinds(
      * `size((a)-->())` (Neo4j's 42I52), and `size()` of a map written, `{a: 1}` or `n {.a}`, of a variable a `WITH` binds to
      * one, a map projection, or of one an `UNWIND` gives of a list written of maps, and `size()` of a node or a relationship (Neo4j's 22G03,
      * drivine-cypher-spec#364; the SQL stores gave null), and a function of numbers of a value Neo4j types as no number
-     * ([numbers], #632), and a function of texts of a node or a relationship ([texts], #932). Read after its arguments, so a
-     * pattern there that names a new variable is refused for that first, as Neo4j does.
+     * ([numbers], #632), and a function of texts of a value Neo4j types as no text ([texts], #932, #997), or a length or a start
+     * of one Neo4j types as no number ([counts], #997). Read after its arguments, so a pattern there that names a new variable
+     * is refused for that first, as Neo4j does.
      */
     private fun function(function: Expression.Function, scope: Scope) {
         numbers(function, scope)
         entity(function, scope)
         texts(function, scope)
+        counts(function, scope)
         if (function.name.lowercase() in LIST_FUNCTIONS) function.arguments.singleOrNull()?.let { iterated(it, scope, "${function.name}()") }
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
@@ -1333,18 +1344,47 @@ internal class VariableKinds(
 
     /**
      * Refuses [function], a function of texts ([TEXT_ARGUMENTS]), where an argument it takes as a text is of a [Planned] type that
-     * is a node or a relationship, or a union of only those ([entityTyped]): `trim(n)`, `substring(r, 0)`, `replace('a', n, 'b')`,
+     * is no text, nor a union with a text among it: a node or a relationship, `trim(n)`, `substring(r, 0)`, `replace('a', n, 'b')`,
      * `split('a', n)`, through a `WITH`, `coalesce(n, n)`, `head([n])`, `[n][0]` or `{k: n}.k` too, as Neo4j 2026.11.0 refuses each
      * when it plans the statement, over no rows too (22N27, "Invalid input 'NODE' for argument at index 0 of function trim().
-     * Expected to be STRING."), where the SQL stores gave null (liberation-data/drivine-cypher-spec#932, measured). `reverse()` of
-     * one Neo4j fails only as a row reads it, and so does a function of texts of a value it types as any value, `[n, 'x'][0]` or
-     * a `CASE` of a node and a text: the compiler fails those as the row reads a node there.
+     * Expected to be STRING."), where the SQL stores gave null (liberation-data/drivine-cypher-spec#932, measured); and a number,
+     * a truth value, a list, a map or a temporal value, written, bound by a `WITH` or an `UNWIND`, or a parameter given one,
+     * `trim(1)`, `toUpper(true)`, `left([1], 1)`, `trim(${'$'}p)` of a list, a map, an integer or a truth value, as Neo4j refuses
+     * each then ("Type mismatch: expected String but was Integer", or of a parameter "Type mismatch for parameter 'p'"), where the
+     * SQL stores gave null (#997, measured). `split()`'s separator may be a list, as Neo4j takes a list of texts there. A parameter
+     * given a float, which Neo4j types as any value ([givenType]), and a path or a point, unmeasured, are left to the row.
+     * `reverse()` of one Neo4j fails only as a row reads it, and so does a function of texts of a value it types as any value,
+     * `[n, 'x'][0]` or a `CASE` of a node and a text: the compiler fails those as the row reads a node there.
      */
     private fun texts(function: Expression.Function, scope: Scope) {
         val positions = TEXT_ARGUMENTS[function.name.lowercase()] ?: return
-        positions.mapNotNull { function.arguments.getOrNull(it) }.forEach { argument ->
-            val type = planned(argument, scope)?.takeIf(::entityTyped) ?: return@forEach
+        positions.forEach { position ->
+            val argument = function.arguments.getOrNull(position) ?: return@forEach
+            val separator = function.name.equals("split", ignoreCase = true) && position == 1
+            val type = planned(argument, scope)?.takeIf { type ->
+                fun taken(of: Type) = of == Type.TEXT || separator && of == Type.LIST || of in REFUSED_ELSEWHERE
+                if (type.type == Type.UNION) type.union.none(::taken) else !taken(type.type)
+            } ?: return@forEach
             throw CompilerException("${function.name}() takes ${if (positions.size > 1) "texts" else "a text"}, not ${nounOf(type)}, as in Neo4j.")
+        }
+    }
+
+    /**
+     * Refuses [function], `left()`, `right()` or `substring()` ([COUNT_ARGUMENTS]), where a length or a start it takes is of a
+     * [Planned] type that is no number, nor a union with a number among it: a node or a relationship, `left('a', n)`, a text, a
+     * truth value, a list, a map or a temporal value, written, made, bound by a `WITH` or an `UNWIND`, or a parameter given one,
+     * through `coalesce(n, n)`, `head([n])`, `[n][0]` or `{k: n}.k` too, as Neo4j 2026.11.0 refuses each when it plans the
+     * statement, over no rows and beside a null text too ("Type mismatch: expected Integer but was Node"), where the SQL stores
+     * gave null (liberation-data/drivine-cypher-spec#997, measured). A float the compiler refuses itself (`countOf`); a value
+     * Neo4j types as any value, `[n, 1][0]`, `n.name` or `coalesce(n, 1)`, fails as a row reads one that is no number.
+     */
+    private fun counts(function: Expression.Function, scope: Scope) {
+        COUNT_ARGUMENTS[function.name.lowercase()]?.forEach { (position, what) ->
+            val type = planned(function.arguments.getOrNull(position) ?: return@forEach, scope)?.takeIf { type ->
+                fun taken(of: Type) = of == Type.NUMBER || of in REFUSED_ELSEWHERE
+                if (type.type == Type.UNION) type.union.none(::taken) else !taken(type.type)
+            } ?: return@forEach
+            throw CompilerException("${function.name}() takes an integer for its $what, not ${nounOf(type)}, as in Neo4j.")
         }
     }
 
@@ -1410,14 +1450,17 @@ internal class VariableKinds(
      * Refuses a `+` of [left] and [right] where a side is a node or a relationship, or a union of only those ([entityTyped]), and
      * the other a text, a number, a node or a relationship, or a union of only those, as Neo4j 2026.11.0 refuses `'x' + n`,
      * `n + 'x'`, `1 + n`, `n + 1` and `'x' + coalesce(n, n)` when it plans the statement, over no rows too (22NB1, "expected to be
-     * LIST but was 'STRING'"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#932, measured). A node beside
-     * a list is a list, as before; beside a value Neo4j types as any value, `[n, 'x'][0] + 'x'` or `'x' + coalesce(n.x, n)`, it
-     * fails as the row reads a node there, as Neo4j fails it then. A map beside one is [summed]'s.
+     * LIST but was 'STRING'"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#932, measured); and beside a
+     * truth value or a temporal value, `n + true`, `true + n`, `n + date()`, `date() + n`, `duration('P1D') + n`, as Neo4j refuses
+     * each then ("Type mismatch: expected List<T> but was Boolean"), where the SQL stores failed as a row read it, or gave null
+     * (#997, measured). A node beside a list is a list, as before; beside a value Neo4j types as any value, `[n, 'x'][0] + 'x'`
+     * or `'x' + coalesce(n.x, n)`, it fails as the row reads a node there, as Neo4j fails it then. A map beside one is [summed]'s.
      */
     private fun entitySummed(left: Planned?, right: Planned?) {
         fun beside(other: Planned?): Boolean = other != null && when (other.type) {
             Type.UNION -> other.union.all { beside(Planned(it)) }
-            else -> other.type == Type.TEXT || other.type == Type.NUMBER || other.type == Type.NODE || other.type == Type.RELATIONSHIP
+            else -> other.type == Type.TEXT || other.type == Type.NUMBER || other.type == Type.BOOLEAN || other.type == Type.NODE ||
+                other.type == Type.RELATIONSHIP || other.type.temporal != null
         }
         val (entity, other) = when {
             left != null && entityTyped(left) && beside(right) -> left to right!!
