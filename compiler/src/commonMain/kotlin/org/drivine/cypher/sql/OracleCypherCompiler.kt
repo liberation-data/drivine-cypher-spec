@@ -164,7 +164,7 @@ class OracleCypherCompiler(
     internal val storedCasing = casingNames(graph)
 
     /**
-     * How many timestamps the statements compiled read by the days Oracle counts from 2000, neither from 1600 on nor worked
+     * How many timestamps the statement compiled last read by the days Oracle counts from 2000, neither from 1600 on nor worked
      * out moved into 2000 to 2399: a test holds a statement that may work out a year about 1 BC to none (#779). See
      * `OracleTemporalSql.cycled`.
      */
