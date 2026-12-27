@@ -100,6 +100,12 @@ internal class SqliteStore(
             .forEach { s.execute((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
     }
 
+    /** Each row [sql] gives, [parameters] bound in order at its `?`, each column as text. */
+    fun sql(sql: String, parameters: List<Any?>): List<List<String?>> = connection.prepareStatement(sql).use { s ->
+        parameters.forEachIndexed { i, value -> s.setObject(i + 1, value) }
+        s.executeQuery().use { r -> buildList { while (r.next()) add((1..r.metaData.columnCount).map { r.getString(it) }) } }
+    }
+
     /** Each row [sql] gives, each column as text: SQL as a library or a plain `sqlite3` runs it, not compiled Cypher. */
     fun sql(sql: String): List<List<String?>> = connection.createStatement().use { s ->
         if (!s.execute(sql)) return emptyList()

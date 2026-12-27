@@ -89,7 +89,7 @@ class VectorIndexLookupTest {
         for (other in listOf("\"vector\": {}", "\"searchIndex\": {}", "\"cypher\": \"RETURN 1\"")) {
             val request = "{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"vectorIndex\": {\"label\": \"Doc\", \"property\": \"embedding\"}, $other}"
             assertEquals(
-                error("A request gives one of cypher, search, searchIndex, vector, vectorIndex, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate, repair and bulkStatements."),
+                error("A request gives one of cypher, search, searchIndex, vector, vectorIndex, vectorRecords, settings, fragment, read, temporalKey, layout, expand, write, rewrite, repairRow, storeStatements, schemaPlan, idSql, migrate, repair and bulkStatements."),
                 CompileJson.compile(request), request,
             )
         }

@@ -39,6 +39,16 @@ import org.drivine.schema.SimilarityFunction
  * `index`, and that gives no row where no index is recorded, or on Postgres and Oracle where its object is gone; on SQLite
  * `table` is null where any object the index's create makes is gone. `sql` is null on a graph engine, which keeps no record
  * of it.
+ *
+ * `vectorRecords` reads and parses a graph's vector index records for a compiled `db.index.vector.queryNodes`, as
+ * `store.yaml`'s `vectorRecords` pins them (liberation-data/drivine-cypher-spec#991): `{}` is answered
+ * `{"made": …, "madeParameters": […], "records": …}`, the read [VectorSearch.records] writes, its keys `store.yaml`'s, `made`
+ * taking `madeParameters` in order at its `?`, and `made` and `records` null on a graph engine; `{"rows": […]}`, the rows
+ * `records` gave in its order, each `{"name", "label", "properties", "details", "table"}`, each a text or null or left out,
+ * is answered `{"vectorIndexes": […], "vectorTables": {…}, "warnings": […]}` ([VectorSearch.parseRecords]), its
+ * `vectorIndexes` and `vectorTables` as the compile request's `graph` takes them, an index's `name` left out where it is
+ * `<label>_<property>_vector`. The library makes both for each statement that calls queryNodes, in that statement's
+ * transaction, keeping nothing: see [VectorSearch.records].
  */
 @OptIn(org.drivine.DrivineInternalApi::class)
 internal object VectorJson {
@@ -47,6 +57,7 @@ internal object VectorJson {
         val written = try {
             val storeId = tree["store"]?.textValue() ?: throw IllegalArgumentException("A request names its store: $STORES.")
             val store = SearchStore.of(storeId) ?: throw IllegalArgumentException("No store $storeId: $STORES.")
+            if (tree.has("vectorRecords")) return records(store, graph(tree, store), tree["vectorRecords"] as? ObjectNode ?: throw IllegalArgumentException("A request's vectorRecords is {} to read, or {\"rows\": […]} to parse."))
             if (!tree.has("vector")) return lookup(store, graph(tree, store), tree["vectorIndex"] as? ObjectNode ?: throw IllegalArgumentException("A request's vectorIndex is {\"label\": …, \"property\": …}."))
             val vector = tree["vector"] as? ObjectNode ?: throw IllegalArgumentException("A request's vector is a JSON object.")
             plan(store, graph(tree, store), request(store, vector))
@@ -84,6 +95,51 @@ internal object VectorJson {
             append('}')
         }.toString()
     }
+
+    /** `vectorRecords`: `{}`, the read [VectorSearch.records] writes; `{"rows": […]}`, the rows it gave, parsed ([VectorSearch.parseRecords]). */
+    private fun records(store: SearchStore, graph: GraphOptions, given: ObjectNode): String {
+        require(given.fieldNames().asSequence().all { it == "rows" }) { "A request's vectorRecords gives nothing but its rows." }
+        val rows = given["rows"] ?: return VectorSearch.records(store, graph).let { read ->
+            StringBuilder().apply {
+                append("{\"made\":"); TypedJson.write(read?.made, this)
+                append(",\"madeParameters\":"); TypedJson.write(read?.madeParameters.orEmpty(), this)
+                append(",\"records\":"); TypedJson.write(read?.records, this)
+                append('}')
+            }.toString()
+        }
+        val shape = "A request's vectorRecords rows are [{\"name\", \"label\", \"properties\", \"details\", \"table\"}, …], each a text or null."
+        require(rows is ArrayNode) { shape }
+        val parsed = VectorSearch.parseRecords(graph.name, rows.map { row ->
+            require(row is ObjectNode && row.fieldNames().asSequence().all { it in ROW }) { shape }
+            fun column(key: String): String? = row[key]?.takeUnless { it.isNull }?.let { it.textValue() ?: throw IllegalArgumentException(shape) }
+            VectorRecord(column("name"), column("label"), column("properties"), column("details"), column("table"))
+        })
+        return StringBuilder().apply {
+            append("{\"vectorIndexes\":[")
+            parsed.vectorIndexes.forEachIndexed { i, index ->
+                if (i > 0) append(',')
+                append('{')
+                index.name?.let { append("\"name\":"); TypedJson.write(it, this); append(',') }
+                append("\"label\":"); TypedJson.write(index.label, this)
+                append(",\"property\":"); TypedJson.write(index.property, this)
+                append(",\"dimensions\":").append(index.dimensions)
+                append(",\"similarity\":"); TypedJson.write(index.similarity.name, this)
+                append('}')
+            }
+            // Written plain, as a request's graph.vectorTables is read: a name that begins with `$` isn't tagged as a map's key.
+            append("],\"vectorTables\":{")
+            parsed.vectorTables.entries.forEachIndexed { i, (name, table) ->
+                if (i > 0) append(',')
+                TypedJson.write(name, this); append(':'); TypedJson.write(table, this)
+            }
+            append('}')
+            append(",\"warnings\":"); TypedJson.write(parsed.warnings, this)
+            append('}')
+        }.toString()
+    }
+
+    /** The columns of a row of `vectorRecords`. */
+    private val ROW = setOf("name", "label", "properties", "details", "table")
 
     private fun request(store: SearchStore, vector: ObjectNode): VectorRequest {
         require(!(vector.has("labels") && vector.has("label"))) { "A request's vector names its labels or its label, not both." }

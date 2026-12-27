@@ -305,6 +305,64 @@ object VectorSearch {
     }
 
     /**
+     * The read of [graph]'s vector index records, as `store.yaml`'s `vectorRecords` pins it on Postgres, Oracle and SQLite,
+     * whose rows [parseRecords] makes the compile request's [GraphOptions.vectorIndexes] and [GraphOptions.vectorTables]
+     * (liberation-data/drivine-cypher-spec#991). Before it compiles a statement that calls `db.index.vector.queryNodes`, the
+     * library runs [VectorRecordsRead.made], and where it counts the catalog [VectorRecordsRead.records], on the statement's
+     * own connection, inside its transaction, for each such statement, keeping nothing from one to the next: a statement sees
+     * the catalog as of its own transaction, never a list kept past another process's drop. On Postgres, inside a transaction,
+     * both run in a savepoint, released where they read, and rolled back to and released where they fail. A cache is allowed
+     * only where it can't be told from reading again.
+     *
+     * Each row is the record's raw columns, read with none of the store's JSON functions: name, label, properties and
+     * details as text, and on SQLite its side table, named only where every object the index's create makes is there
+     * ([SqliteDdl.everyObjectMade]); rows come unnamed first, then by name, label and properties, byte by byte, whatever the
+     * session's collation. [lookup] is a search's own, of one label's property, for [VectorRequest.index]; this is a
+     * compiled statement's, of every index the statement may name.
+     *
+     * Null on a graph engine, which keeps no such record: a compiled statement there is Cypher, and the engine finds the index.
+     */
+    fun records(store: SearchStore, graph: GraphOptions): VectorRecordsRead? = when (store) {
+        SearchStore.POSTGRES -> PostgresDdl(graph.name).catalog.let { catalog ->
+            VectorRecordsRead(
+                "SELECT count(*) FROM pg_catalog.pg_class c WHERE c.oid = to_regclass(?)", listOf(catalog),
+                "SELECT c.name AS \"name\", c.label AS \"label\", c.properties AS \"properties\", c.details::text AS \"details\" FROM $catalog c " +
+                    "WHERE c.kind = 'VECTOR_INDEX' ORDER BY c.name COLLATE \"C\" NULLS FIRST, c.label COLLATE \"C\", c.properties COLLATE \"C\"",
+            )
+        }
+        SearchStore.ORACLE -> OracleDdl(graph.name).catalog.let { catalog ->
+            VectorRecordsRead(
+                "SELECT COUNT(*) FROM user_tables WHERE table_name = ?", listOf(catalog.uppercase()),
+                "SELECT c.name AS \"name\", c.label AS \"label\", c.properties AS \"properties\", JSON_SERIALIZE(c.details RETURNING CLOB) AS \"details\" FROM $catalog c " +
+                    "WHERE c.kind = 'VECTOR_INDEX' ORDER BY NLSSORT(c.name, 'NLS_SORT=BINARY') NULLS FIRST, NLSSORT(c.label, 'NLS_SORT=BINARY'), NLSSORT(c.properties, 'NLS_SORT=BINARY')",
+            )
+        }
+        SearchStore.SQLITE -> SqliteDdl(graph.name).let { ddl ->
+            // A text column read as text, and any other value as none, as SQLite keeps whatever a hand puts in a column.
+            fun text(column: String) = "IIF(typeof(c.$column) = 'text', c.$column, NULL) AS \"$column\""
+            VectorRecordsRead(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?", listOf(ddl.catalog),
+                "SELECT ${listOf("name", "label", "properties", "details").joinToString(transform = ::text)}, " +
+                    "CASE WHEN c.object_name IS NOT NULL AND ${ddl.everyObjectMade(SchemaItemKind.VECTOR_INDEX)} THEN c.object_name END AS \"table\" " +
+                    "FROM ${ddl.catalog} c WHERE c.kind = 'VECTOR_INDEX' ORDER BY c.name, c.label, c.properties",
+            )
+        }
+        else -> null
+    }
+
+    /**
+     * [rows], what [records] gives in its order, as the compile request takes them: the vector indexes a statement's
+     * `db.index.vector.queryNodes` may name, each name once, and on SQLite the side table of each that names one; and the
+     * warnings of the records left out for a similarity Drivine doesn't know, of [graph], each once, which the library says
+     * at WARN once for each graph, index and similarity in its process. `store.yaml`'s `vectorRecords.rules`: a record that
+     * isn't over one property, or of no size, or a size that isn't a whole number from 1 to 2147483647, or of a similarity
+     * other than `COSINE` or `EUCLIDEAN` (none is `COSINE`), is left out, and still holds its own or default name, so another
+     * record's alias of it is not given; each record's own or default name comes before any other's alias, and otherwise
+     * the record read first wins. Stateless, as the read is made for each statement.
+     */
+    fun parseRecords(graph: String, rows: List<VectorRecord>): VectorRecordsParsed = VectorRecords.parse(graph, rows)
+
+    /**
      * A nearest search's candidates on the SQL store [store], over the graph [graph]: one `SELECT` of each node's row and its `score`, the
      * [k] nodes nearest the query vector [vector], best first, through the index where [VectorRequest.index]'s dimensions are
      * [VectorRequest.size], else measuring every node of that size. [vector] and [k] are SQL: the parameters [plan] binds,

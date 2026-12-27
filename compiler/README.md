@@ -308,7 +308,7 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      never clash with the library's own; each is written `$_cy_ft<n>` in the statement, as the compiler writes its own.
 
 Over JSON it is the same entry, `CompileJson.compile` (`compile`, `drivine_compile`): a request with `search` in place of
-`cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `vectorIndex`, `settings`,
+`cypher` is a search, and one that gives more than one of `cypher`, `search`, `searchIndex`, `vector`, `vectorIndex`, `vectorRecords`, `settings`,
 `fragment`, `read`, `temporalKey`, `layout`, `expand`, `write`, `rewrite`, `storeStatements`, `schemaPlan`, `idSql`,
 `migrate` and `bulkStatements` is an error.
 
@@ -508,6 +508,30 @@ written). A vector written or given is refused before the statement runs where N
 numbers, of another size than the index's, or of no length on a cosine index; one the statement works out is checked
 as it runs, by each store's `queryVector`, which fails the statement with the same words. Measured by cosine, a stored
 embedding of no length is left out of every search, as Neo4j leaves it out of its index.
+
+**The graph's vector indexes, read and parsed.** The module reads and parses what the library gives as `vectorIndexes` and
+`vectorTables`, as the spec's `store.yaml` `vectorRecords` pins them (liberation-data/drivine-cypher-spec#991), so no library
+parses the catalog itself. `VectorSearch.records(store, graph)` gives the read on Postgres, Oracle and SQLite (null on a graph
+engine): `made`, which given `madeParameters` in order at its `?` counts the graph's catalog, and where it is there `records`,
+each record's raw columns, read with none of the store's JSON functions: `name`, `label`, `properties` and `details` as text,
+and on SQLite `table`, the side table the record names only where every object the index's create makes is there
+(`SqliteDdl.everyObjectMade`), unnamed first, then by name, label and properties, byte by byte, whatever the session's
+collation. `VectorSearch.parseRecords(graph, rows)` gives those rows, in their order, as the compile request takes them:
+`vectorIndexes`, `vectorTables`, and the `warnings` of a record left out for a similarity Drivine doesn't know, each once, which
+the library says at WARN once for each graph, index and similarity in its process. A record over other than one property, of
+a size that isn't a whole number from 1 to 2147483647 read exactly from its text, or of a similarity other than `COSINE` or
+`EUCLIDEAN` (none is `COSINE`) is left out, and still holds its own or default name; each record's own or default name comes
+before any other's alias, and otherwise the record read first wins. **The contract:** the library makes both for each
+statement that calls `db.index.vector.queryNodes`, before compiling it, on the statement's own connection and inside its
+transaction, keeping nothing from one statement to the next, so a statement sees the catalog as of its own transaction; on
+Postgres, inside a transaction, in a savepoint released where they read, and rolled back to and released where they fail. A
+cache is allowed only where it can't be told from reading again. Over JSON, a request with `vectorRecords` in place of
+`cypher`: `{"store": …, "graph": {"name": …}, "vectorRecords": {}}` is answered `{"made": …, "madeParameters": […],
+"records": …}`, `made` and `records` null on a graph engine; `{…, "vectorRecords": {"rows": [{"name": …, "label": …,
+"properties": …, "details": …, "table": …}, …]}}`, each column a text, null or left out, is answered `{"vectorIndexes": […],
+"vectorTables": {…}, "warnings": […]}`, each index `{name, label, property, dimensions, similarity}`, its `name` left out where
+it is `<label>_<property>_vector`, which the library gives as they are as the compile request's `graph.vectorIndexes` and
+`graph.vectorTables`. `VectorSearch.lookup` stays a search's own, of one label's property, for `VectorRequest.index`.
 
 drivine4j's statements are the module's byte for byte, but for the edits below. `src/commonTest/resources/vector-golden.json`
 holds them, written by
