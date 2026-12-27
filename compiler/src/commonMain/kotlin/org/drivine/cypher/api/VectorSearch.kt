@@ -491,7 +491,10 @@ object VectorSearch {
 
     /**
      * Through the vector index over the side table of the index's label's embeddings ([OracleDdl.vectors]), which holds those
-     * of its size: the index gives its nearest, approximately, and they are then tested for the root's own labels.
+     * of its size: the index gives its nearest, approximately, and they are then tested for the root's own labels. Each
+     * candidate is joined back to the node table with `+ 0` on each key in turn ([OracleSql.sameKey]), the compiler's rule for
+     * a join of two keys, which keeps Oracle from eliminating it: no search here was seen to go wrong without it, so this is
+     * that one rule kept, not a fix of a wrong answer (#1000).
      */
     private fun oracleThrough(ddl: OracleDdl, request: VectorRequest, vector: String, k: String): String {
         val embeddings = ddl.vectors(indexLabel(request), request.property)
@@ -499,7 +502,7 @@ object VectorSearch {
         return """
             SELECT $ROW, ${OracleSql.score(request.similarity, "k.distance")} AS score
             FROM (SELECT s.nid, $distance AS distance FROM $embeddings s${oracleLength(request, "s.embedding")?.let { " WHERE $it" } ?: ""} ORDER BY distance FETCH APPROX FIRST $k ROWS ONLY) k
-            JOIN ${ddl.nodes} c ON c.nid = k.nid
+            JOIN ${ddl.nodes} c ON ${OracleSql.sameKey("c.nid", "k.nid")}
             WHERE ${OracleSql.hasLabels("c", request.labels)}
         """.trimIndent()
     }
@@ -509,7 +512,8 @@ object VectorSearch {
      * With both, each root asks the index over the side table for its `searchK` nearest, and keeps those among the roots:
      * approximate. Only the roots the side table holds are searched from, as it holds only embeddings of the index's size.
      * For each pair once ([AmongNeighbours.After]) each root keeps only the roots placed after it in the ids. Either way each
-     * root's neighbours are numbered best first, a tie of two scores by place among the ids, and the first `topK` kept.
+     * root's neighbours are numbered best first, a tie of two scores by place among the ids, and the first `topK` kept. A
+     * candidate the index gives is joined to the roots with its key compared as [oracleThrough] joins one back (#1000).
      */
     private fun oracleAmong(ddl: OracleDdl, request: VectorRequest, among: VectorAmong, scope: SearchParameters): String {
         val key = stored(request.property)
@@ -535,7 +539,7 @@ object VectorSearch {
                 "FROM $MEMBERS s\nCROSS APPLY (\n" +
                 "    SELECT e.nid, VECTOR_DISTANCE(e.embedding, s.embedding, $metric) AS distance FROM $embeddings e\n" +
                 "    ORDER BY distance FETCH APPROX FIRST ${scope.bound(amongK(request))} ROWS ONLY) k\n" +
-                "JOIN $MEMBERS o ON o.nid = k.nid AND $other"
+                "JOIN $MEMBERS o ON ${OracleSql.sameKey("o.nid", "k.nid")} AND $other"
         }
         val ranked = Query("p.seed, p.nid, p.id, p.pos, p.score, ROW_NUMBER() OVER (PARTITION BY p.seed ORDER BY p.score DESC, p.pos, p.nid) AS place", Derived(pairs, "p"))
         val near = Query(

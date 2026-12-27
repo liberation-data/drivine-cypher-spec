@@ -24,6 +24,8 @@ import kotlin.test.assertTrue
  * names its objects, `<graph>_v2_…` for drivine4j's `<graph>_v_…`: that name alone was changed in its answers.
  * Oracle's subqueries an among search reads in a condition, its ids' and its side table's, carry `NO_COALESCE_SQ` in
  * their own `SELECT`, as each such subquery the module writes does (drivine-cypher-spec#252): that hint alone was added.
+ * Oracle's joins of a candidate back to the node table compare their keys as the compiler's node joins do,
+ * `(a = b + 0 AND b = a + 0)` (#1000): that alone was added.
  *
  * [VectorSearch.plan] gives each statement byte for byte, and its parameters, and so does [CompileJson.compile] for the
  * same request as JSON. On a SQL store drivine4j's nearest statement selects each candidate's columns beside its score: the
@@ -108,6 +110,22 @@ class VectorSearchGoldenTest {
             if (problem != null) wrong += "${CypherJson.writeValueAsString(request)}: $problem"
         }
         assertTrue(wrong.isEmpty(), "${wrong.size} unlike drivine4j's, such as:\n" + wrong.take(5).joinToString("\n\n"))
+    }
+
+    /**
+     * Each Oracle search the golden asks for, nearest and among, compares two keys only as the compiler's node joins do,
+     * `(a = b + 0 AND b = a + 0)`, never column to column (#1000).
+     */
+    @Test
+    fun everyOracleJoinOfTwoKeysComparesThemAsTheCompilersNodeJoinsDo() {
+        val oracle = entries.map { it["request"] as ObjectNode }.filter { it["store"]!!.textValue() == "oracle" }
+        assertTrue(oracle.any { it["vector"]!!.has("among") } && oracle.any { !it["vector"]!!.has("among") }, "the golden holds Oracle's nearest and among searches")
+        val bare = oracle.mapNotNull { request ->
+            val graph = GraphOptions(request["graph"]?.get("name")?.textValue() ?: "")
+            val plan = VectorSearch.plan(SearchStore.ORACLE, graph, vectorRequest(request["vector"] as ObjectNode)) as VectorPlan
+            BARE_KEYS.findAll(plan.sql!!).map { it.value }.toList().takeIf { it.isNotEmpty() }?.let { "$it in\n${plan.sql}" }
+        }
+        assertTrue(bare.isEmpty(), "${bare.size} of ${oracle.size} Oracle searches compare two keys column to column, such as:\n" + bare.take(3).joinToString("\n\n"))
     }
 
     /**
@@ -199,6 +217,12 @@ class VectorSearchGoldenTest {
     }
 
     private companion object {
+        /**
+         * Two keys compared column to column, `<a>.nid = <b>.nid`, not as [org.drivine.cypher.store.OracleSql.sameKey] compares
+         * them, `(<a>.nid = <b>.nid + 0 AND <b>.nid = <a>.nid + 0)` (#1000).
+         */
+        val BARE_KEYS = Regex("""\b\w+\.nid\s*=\s*\w+\.nid\b(?!\s*\+)""")
+
         /** The document Oracle's graph makes of a node's row, as drivine4j's projection reads it (`OracleSql.transform`). */
         const val ORACLE_DOC = "JSON_TRANSFORM(c.props, SET '\$.labels' = c.labels, SET '\$.\"__drivine.stamp\"' = c.stamp)"
     }

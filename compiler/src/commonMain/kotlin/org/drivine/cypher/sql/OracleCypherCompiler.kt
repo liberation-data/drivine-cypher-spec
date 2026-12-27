@@ -2331,7 +2331,7 @@ class OracleCypherCompiler(
      * either node is read by its key, whichever Oracle reads first: with `+ 0` on [b] alone, `MATCH (a) WHERE id(a) = $id
      * MATCH (b) WHERE a = b` read every node for `b`.
      */
-    override fun sameKey(a: String, b: String) = "($a = $b + 0 AND $b = $a + 0)"
+    override fun sameKey(a: String, b: String) = OracleSql.sameKey(a, b)
 
     /**
      * The key with `+ 0`, as [sameKey] has it: Oracle (23.26) unnests `nid IN (SELECT n1.nid FROM <nodes> n1 WHERE <label test>)`

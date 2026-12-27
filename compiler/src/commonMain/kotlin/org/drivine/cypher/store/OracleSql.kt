@@ -255,6 +255,13 @@ object OracleSql {
         }
     }
 
+    /**
+     * The keys [a] and [b], two columns, compared with `+ 0` on one side and again the other way round: how the compiler compares
+     * two nodes' keys on Oracle ([org.drivine.cypher.sql.OracleCypherCompiler.sameKey] says why), and how a vector or full-text
+     * search joins a candidate back (liberation-data/drivine-cypher-spec#1000).
+     */
+    fun sameKey(a: String, b: String): String = "($a = $b + 0 AND $b = $a + 0)"
+
     /** The hint that keeps Oracle from merging a subquery with another of the same condition: see [uncoalesced]. */
     const val NO_COALESCE_SQ = "NO_COALESCE_SQ"
 

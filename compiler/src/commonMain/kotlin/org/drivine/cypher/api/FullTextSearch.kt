@@ -306,7 +306,8 @@ object FullTextSearch {
     /**
      * Through an Oracle Text index: [texts] is the table the index is over, which holds that text for each node of the
      * index's label. Scored by Oracle Text, each property's score added, and then against the best of them. The index holds
-     * what has been committed, so a search does not see what its own transaction has written.
+     * what has been committed, so a search does not see what its own transaction has written. Each candidate is joined back
+     * to the node table with its key compared as [OracleSql.sameKey] compares two, as a vector search's is (#1000).
      */
     private fun oracleText(ddl: OracleDdl, texts: String, request: SearchRequest, query: TextQuery, scope: SearchParameters): String {
         // The side table holds each property under its own name.
@@ -318,7 +319,7 @@ object FullTextSearch {
             FROM (
                 SELECT ${Bm25.row("c")}, k.score
                 FROM (SELECT s.nid, ${keys.indices.joinToString(" + ") { "SCORE(${it + 1})" }} AS score FROM $texts s WHERE ${contains.joinToString(" OR ")}) k
-                JOIN ${ddl.nodes} c ON c.nid = k.nid
+                JOIN ${ddl.nodes} c ON ${OracleSql.sameKey("c.nid", "k.nid")}
                 WHERE ${oracleLabels("c", request.labels)}
             ) h
             WHERE h.score > 0
