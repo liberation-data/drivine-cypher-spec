@@ -136,6 +136,9 @@ class VectorRecordsTest {
             "null" to "vectorRecords is {} to read",
             "{\"rows\": [], \"other\": 1}" to "gives nothing but its rows",
             "{\"rows\": {}}" to shape,
+            "{\"rows\": null}" to shape,
+            "{\"rows\": [null]}" to shape,
+            "{\"rows\": [{\"details\": {\"dimensions\": 3}}]}" to shape,
             "{\"rows\": [[]]}" to shape,
             "{\"rows\": [{\"name\": 1}]}" to shape,
             "{\"rows\": [{\"label\": \"A\", \"column\": \"x\"}]}" to shape,
@@ -150,6 +153,29 @@ class VectorRecordsTest {
             "{\"vectorIndexes\":[],\"vectorTables\":{},\"warnings\":[]}",
             CompileJson.compile("{\"store\": \"postgres\", \"graph\": {\"name\": \"g\"}, \"vectorRecords\": {\"rows\": [{}]}}"),
         )
+    }
+
+    @Test
+    fun aSizesTextIsReadExactlyHoweverItsDigitsAndExponentAreWritten() {
+        fun size(given: String) = VectorSearch.parseRecords("g", listOf(VectorRecord(null, "Doc", "[\"e\"]", "{\"dimensions\": $given}")))
+            .vectorIndexes.singleOrNull()?.dimensions
+        // Text of a number, in ASCII digits: leading zeros, a point with no digits after it, an exponent signed or of
+        // leading zeros, and digits that only the exponent makes whole or brings into range.
+        for ((text, dimensions) in listOf(
+            "03" to 3, "0003.000" to 3, "3.e0" to 3, "+.3E+1" to 3, "3e-0" to 3, "3E0000000000000000000000000000000" to 3,
+            "100000000000e-11" to 1, "2147483647000e-3" to 2147483647, "0.000000000000000000003e21" to 3, "214748364.7e1" to 2147483647,
+        )) assertEquals(dimensions, size("\"$text\""), text)
+        // None: no digits, a sign alone, an exponent alone or of no digits, a negative zero, a fraction the exponent
+        // leaves, and an exponent past a long's range either way.
+        for (text in listOf(
+            ".", "+", "-", "e3", "3e", "3e+", "-0", "-0.0", "+-3", "3..0", "0.3e0", "21474836471e-1", "214748364.8e1",
+            "1e99999999999999999999", "1e-99999999999999999999", "3e-9223372036854775808",
+        )) assertNull(size("\"$text\""), text)
+        // Written as a JSON number, the same, read from its text as written and not as a double.
+        assertEquals(3, size("0.000000000000000000003e21"))
+        assertEquals(2147483647, size("2147483647000e-3"))
+        assertNull(size("1e99999999999999999999"))
+        assertNull(size("-0"))
     }
 
     @Test

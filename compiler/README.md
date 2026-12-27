@@ -506,7 +506,7 @@ and on SQLite `table`, the side table the record names only where every object t
 (`SqliteDdl.everyObjectMade`), unnamed first, then by name, label and properties, byte by byte, whatever the session's
 collation. `VectorSearch.parseRecords(graph, rows)` gives those rows, in their order, as the compile request takes them:
 `vectorIndexes`, `vectorTables`, and the `warnings` of a record left out for a similarity Drivine doesn't know, each once, which
-the library says at WARN once for each graph, index and similarity in its process. A record over other than one property, of
+the library says at WARN once for each graph, index and similarity in its process. A record of no label, over other than one property, of
 a size that isn't a whole number from 1 to 2147483647 read exactly from its text, or of a similarity other than `COSINE` or
 `EUCLIDEAN` (none is `COSINE`) is left out, and still holds its own or default name; each record's own or default name comes
 before any other's alias, and otherwise the record read first wins. **The contract:** the library makes both for each

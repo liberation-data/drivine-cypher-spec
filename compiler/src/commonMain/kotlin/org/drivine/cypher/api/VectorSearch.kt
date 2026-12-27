@@ -316,7 +316,7 @@ object VectorSearch {
      * [rows], what [records] gives in its order, as the compile request takes them: the vector indexes a statement's
      * `db.index.vector.queryNodes` may name, each name once, and on SQLite the side table of each that names one; and the
      * warnings of the records left out for a similarity Drivine doesn't know, of [graph], each once, which the library says
-     * at WARN once for each graph, index and similarity in its process. `store.yaml`'s `vectorRecords.rules`: a record that
+     * at WARN once for each graph, index and similarity in its process. `store.yaml`'s `vectorRecords.rules`: a record of no label, or that
      * isn't over one property, or of no size, or a size that isn't a whole number from 1 to 2147483647, or of a similarity
      * other than `COSINE` or `EUCLIDEAN` (none is `COSINE`), is left out, and still holds its own or default name, so another
      * record's alias of it is not given; each record's own or default name comes before any other's alias, and otherwise
