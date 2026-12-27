@@ -1467,6 +1467,7 @@
 27a0a26bebaa	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (m:CyWrite {id: n.id}) ON MATCH SET m.f = size([(m)-[:NEXT]->(x) | x]) RETUR
 27a4f1761e18	97d3a5b5783166e3	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { MATCH (q)-->(m1) CALL (*) { MATCH (m1) ((
 27ac9142db7c	78dae7b32d4bf3d1	-	MATCH (p:Person {name: 'Keanu'}) RETURN [toUpper(p.nope), '' + null, substring('abc', 1, null), left
+27c7083e1b3e	b4878e3f270bdbd5	-	MATCH (n) RETURN upper(n)
 27d412c4e617	714234794225116a	-	MATCH (n:CyWrite) SET n.z = reduce(s = 0, x IN (n.li + n.ls) | s + x * 2)
 27daf661999d	ee515bb94f92e831	-	MATCH (n:CyWrite) SET n.z = [x IN $m | x]
 27de52ee31c0	d221f518c72207f9	typed	MATCH (:Person)-[r:ACTED_IN]->(m) RETURN m.title, collect(r) AS rs
@@ -4242,6 +4243,7 @@
 7695478d816c	f34ce01810238e1d	-	MATCH (n:CyWrite) DETACH DELETE n
 769951e5e943	047cf8da5d2b436f	-	CREATE (:CyTemporal {id: 'ns', t: localtime('12:00:00.000000001'), at: localdatetime('2024-01-01T00:
 76b851c33c94	30a6d32e8c92a011	-	WITH 0.0 AS w UNWIND [0.0] AS u RETURN [$x % $z, $f % $z, 0 % $z, 5 % w, -5.5 % u]
+76bd532a9fbb	8d726c1a44510178	-	MATCH (n) RETURN btrim(n)
 76bdb3ec58e6	abb1a37452baa4b8	-	RETURN vector.similarity.cosine([1.0, 0.0], [1.0, 0.0, 0.0]) AS s
 76befff4a32a	72d8f3237e1b5267	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { MATCH (q)-->(m
 76ce59e7ab51	1c94300cec51d7ba	-	DROP CONSTRAINT cy_unique_u
@@ -6849,6 +6851,7 @@ bef772ca1638	94df1761dc0735ee	-	MATCH (n:CyWrite) SET n.z = toBoolean(n.missing)
 bef7aa95b213	4703a4c7f2e478e4	-	MATCH (n:CyWrite) RETURN {total: count(n), best: max(n.score)}
 bf00cbda43ba	2e5794883a768504	-	MATCH (n:CyWrite) RETURN [toString(n.d), toString(n.du), n.vb, n.z]
 bf1e19799250	5a11f265e3cad02d	-	MATCH (p:Person) WITH p AS q ORDER BY EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS N
+bf28cbb91d7a	6588a62067d4a0a8	-	MATCH ()-[r]->() RETURN lower(r)
 bf2fa0c5d5d4	2ebce63cb29fb4f9	-	MATCH (n:CyTemporal) RETURN [toString(duration.inMonths(n.t, date('2024-01-01'))), toString(duration
 bf3080068b89	b0d7005f268020e7	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->() WHERE p.name IS NOT NULL RETURN q AS x1 }
 bf3d0618ad8f	8cc70190b6007be9	-	UNWIND [null, 'b', 'a'] AS x RETURN [min(x), max(x)]

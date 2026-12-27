@@ -15104,17 +15104,14 @@ abstract class SqlCypherCompiler(
         /** openCypher's functions of one number that [math] works out, as Neo4j names them, lowered. */
         val MATH_FUNCTIONS = setOf("exp", "log", "log10", "sqrt", "sin", "cos", "tan", "cot", "asin", "acos", "atan", "degrees", "radians", "haversin")
 
-        /** The functions of one value a store writes ([function]) whose result is a text, or null: see [Value.Json.text]. */
         /**
-         * Functions of texts the compiler compiles, by the places of the arguments each takes as a text, which fail as a row reads a
-         * node or a relationship there ([entityTexted], liberation-data/drivine-cypher-spec#932); `reverse()` takes a list too.
+         * Functions of texts, by the places of the arguments each takes as a text, which fail as a row reads a node or a relationship
+         * there ([entityTexted], liberation-data/drivine-cypher-spec#932): those Neo4j refuses one at when it plans the statement
+         * ([VariableKinds.TEXT_ARGUMENTS]), and `reverse()`, which takes a list too.
          */
-        val TEXT_TAKEN = mapOf(
-            "trim" to listOf(0), "ltrim" to listOf(0), "rtrim" to listOf(0), "toupper" to listOf(0), "tolower" to listOf(0),
-            "substring" to listOf(0), "left" to listOf(0), "right" to listOf(0), "replace" to listOf(0, 1, 2), "split" to listOf(0, 1),
-            "reverse" to listOf(0),
-        )
+        val TEXT_TAKEN = VariableKinds.TEXT_ARGUMENTS + ("reverse" to listOf(0))
 
+        /** The functions of one value a store writes ([function]) whose result is a text, or null: see [Value.Json.text]. */
         val TEXT_FUNCTIONS = setOf("tostring", "toupper", "tolower", "trim")
 
         /** The functions whose value, null aside, is a float, whatever they are given, as Neo4j types them: see [Value.Json.known]. */

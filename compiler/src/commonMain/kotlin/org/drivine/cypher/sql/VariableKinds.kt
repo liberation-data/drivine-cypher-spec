@@ -461,9 +461,10 @@ internal class VariableKinds(
 
         /**
          * Functions of texts, by the places of the arguments each takes as a text, which Neo4j refuses a node or a relationship at
-         * when it plans the statement ([texts], liberation-data/drivine-cypher-spec#932, each measured on Neo4j 2026.11.0).
+         * when it plans the statement ([texts], liberation-data/drivine-cypher-spec#932, each measured on Neo4j 2026.11.0), and
+         * which the compiler fails as a row reads one there (`SqlCypherCompiler`'s `TEXT_TAKEN`).
          */
-        private val TEXT_ARGUMENTS = mapOf(
+        val TEXT_ARGUMENTS = mapOf(
             "trim" to listOf(0), "ltrim" to listOf(0), "rtrim" to listOf(0), "btrim" to listOf(0), "toupper" to listOf(0), "tolower" to listOf(0),
             "upper" to listOf(0), "lower" to listOf(0), "substring" to listOf(0), "left" to listOf(0), "right" to listOf(0),
             "replace" to listOf(0, 1, 2), "split" to listOf(0, 1),

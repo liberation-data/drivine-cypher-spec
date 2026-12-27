@@ -1847,6 +1847,7 @@
 3234cd94dda1	a4a18fb49b74b25f	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1 MATCH (m1) ((p)-->(b))+
 3242da8e3a54	2fbd94c8d846db3a	-	MATCH (n:CyWrite) WHERE EXISTS { UNWIND keys(n) AS k WITH k WHERE k = 'a' RETURN k } SET n.hasA = tr
 324dcfa197d7	bf278df2f9b352f3	-	MATCH (p:Person)-[:ACTED_IN]->(m) RETURN p.name + $x AS k, count(*) AS c ORDER BY k
+3250638ec454	6588a62067d4a0a8	-	MATCH ()-[r]->() RETURN lower(r)
 326526223546	91595d1149f6eb5a	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS k ORDE
 326e2c129be4	6bd806c37ea2f017	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE size([(m1) ((a)-->(b))+ (
 32712e8937a9	779fb9456a364db6	-	MATCH (n:A) WITH DISTINCT coalesce(n, n) AS r RETURN count(*) AS c
@@ -7265,6 +7266,7 @@ c76bf2898834	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (m:CyMade {id: n.id}) ON
 c76ecbd44ec4	30a2b55537ea522f	-	UNWIND [{a: null}, {b: 1}] AS x WITH DISTINCT x.a AS a RETURN count(*)
 c774ead377ce	9a0554cf5c1f8805	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 c779523b2f3a	48688c7d9c64ce6c	-	UNWIND [[1], [1.0], [2]] AS l RETURN collect(DISTINCT l)
+c77f04ff4303	b4878e3f270bdbd5	-	MATCH (n) RETURN upper(n)
 c78f99749d57	26f24811c6dedf93	-	CALL db.relationshipTypes()
 c79279e94b28	f2b07e9aceadcb40	-	MATCH (n:CyWrite) WHERE NOT ('x' IN properties(n)) DETACH DELETE n
 c79444652fcf	16f019aadfa9c2d4	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY EXISTS { MATCH (q)-->(m
@@ -8351,6 +8353,7 @@ e4a35349a6af	d755cb9a811602d8	vectorIndexes	CALL db.index.vector.queryNodes('chu
 e4a431ae16fe	448590407f1650c8	-	MATCH (n:CyWrite) MERGE (m:CyMade {f: NOT (m)-[:NEXT]->()}) RETURN [n.id, m.f] ORDER BY n.id
 e4a49f551857	3edcc400de3f7f79	-	MATCH (n:CyWrite) RETURN n.i, n.k <= $g ORDER BY n.i
 e4a6f50a437c	da62fff068f60430	-	MATCH (n:CyWrite) SET n.z = 1 RETURN [abs(n.missing), round(n.missing, 1), round(2.5, n.missing), sq
+e4a843d44d10	8d726c1a44510178	-	MATCH (n) RETURN btrim(n)
 e4aa371f7d6b	f78c5c117af9b969	-	RETURN time('12:31:14.5+01:00').month
 e4b81607e6d4	6cf22a83b5d4bc1b	-	MATCH (n:CyWrite) SET n.z = toBoolean(n.dt)
 e4bf30716365	b7f9619ba5ae3843	-	MATCH (n:CyWrite) WHERE (n.i + duration('P1D')) IS NULL DETACH DELETE n
