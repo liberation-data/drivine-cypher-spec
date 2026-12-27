@@ -8735,6 +8735,831 @@ matching:
     - {status: "FAILED", buildFailed: true, buildInProgress: false}
     - {status: "[Indexing] FAILED: x", buildFailed: true, buildInProgress: false}
     - {status: "INCOMPLETE", buildFailed: false, buildInProgress: true}
+vectorRecords:
+  description: >-
+    The module's read and parse of a graph's vector index records, which the libraries call; until a library adopts them,
+    its own read must give these. The read: before a statement that calls db.index.vector.queryNodes is compiled, the
+    library asks `made` whether the catalog is there (a graph with none has no vector index), then runs `records`, on
+    the statement's own connection, inside its transaction. The guarantee: a queryNodes statement sees the catalog as of
+    its own transaction, never a stale view, as a list kept past another process's drop would let a search of the
+    dropped index through. This pins the guarantee, not the mechanism: a cache is allowed only where it can't be told
+    from reading again, keyed on something every DDL changes and still read again in the transaction. On Postgres, inside a transaction, both run in a
+    savepoint, released where they read, and rolled back to and released where they fail, so a failed read fails the
+    statement alone and the transaction goes on; Oracle and SQLite roll back only the statement that failed. Each row is
+    the record's raw columns, read with none of the store's JSON functions, which each read an odd value their own way:
+    its name, label, properties (a JSON list, as text) and details (a JSON object, as text), and on SQLite its side
+    table. Rows come unnamed first, then by name, label and properties, byte by byte, whatever the session's collation.
+    The parse: each case's `rows` are what `records` gives, in its order, and a library replays a case with no store,
+    feeding them to its parser (or the module's), and compares what it gives. `vectorIndexes` are compared by name (an
+    entry's `name`, or its default `<label>_<property>_vector` where it has none), in any order, as the compiler finds
+    an index by its name; `vectorTables` as a map; `warnings` in order, each as said at WARN. A warning is said once for
+    each graph, index and similarity in a process, so a runner reads each case under a graph name of its own, unique to
+    the run, and writes it where `{graph}` stands. The cells that read odd values give each one a record `cell_vec`, beside
+    a record `other_vec` that aliases it, so each also shows that a record left out still holds its name.
+  stores:
+    postgres:
+      made: "SELECT count(*) FROM pg_catalog.pg_class c WHERE c.oid = to_regclass(?)"
+      madeParameters: ["drivine_schema"]
+      records: "SELECT c.name AS \"name\", c.label AS \"label\", c.properties AS \"properties\", c.details::text AS \"details\" FROM drivine_schema c WHERE c.kind = 'VECTOR_INDEX' ORDER BY c.name COLLATE \"C\" NULLS FIRST, c.label COLLATE \"C\", c.properties COLLATE \"C\""
+    oracle:
+      made: "SELECT COUNT(*) FROM user_tables WHERE table_name = ?"
+      madeParameters: ["DRIVINE_SCHEMA"]
+      records: "SELECT c.name AS \"name\", c.label AS \"label\", c.properties AS \"properties\", JSON_SERIALIZE(c.details RETURNING CLOB) AS \"details\" FROM drivine_schema c WHERE c.kind = 'VECTOR_INDEX' ORDER BY NLSSORT(c.name, 'NLS_SORT=BINARY') NULLS FIRST, NLSSORT(c.label, 'NLS_SORT=BINARY'), NLSSORT(c.properties, 'NLS_SORT=BINARY')"
+    sqlite:
+      made: "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?"
+      madeParameters: ["drivine_schema"]
+      records: "SELECT IIF(typeof(c.name) = 'text', c.name, NULL) AS \"name\", IIF(typeof(c.label) = 'text', c.label, NULL) AS \"label\", IIF(typeof(c.properties) = 'text', c.properties, NULL) AS \"properties\", IIF(typeof(c.details) = 'text', c.details, NULL) AS \"details\", CASE WHEN c.object_name IS NOT NULL AND (SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, c.object_name || '_q', c.object_name || '_i', c.object_name || '_d', c.object_name || '_u')) = 5 THEN c.object_name END AS \"table\" FROM drivine_schema c WHERE c.kind = 'VECTOR_INDEX' ORDER BY c.name, c.label, c.properties"
+  rules: >-
+    details: their text read as JSON; text that isn't JSON (or has more after it), JSON other than an object, and none,
+    are an object of no keys. A key written twice is its last. properties: a JSON list of exactly one string, else the
+    record is left out. dimensions: read exactly from the JSON's text, a whole number from 1 to 2147483647, written as
+    a number (3, 3.0, 3E0, 30E-1, 1e2) or as text of one, trimmed, in ASCII digits ("3", " 3 ", "3.0", "+3", ".5e1",
+    "1e2"); a fraction however small, a number past the range, none or less, a boolean, a list, a map, null and no key
+    leave the record out. similarity: no key or null is COSINE; exactly "COSINE" or "EUCLIDEAN" is that measure;
+    anything else leaves the record out and is warned of, "The vector index <name> of graph '<graph>' measures by
+    '<similarity>', which isn't a similarity Drivine knows, so it isn't searched.", a string as it is and any other
+    value as its JSON, once for each graph, index and similarity; a record left out for its label, property or size is
+    not warned of. aliases: the strings of a JSON list, but for an empty or whitespace-only one; anything else gives
+    none. name: an empty or whitespace-only name is none, and an unnamed record answers to `<label>_<property>_vector`.
+    Names: each record without a label and property and without a name of its own holds no name; every other record
+    holds its own name, or its default, whether or not it is left out. Each name is given once: first each own or
+    default name of a record kept, in the catalog's order, then each alias of a record kept that no record holds, in
+    the catalog's order, so a record's own or default name comes before any other's alias of it, a held name is never
+    given for another's alias, and otherwise the record read first wins. vectorTables: each name given, of a record
+    whose row names a side table, maps to that table. The SQLite read names one only where every object the index's
+    create makes is there: the side table, its queue `_q` and its triggers `_i`, `_d` and `_u`, as an ensure's listing
+    asks (`SqliteDdl.everyObjectMade(VECTOR_INDEX)`, liberation-data/drivine-cypher-spec#995 for #989; the list is
+    that PR's, and this read follows it where it changes); else none, and the search measures each node's JSON. Postgres and
+    Oracle read no table, so give none.
+  cases:
+    - name: "A record gives its own name and each alias, its size, similarity, label and property"
+      rows:
+        - {name: "chunk_api", label: "Chunk", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"EUCLIDEAN\", \"aliases\": [\"chunk_cos\"]}"}
+      vectorIndexes:
+        - {name: "chunk_api", label: "Chunk", property: "embedding", dimensions: 3, similarity: "EUCLIDEAN"}
+        - {name: "chunk_cos", label: "Chunk", property: "embedding", dimensions: 3, similarity: "EUCLIDEAN"}
+      vectorTables: {}
+      warnings: []
+    - name: "A record of no name, or of a blank or whitespace-only name, answers to its default <label>_<property>_vector"
+      rows:
+        - {name: null, label: "Chunk", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}"}
+        - {name: "", label: "Empty", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}"}
+        - {name: "\t\n", label: "Spaced", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}"}
+        - {name: " ", label: "Blank", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}"}
+      vectorIndexes:
+        - {label: "Chunk", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {label: "Empty", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {label: "Spaced", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {label: "Blank", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "Each record aliases the other's own name: each own name is given with its own record and side table"
+      rows:
+        - {name: "first_vec", label: "First", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"second_vec\"]}", table: "drivine_v2_first"}
+        - {name: "second_vec", label: "Second", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"first_vec\"]}", table: "drivine_v2_second"}
+      vectorIndexes:
+        - {name: "first_vec", label: "First", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "second_vec", label: "Second", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {first_vec: "drivine_v2_first", second_vec: "drivine_v2_second"}
+      warnings: []
+    - name: "An alias two records carry is given for the record the catalog reads first, with its side table"
+      rows:
+        - {name: "first_vec", label: "First", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"shared\"]}", table: "drivine_v2_first"}
+        - {name: "second_vec", label: "Second", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"shared\"]}", table: "drivine_v2_second"}
+      vectorIndexes:
+        - {name: "first_vec", label: "First", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "second_vec", label: "Second", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "shared", label: "First", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {first_vec: "drivine_v2_first", second_vec: "drivine_v2_second", shared: "drivine_v2_first"}
+      warnings: []
+    - name: "Byte order: B_vec is read before a_vec, so an alias both carry is B_vec's"
+      description: "Upper case sorts before lower case byte by byte (B is 0x42, a 0x61), as the read orders the rows on every store, whatever the session's collation."
+      rows:
+        - {name: "B_vec", label: "Upper", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"shared\"]}", table: "drivine_v2_upper"}
+        - {name: "a_vec", label: "Lower", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"shared\"]}", table: "drivine_v2_lower"}
+      vectorIndexes:
+        - {name: "B_vec", label: "Upper", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "a_vec", label: "Lower", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "shared", label: "Upper", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {B_vec: "drivine_v2_upper", a_vec: "drivine_v2_lower", shared: "drivine_v2_upper"}
+      warnings: []
+    - name: "An unnamed record's default name comes before another record's alias of it"
+      description: "An unnamed record is read first, its name NULL; it answers to Chunk_embedding_vector, which the named record's alias doesn't take."
+      rows:
+        - {name: null, label: "Chunk", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}", table: "drivine_v2_chunk"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"Chunk_embedding_vector\", \"other_alias\"]}", table: "drivine_v2_other"}
+      vectorIndexes:
+        - {label: "Chunk", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_alias", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {Chunk_embedding_vector: "drivine_v2_chunk", other_vec: "drivine_v2_other", other_alias: "drivine_v2_other"}
+      warnings: []
+    - name: "A record left out still holds its own or default name, so another record's alias of it isn't given"
+      description: "Of an unknown similarity, of no size, of a size of none or a fraction, of two properties: each is left out and holds its name; only good_vec and its free alias are given. A record left out for its size is not warned of its similarity."
+      rows:
+        - {name: null, label: "Left", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"DOT\"}"}
+        - {name: null, label: "Unsized", properties: "[\"embedding\"]", details: "{\"similarity\": \"COSINE\"}"}
+        - {name: "dot_vec", label: "Dot", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"DOT\"}"}
+        - {name: "good_vec", label: "Good", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"dot_vec\", \"zero_vec\", \"Unsized_embedding_vector\", \"half_vec\", \"pair_vec\", \"Left_embedding_vector\", \"free\"]}"}
+        - {name: "half_vec", label: "Half", properties: "[\"embedding\"]", details: "{\"dimensions\": 2.5}"}
+        - {name: "pair_vec", label: "Pair", properties: "[\"a\", \"b\"]", details: "{\"dimensions\": 3}"}
+        - {name: "zero_vec", label: "Zero", properties: "[\"embedding\"]", details: "{\"dimensions\": 0, \"similarity\": \"MANHATTAN\"}"}
+      vectorIndexes:
+        - {name: "good_vec", label: "Good", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "free", label: "Good", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index Left_embedding_vector of graph '{graph}' measures by 'DOT', which isn't a similarity Drivine knows, so it isn't searched."
+        - "The vector index dot_vec of graph '{graph}' measures by 'DOT', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "A record of no label or property and no name holds no name, so another's alias that looks like its default is given"
+      rows:
+        - {name: null, label: null, properties: null, details: "{\"dimensions\": 3}"}
+        - {name: "good_vec", label: "Good", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"null_embedding_vector\"]}"}
+      vectorIndexes:
+        - {name: "good_vec", label: "Good", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "null_embedding_vector", label: "Good", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "Two records of one name: the first the compiler can take is given it, a record left out holding it only from aliases"
+      rows:
+        - {name: "dup_vec", label: "A", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"DOT\"}", table: "drivine_v2_a"}
+        - {name: "dup_vec", label: "B", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}", table: "drivine_v2_b"}
+        - {name: "dup_vec", label: "C", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}", table: "drivine_v2_c"}
+      vectorIndexes:
+        - {name: "dup_vec", label: "B", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {dup_vec: "drivine_v2_b"}
+      warnings:
+        - "The vector index dup_vec of graph '{graph}' measures by 'DOT', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "A similarity Drivine doesn't know is warned of once for each graph, index and similarity"
+      rows:
+        - {name: "dot_vec", label: "A", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"DOT\"}"}
+        - {name: "dot_vec", label: "B", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"DOT\"}"}
+        - {name: "dot_vec", label: "C", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"MANHATTAN\"}"}
+      vectorIndexes: []
+      vectorTables: {}
+      warnings:
+        - "The vector index dot_vec of graph '{graph}' measures by 'DOT', which isn't a similarity Drivine knows, so it isn't searched."
+        - "The vector index dot_vec of graph '{graph}' measures by 'MANHATTAN', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "An alias of no text or only whitespace is left out, and the record's others given"
+      rows:
+        - {name: "chunk_vec", label: "Chunk", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"  \", \"\", \"\\t\", \"ok_alias\"]}"}
+      vectorIndexes:
+        - {name: "chunk_vec", label: "Chunk", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "ok_alias", label: "Chunk", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "SQLite: each name maps to its record's side table, where the record names one that is there"
+      description: "A row's table is what the read's CASE gives: the record's object_name where the side table, its queue and its three triggers are all there, else null (a record of form 2, or a table dropped by hand), and then the name is searched by each node's JSON."
+      rows:
+        - {name: null, label: "Chunk", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"chunk_alias\"]}", table: "drivine_v2_chunk"}
+        - {name: "form2_vec", label: "Old", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"old_alias\"]}", table: null}
+        - {name: "own_vec", label: "Own", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"own_alias\"]}", table: "drivine_v2_own"}
+      vectorIndexes:
+        - {label: "Chunk", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "form2_vec", label: "Old", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "own_vec", label: "Own", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "chunk_alias", label: "Chunk", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "old_alias", label: "Old", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "own_alias", label: "Own", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {Chunk_embedding_vector: "drivine_v2_chunk", chunk_alias: "drivine_v2_chunk", own_vec: "drivine_v2_own", own_alias: "drivine_v2_own"}
+      warnings: []
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \"COSINE\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"COSINE\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \"EUCLIDEAN\"} -> 3, EUCLIDEAN"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"EUCLIDEAN\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "EUCLIDEAN"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "similarity: details {\"dimensions\": 3} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": null} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": null}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \"\"} -> left out, warned of ''"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by '', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \" \"} -> left out, warned of ' '"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \" \"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by ' ', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \"cosine\"} -> left out, warned of 'cosine'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"cosine\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by 'cosine', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \" COSINE\"} -> left out, warned of ' COSINE'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \" COSINE\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by ' COSINE', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": \"DOT\"} -> left out, warned of 'DOT'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": \"DOT\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by 'DOT', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": 1} -> left out, warned of '1'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": 1}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by '1', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": true} -> left out, warned of 'true'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": true}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by 'true', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": [\"COSINE\"]} -> left out, warned of '[\"COSINE\"]'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": [\"COSINE\"]}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by '[\"COSINE\"]', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "similarity: details {\"dimensions\": 3, \"similarity\": {\"name\": \"COSINE\"}} -> left out, warned of '{\"name\":\"COSINE\"}'"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"similarity\": {\"name\": \"COSINE\"}}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings:
+        - "The vector index cell_vec of graph '{graph}' measures by '{\"name\":\"COSINE\"}', which isn't a similarity Drivine knows, so it isn't searched."
+    - name: "dimensions: details {\"dimensions\": 3} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 1} -> 1, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 1}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 1, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 3.0} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3.0}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 3e0} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3e0}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 3E0} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3E0}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 3.0E+000} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3.0E+000}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 30E-1} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 30E-1}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 2147483647} -> 2147483647, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 2147483647}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 2147483647, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"3\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"3\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \" 3 \"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \" 3 \"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"3.0\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"3.0\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 1e2} -> 100, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 1e2}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 100, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"1e2\"} -> 100, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"1e2\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 100, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"+3\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"+3\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \".5e1\"} -> 5, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \".5e1\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 5, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"3.\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"3.\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 1.5} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 1.5}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 3.5} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3.5}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 3.0000000000000000001} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3.0000000000000000001}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"3.0000000000000000001\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"3.0000000000000000001\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 2147483647.0000000001} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 2147483647.0000000001}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 2147483648} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 2147483648}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 1E400} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 1E400}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 1e1000000} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 1e1000000}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": 0} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 0}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": -3} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": -3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"1.5\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"1.5\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"3.5\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"3.5\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"three\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"three\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"0x10\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"0x10\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"3 3\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"3 3\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"\\u0663\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"\\u0663\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"-3\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"-3\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"0\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"0\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": \"\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": \"\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": true} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": true}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": false} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": false}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": null} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": null}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": [3]} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": [3]}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"dimensions\": {\"n\": 3}} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": {\"n\": 3}}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "dimensions: details {\"similarity\": \"COSINE\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"similarity\": \"COSINE\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "aliases: details {\"dimensions\": 3, \"aliases\": [\"a\", \" \", \"\", \"\\t\\n\", 1, null, true, [\"b\"], {\"c\": \"d\"}, \"e\"]} -> 3, COSINE, aliases ['a', 'e']"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"a\", \" \", \"\", \"\\t\\n\", 1, null, true, [\"b\"], {\"c\": \"d\"}, \"e\"]}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "a", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "e", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "aliases: details {\"dimensions\": 3, \"aliases\": {\"x\": \"a\"}} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": {\"x\": \"a\"}}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "aliases: details {\"dimensions\": 3, \"aliases\": \"a\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": \"a\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "aliases: details {\"dimensions\": 3, \"aliases\": null} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": null}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "aliases: details {\"dimensions\": 3, \"aliases\": \"[\\\"a\\\"]\"} -> 3, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": \"[\\\"a\\\"]\"}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 3, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details not json -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "not json"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details  -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: ""}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details NULL -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: null}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details null -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "null"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details 3 -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "3"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details [{\"dimensions\": 3}] -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "[{\"dimensions\": 3}]"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details {\"dimensions\": 3} and more -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3} and more"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "details: details {\"dimensions\": 3, \"dimensions\": 4} -> 4, COSINE"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"dimensions\": 4}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "cell_vec", label: "Cell", property: "embedding", dimensions: 4, similarity: "COSINE"}
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: [\"a\", \"b\"] -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[\"a\", \"b\"]", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: [] -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[]", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: [1] -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[1]", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: [null] -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "[null]", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: \"embedding\" -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "\"embedding\"", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: embedding -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "embedding", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: {\"p\": \"embedding\"} -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: "{\"p\": \"embedding\"}", details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
+    - name: "properties: NULL -> left out"
+      rows:
+        - {name: "cell_vec", label: "Cell", properties: null, details: "{\"dimensions\": 3}"}
+        - {name: "other_vec", label: "Other", properties: "[\"embedding\"]", details: "{\"dimensions\": 3, \"aliases\": [\"cell_vec\"]}"}
+      vectorIndexes:
+        - {name: "other_vec", label: "Other", property: "embedding", dimensions: 3, similarity: "COSINE"}
+      vectorTables: {}
+      warnings: []
 errors:
   - name: "Neo4j 2026: a refusal with a uniqueness violation beneath it (22N79)"
     causes:
