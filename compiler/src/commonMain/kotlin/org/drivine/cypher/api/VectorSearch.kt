@@ -22,6 +22,7 @@ import org.drivine.cypher.store.ddl.CypherNames
 import org.drivine.cypher.store.ddl.OracleDdl
 import org.drivine.cypher.store.ddl.PostgresDdl
 import org.drivine.cypher.store.ddl.SqliteDdl
+import org.drivine.schema.SchemaItemKind
 import org.drivine.schema.SimilarityFunction
 
 /**
@@ -262,6 +263,45 @@ object VectorSearch {
         } catch (e: IllegalArgumentException) {
             Refusal(e.message ?: e.toString())
         }
+    }
+
+    /**
+     * The statement that reads what [graph]'s catalog records of the vector index on [label]'s [property], on Postgres, Oracle
+     * and SQLite: one row, `table` and `dimensions`, which the library gives as they are as [VectorRequest.index]
+     * ([VectorIndex.table], [VectorIndex.dimensions]), and no row where none is recorded, when the library gives no index.
+     * [label] is the one the index is on, [VectorRequest.partitionLabel] or the root's first, and [property] the user's name
+     * of the embedding's property, as the record holds it, not the key a node's `props` hold it at ([ValueLayout.escape]).
+     *
+     * - On SQLite, `table` is the side table the record names where every object the index's create makes is there, as an
+     *   ensure's listing asks ([SqliteDdl.everyObjectMade]), and null where any is gone, or the record, of form 2, names none:
+     *   the search then measures each node's JSON, as a side table whose trigger was dropped by hand is behind the nodes, and
+     *   one whose table or queue was dropped can't be read (liberation-data/drivine-cypher-spec#987, #989). `dimensions` is
+     *   the record's either way.
+     * - On Postgres, a row only where the index the record names is there (`to_regclass`), as a full-text index's lookup
+     *   asks ([FullTextSearch.lookup]); on Oracle, only where its side table is, which a search through the index reads, as
+     *   the store's listing asks. `table` is null on both: the search names the index's objects itself.
+     *
+     * Null on a graph engine, which keeps no such record: the library gives the index's name ([VectorIndex.name]) as its
+     * schema names it.
+     */
+    fun lookup(store: SearchStore, graph: GraphOptions, label: String, property: String): CatalogLookup? {
+        if (store.graphEngine) return null
+        val scope = SearchParameters(PREFIX)
+        val key = "kind = ${scope.bound(SchemaItemKind.VECTOR_INDEX.name)} AND label = ${scope.bound(label)} AND properties = ${scope.bound(FullTextSearch.json(listOf(property)))}"
+        val sql = when (store) {
+            SearchStore.POSTGRES ->
+                "SELECT CAST(NULL AS text) AS \"table\", CAST(details ->> 'dimensions' AS integer) AS \"dimensions\" FROM ${PostgresDdl(graph.name).catalog} " +
+                    "WHERE $key AND object_name IS NOT NULL AND to_regclass(object_name) IS NOT NULL"
+            SearchStore.ORACLE ->
+                "SELECT CAST(NULL AS VARCHAR2(128)) AS \"table\", JSON_VALUE(details, '\$.dimensions' RETURNING NUMBER) AS \"dimensions\" FROM ${OracleDdl(graph.name).catalog} c " +
+                    "WHERE $key AND object_name IS NOT NULL AND EXISTS (SELECT 1 FROM user_tables t WHERE t.table_name = UPPER(c.object_name))"
+            else -> {
+                val ddl = SqliteDdl(graph.name)
+                "SELECT CASE WHEN object_name IS NOT NULL AND ${ddl.everyObjectMade(SchemaItemKind.VECTOR_INDEX)} THEN object_name END AS \"table\", " +
+                    "json_extract(details, '\$.dimensions') AS \"dimensions\" FROM ${ddl.catalog} c WHERE $key"
+            }
+        }
+        return CatalogLookup(sql, scope.bindings())
     }
 
     /**

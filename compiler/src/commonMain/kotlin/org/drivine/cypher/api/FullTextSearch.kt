@@ -130,7 +130,8 @@ data class SearchPlan(
 /**
  * The statement that finds what a library's catalog records of a full-text index: on Postgres a row where its trigram index is
  * made ([SearchIndex.trigram]), on Oracle the side table of its Oracle Text index, the row's `object_name`
- * ([SearchIndex.oracleText]), and no row where none is made.
+ * ([SearchIndex.oracleText]), and no row where none is made ([FullTextSearch.lookup]); or of a vector index, what the library gives
+ * as [VectorRequest.index] ([VectorSearch.lookup]).
  */
 @DrivineInternalApi
 data class CatalogLookup(val sql: String, val parameters: Map<String, Any?>)
@@ -232,8 +233,8 @@ object FullTextSearch {
     /** How many times as many hits a search whose hits are filtered after the index asks it for. */
     const val FILTERED_OVER_FETCH: Int = 10
 
-    /** The properties of an item as the catalog's key holds them: drivine4j's `SqlGraph.json`. */
-    private fun json(values: List<String>): String = values.joinToString(",", "[", "]") { "\"${it.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+    /** The properties of an item as the catalog's key holds them: drivine4j's `SqlGraph.json`. [VectorSearch.lookup]'s too. */
+    internal fun json(values: List<String>): String = values.joinToString(",", "[", "]") { "\"${it.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
 
     // ----- The SQL stores: drivine4j's PostgresSelect, OracleSelect and SqliteSelect `matching` -----
 

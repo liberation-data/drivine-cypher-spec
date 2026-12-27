@@ -42,7 +42,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * `{"error": "<message>"}` where the request is no request.
  *
  * A request with `search` or `searchIndex` in place of `cypher` is a full-text search, answered by [FullTextSearch]: see
- * [SearchJson]. One with `vector` is a vector search, answered by [VectorSearch]: see [VectorJson]. One with `read`,
+ * [SearchJson]. One with `vector` or `vectorIndex` is a vector search, answered by [VectorSearch]: see [VectorJson]. One with `read`,
  * `temporalKey`, `layout`, `expand`, `write` or `rewrite` asks the store layout's questions: a column's value read, a temporal value's sort key, a
  * graph's layout judged, a statement of `store.yaml` with its generated functions written out, a value as the layout holds it, a
  * layout-1 row as layout 2 holds it; see [LayoutJson]. One with `fragment` asks for a part of a statement a library writes itself, a
@@ -101,14 +101,14 @@ object CompileJson {
             return error(e.message ?: e.toString())
         }
         // A full-text search, asked of the same entry: a request with "search" or "searchIndex" in place of "cypher", and a
-        // vector search, with "vector". A request asks one thing: one that gives two would have the other read past as though
+        // vector search, with "vector" or "vectorIndex". A request asks one thing: one that gives two would have the other read past as though
         // it were not there.
-        val kinds = listOf("cypher", "search", "searchIndex", "vector", "settings", "fragment") + LayoutJson.KINDS + StoreJson.KIND + SchemaPlanJson.KIND + IdSqlJson.KIND + MigrateJson.KIND + RepairJson.KIND + BulkJson.KIND
+        val kinds = listOf("cypher", "search", "searchIndex", "vector", "vectorIndex", "settings", "fragment") + LayoutJson.KINDS + StoreJson.KIND + SchemaPlanJson.KIND + IdSqlJson.KIND + MigrateJson.KIND + RepairJson.KIND + BulkJson.KIND
         if (kinds.count { tree.has(it) } > 1) {
             return error("A request gives one of ${kinds.dropLast(1).joinToString()} and ${kinds.last()}.")
         }
         if (tree.has("search") || tree.has("searchIndex")) return SearchJson.answer(tree)
-        if (tree.has("vector")) return VectorJson.answer(tree)
+        if (tree.has("vector") || tree.has("vectorIndex")) return VectorJson.answer(tree)
         // The store layout's questions, asked of the same entry: see LayoutJson.
         if (LayoutJson.KINDS.any { tree.has(it) }) return LayoutJson.answer(tree)
         // A store's own statements, its DDL, stamp and marker: see StoreJson.

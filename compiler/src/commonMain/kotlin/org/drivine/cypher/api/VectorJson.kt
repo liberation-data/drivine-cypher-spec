@@ -9,7 +9,8 @@ import org.drivine.schema.SimilarityFunction
 
 /**
  * A vector search asked of [CompileJson.compile], the one entry the wasm build exports as `compile` and the shared library as
- * `drivine_compile`: a request with `vector` in place of `cypher` is planned by [VectorSearch.plan].
+ * `drivine_compile`: a request with `vector` in place of `cypher` is planned by [VectorSearch.plan], and one with `vectorIndex` is
+ * given the catalog lookup [VectorSearch.lookup] writes.
  *
  * ```json
  * {"store": "postgres", "graph": {"name": "g"},
@@ -32,6 +33,12 @@ import org.drivine.schema.SimilarityFunction
  * `{"error": …}` where the request is no request. `vector` is the parameter the library binds its query vector as, null among
  * ids; `labelCheck` is null but on a graph engine's nearest search of a root the index's label alone doesn't make. The
  * `parameters` are tagged as a compiled statement's are.
+ *
+ * `vectorIndex` is `{"label": …, "property": …}`, the label the index is on and the embedding's property, answered
+ * `{"sql": …, "parameters": {…}}`: a statement whose one row, `table` and `dimensions`, the library gives as the search's
+ * `index`, and that gives no row where no index is recorded, or on Postgres and Oracle where its object is gone; on SQLite
+ * `table` is null where any object the index's create makes is gone. `sql` is null on a graph engine, which keeps no record
+ * of it.
  */
 @OptIn(org.drivine.DrivineInternalApi::class)
 internal object VectorJson {
@@ -40,6 +47,7 @@ internal object VectorJson {
         val written = try {
             val storeId = tree["store"]?.textValue() ?: throw IllegalArgumentException("A request names its store: $STORES.")
             val store = SearchStore.of(storeId) ?: throw IllegalArgumentException("No store $storeId: $STORES.")
+            if (!tree.has("vector")) return lookup(store, graph(tree, store), tree["vectorIndex"] as? ObjectNode ?: throw IllegalArgumentException("A request's vectorIndex is {\"label\": …, \"property\": …}."))
             val vector = tree["vector"] as? ObjectNode ?: throw IllegalArgumentException("A request's vector is a JSON object.")
             plan(store, graph(tree, store), request(store, vector))
         } catch (e: Exception) {
@@ -65,6 +73,17 @@ internal object VectorJson {
                 append('}')
             }.toString()
         }
+
+    private fun lookup(store: SearchStore, graph: GraphOptions, index: ObjectNode): String {
+        val label = text(index, "label") ?: throw IllegalArgumentException("A request's vectorIndex names its label.")
+        val property = text(index, "property") ?: throw IllegalArgumentException("A request's vectorIndex names its property.")
+        val lookup = VectorSearch.lookup(store, graph, label, property)
+        return StringBuilder().apply {
+            append("{\"sql\":"); TypedJson.write(lookup?.sql, this)
+            append(",\"parameters\":"); TypedJson.write(lookup?.parameters ?: emptyMap<String, Any?>(), this, 2)
+            append('}')
+        }.toString()
+    }
 
     private fun request(store: SearchStore, vector: ObjectNode): VectorRequest {
         require(!(vector.has("labels") && vector.has("label"))) { "A request's vector names its labels or its label, not both." }
