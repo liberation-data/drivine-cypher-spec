@@ -1523,7 +1523,7 @@ cases:
         rows: [2]
 
   - name: "Nodes ordered by their identity"
-    description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, orders a value that may be a node or a relationship among values of other kinds as Cypher orders their kinds, a map before a node and a node before a relationship, each by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") and an order by one (refusals.yaml's \"An order by a list or a map that holds a node\"), which a SQL store would order as maps (liberation-data/drivine-cypher-spec#931). Each step compares the order with the nodes' ids, and assumes no id: Neo4j gives a node one it freed, so the ids need not rise in the order a CREATE makes them. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, orders a value that may be a node or a relationship among values of other kinds as Cypher orders their kinds, a map before a node and a node before a relationship, each by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") and an order by one (refusals.yaml's \"An order by a list or a map that holds a node\"), which a SQL store would order as maps (liberation-data/drivine-cypher-spec#931). Each step that orders by identity compares the order with the nodes' ids, and assumes no order of them: Neo4j gives a node an id it freed, so the ids need not rise in the order a CREATE makes them. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (:CyWrite:A {name: 'c'}), (:CyWrite:A {name: 'b'}), (:CyWrite:A {name: 'a'})"
       - only: [neo4j, sql]
@@ -1569,6 +1569,10 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:A) WITH collect(n) AS ns UNWIND ns + [{name: 'z'}, 'a', [1]] AS x WITH x ORDER BY x DESC WITH collect(x) AS xs MATCH (m:A) WITH xs, m ORDER BY id(m) DESC WITH xs, collect(m.name) AS byId RETURN [xs[0], xs[1], xs[5]] AS r, [y IN xs[2..5] | y.name] = byId AS nodes"
         rows: [[["a", [1], {name: "z"}], true]]
+      - note: "On a SQL store a CREATE gives its nodes rising ids, in the order it makes them, so there a store that ordered the nodes by name in the steps above fails them; Neo4j may give a node an id it freed, so the steps above assume no order of the ids."
+        only: [sql]
+        cypher: "MATCH (n:A) WITH n ORDER BY id(n) RETURN collect(n.name) AS r"
+        rows: [["c", "b", "a"]]
 
   - name: "Relationships ordered by their identity"
     description: "As \"Nodes ordered by their identity\", of relationships made in an order their w reverses: ORDER BY r, min() and max() order them by id on each store (liberation-data/drivine-cypher-spec#931), each step comparing the order with their ids. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
