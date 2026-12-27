@@ -3140,7 +3140,7 @@ abstract class SqlCypherCompiler(
          */
         var identifiedParts = false
 
-        /** The places of the statement's columns it gives as compiling untyped gives them though compiled [typed]: see `union`. */
+        /** The places of the statement's columns it gives as compiling untyped gives them though compiled [StatementState.typed]: see `union`. */
         var untagged: Set<Int> = emptySet()
 
         /** The queries given to compile, [query] and [procedure], whose names [hidden] keeps clear of, not yet in [queryTexts]. */
@@ -6349,8 +6349,8 @@ abstract class SqlCypherCompiler(
          * The query a `WITH` or a `RETURN` makes of [select]: its items as columns, grouped where it
          * aggregates, or is `DISTINCT` and orders by an aggregate ([groupsRows]), then ordered, skipped and limited. Rows it does not order, group or keep distinct
          * stay in the order [select] reads them, as a graph engine keeps them. With [ofStatement], it is the statement's own last
-         * `RETURN`, or one of its `UNION`'s, not a subquery's: it names the statement's columns ([returned]), and where the
-         * statement is compiled [typed], gives its nodes and relationships tagged ([output]), and its `result` as the host's
+         * `RETURN`, or one of its `UNION`'s, not a subquery's: it names the statement's columns ([StatementState.returned]), and where the
+         * statement is compiled [StatementState.typed], gives its nodes and relationships tagged ([output]), and its `result` as the host's
          * driver reads it back (`returned(json)`, which Oracle encodes again with `oracleReencodeJson`).
          * Where [keysAfter], a query after may read its items' number keys, which are carried beside them ([keyed]): a final
          * `RETURN`, or a `COUNT { … }`'s or an `EXISTS { … }`'s, whose columns nothing reads, carries none, nor one whose rows a write
@@ -14166,7 +14166,7 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * A value as the statement's last `RETURN` gives it compiled [typed]: a node, a relationship, or a list of them, tagged
+         * A value as the statement's last `RETURN` gives it compiled [StatementState.typed]: a node, a relationship, or a list of them, tagged
          * with its labels or type beside its properties, as [ColumnKind] has it; any other value as [json] gives it. Only
          * there: anywhere before it, a node is still read, compared and indexed as [json] gives it.
          */

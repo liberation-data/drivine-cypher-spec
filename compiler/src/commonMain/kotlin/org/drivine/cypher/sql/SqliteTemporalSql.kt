@@ -34,20 +34,27 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
      * The clock, in UTC, as the statement is compiled, just before it runs: the same for each of its rows and each step
      * of a write, as a statement's clock is in Cypher. SQLite's own `'now'` is the same within one step of a query alone.
      */
-    override val now: String get() = clock
+    override val now: String get() = sqliteStatement.clock
 
     /**
-     * [now] of the statement or fragment being written, read as it starts ([started]): a compiler kept for more than one
-     * statement wrote the moment it was made into each, so `datetime()` gave that moment however long after it ran (#976).
+     * What SQLite's SQL knows of the statement or fragment being written: made anew as each starts ([started]), as
+     * [TemporalSql]'s own is.
      */
-    private var clock = clockNow()
+    private class SqliteStatementState {
+        /**
+         * [now] of the statement, read as it starts: a compiler kept for more than one statement wrote the moment it was
+         * made into each, so `datetime()` gave that moment however long after it ran (#976).
+         */
+        val clock = "'${SqliteTimestamps.write(@OptIn(kotlin.time.ExperimentalTime::class) kotlin.time.Clock.System.now().toLocalDateTime(TimeZone.UTC))}'"
+    }
+
+    /** The statement or fragment being written: see [SqliteStatementState]. */
+    private var sqliteStatement = SqliteStatementState()
 
     override fun started() {
         super.started()
-        clock = clockNow()
+        sqliteStatement = SqliteStatementState()
     }
-
-    private fun clockNow() = "'${SqliteTimestamps.write(@OptIn(kotlin.time.ExperimentalTime::class) kotlin.time.Clock.System.now().toLocalDateTime(TimeZone.UTC))}'"
 
     override fun digits(n: String, width: Int) = "printf('%0${width}d', $n)"
 
