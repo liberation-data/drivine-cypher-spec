@@ -256,9 +256,9 @@ object OracleSql {
     }
 
     /**
-     * The keys [a] and [b], two columns, compared with `+ 0` on one side and again the other way round: how every join of one
-     * node row to another on Oracle compares their keys, the compiler's ([org.drivine.cypher.sql.OracleCypherCompiler.sameKey]
-     * says why) and a vector or full-text search's, joining a candidate back (liberation-data/drivine-cypher-spec#1000).
+     * The keys [a] and [b], two columns, compared with `+ 0` on one side and again the other way round: how the compiler compares
+     * two nodes' keys on Oracle ([org.drivine.cypher.sql.OracleCypherCompiler.sameKey] says why), and how a vector or full-text
+     * search joins a candidate back (liberation-data/drivine-cypher-spec#1000).
      */
     fun sameKey(a: String, b: String): String = "($a = $b + 0 AND $b = $a + 0)"
 
