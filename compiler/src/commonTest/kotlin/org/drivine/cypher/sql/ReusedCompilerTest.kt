@@ -1,7 +1,9 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.CompilerException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -75,6 +77,26 @@ class ReusedCompilerTest {
             assertTrue(fresh.any { "sh1." in it }, "${reused::class.simpleName} binds none: $fresh")
             bound.forEach { reused.compile(it) }
             assertEquals(fresh, bound.map { reused.compile(it).sql }, reused::class.simpleName)
+        }
+    }
+
+    @Test
+    fun eachStoreRefusesAParameterOfAnotherKindByTheValueGivenToEachCompileOfTheSameStatement() {
+        // A text function's text, and a length, refused by the kind of the parameter's value (liberation-data/drivine-cypher-spec#997):
+        // one compile's value decides that compile alone, so a statement compiled for a text and then given an integer is
+        // refused, and compiled again for a text after the refusal as a fresh compiler compiles it.
+        val cases = listOf(
+            Triple("RETURN trim(\$p)", "a" as Any, 7L as Any) to "trim() takes a text, not a number, as in Neo4j.",
+            Triple("RETURN left('abc', \$p)", 1L as Any, "x" as Any) to "left() takes an integer for its length, not a text, as in Neo4j.",
+            Triple("RETURN substring('abc', 0, \$p)", 1.5 as Any, listOf(1L) as Any) to "substring() takes an integer for its length, not a list, as in Neo4j.",
+        )
+        for (store in stores) for ((statement, message) in cases) {
+            val (cypher, taken, refused) = statement
+            val fresh = store().compile(cypher, mapOf("p" to taken)).sql
+            val reused = store()
+            assertEquals(fresh, reused.compile(cypher, mapOf("p" to taken)).sql, "${reused::class.simpleName}: $cypher")
+            assertEquals(message, assertFailsWith<CompilerException> { reused.compile(cypher, mapOf("p" to refused)) }.message, "${reused::class.simpleName}: $cypher")
+            assertEquals(fresh, reused.compile(cypher, mapOf("p" to taken)).sql, "${reused::class.simpleName}: $cypher after its refusal")
         }
     }
 

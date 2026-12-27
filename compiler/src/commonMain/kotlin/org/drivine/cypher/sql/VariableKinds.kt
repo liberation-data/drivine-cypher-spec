@@ -1352,7 +1352,8 @@ internal class VariableKinds(
      * `trim(1)`, `toUpper(true)`, `left([1], 1)`, `trim(${'$'}p)` of a list, a map, an integer or a truth value, as Neo4j refuses
      * each then ("Type mismatch: expected String but was Integer", or of a parameter "Type mismatch for parameter 'p'"), where the
      * SQL stores gave null (#997, measured). `split()`'s separator may be a list, as Neo4j takes a list of texts there. A parameter
-     * given a float, which Neo4j types as any value ([givenType]), and a path or a point, unmeasured, are left to the row.
+     * given a float, which Neo4j types as any value ([givenType]), is left to the row, and a path or a point to the message of
+     * its own ([REFUSED_ELSEWHERE]).
      * `reverse()` of one Neo4j fails only as a row reads it, and so does a function of texts of a value it types as any value,
      * `[n, 'x'][0]` or a `CASE` of a node and a text: the compiler fails those as the row reads a node there.
      */
@@ -1361,10 +1362,7 @@ internal class VariableKinds(
         positions.forEach { position ->
             val argument = function.arguments.getOrNull(position) ?: return@forEach
             val separator = function.name.equals("split", ignoreCase = true) && position == 1
-            val type = planned(argument, scope)?.takeIf { type ->
-                fun taken(of: Type) = of == Type.TEXT || separator && of == Type.LIST || of in REFUSED_ELSEWHERE
-                if (type.type == Type.UNION) type.union.none(::taken) else !taken(type.type)
-            } ?: return@forEach
+            val type = untaken(argument, scope) { it == Type.TEXT || separator && it == Type.LIST } ?: return@forEach
             throw CompilerException("${function.name}() takes ${if (positions.size > 1) "texts" else "a text"}, not ${nounOf(type)}, as in Neo4j.")
         }
     }
@@ -1380,12 +1378,19 @@ internal class VariableKinds(
      */
     private fun counts(function: Expression.Function, scope: Scope) {
         COUNT_ARGUMENTS[function.name.lowercase()]?.forEach { (position, what) ->
-            val type = planned(function.arguments.getOrNull(position) ?: return@forEach, scope)?.takeIf { type ->
-                fun taken(of: Type) = of == Type.NUMBER || of in REFUSED_ELSEWHERE
-                if (type.type == Type.UNION) type.union.none(::taken) else !taken(type.type)
-            } ?: return@forEach
+            val type = untaken(function.arguments.getOrNull(position) ?: return@forEach, scope) { it == Type.NUMBER } ?: return@forEach
             throw CompilerException("${function.name}() takes an integer for its $what, not ${nounOf(type)}, as in Neo4j.")
         }
+    }
+
+    /**
+     * The [Planned] type of [argument] where it is of no type [taken] accepts, nor a union with one among it, as [texts] and
+     * [counts] refuse it; else null, and null for a path or a point, or a union with one, which are refused by a message of
+     * their own ([REFUSED_ELSEWHERE]).
+     */
+    private fun untaken(argument: Expression, scope: Scope, taken: (Type) -> Boolean): Planned? = planned(argument, scope)?.takeIf { type ->
+        fun accepted(of: Type) = taken(of) || of in REFUSED_ELSEWHERE
+        if (type.type == Type.UNION) type.union.none(::accepted) else !accepted(type.type)
     }
 
     /** Whether [type] is a node or a relationship, or a union of only those, as Neo4j types `CASE WHEN c THEN n ELSE r END`. */
