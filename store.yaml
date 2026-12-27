@@ -4869,10 +4869,11 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "dccf8837e18e72d4e414074c4269e5ea79ea848b6d8ce7796ea2a40c5f34687b"
+        digest: "a6495f3a30461a648954098c63874b89a3d4529d02febc316bb7c1740cef1ff1"
         create:
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_q (nid INTEGER PRIMARY KEY)"
+          - "DELETE FROM drivine_v2_Chunkembedding_7e60bd64 WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_v2_Chunkembedding_7e60bd64_i', 'drivine_v2_Chunkembedding_7e60bd64_d', 'drivine_v2_Chunkembedding_7e60bd64_u')) < 3"
           - "INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = c.nid)"
           - |-
             CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
@@ -4903,6 +4904,7 @@ cases:
         inPlace:
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_q (nid INTEGER PRIMARY KEY)"
+          - "DELETE FROM drivine_v2_Chunkembedding_7e60bd64 WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_v2_Chunkembedding_7e60bd64_i', 'drivine_v2_Chunkembedding_7e60bd64_d', 'drivine_v2_Chunkembedding_7e60bd64_u')) < 3"
           - "INSERT OR IGNORE INTO drivine_v2_Chunkembedding_7e60bd64_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkembedding_7e60bd64 WHERE nid = c.nid)"
           - |-
             CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkembedding_7e60bd64_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
@@ -5062,10 +5064,11 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "5fa125b533f685e3d893099b10e43fd196bebf903fdc47a5e30b7a873649dd91"
+        digest: "a26a458400d5c4f1c2579285da2a6c179114152d5c14d587dc66a7c045f924ef"
         create:
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_q (nid INTEGER PRIMARY KEY)"
+          - "DELETE FROM drivine_v2_Chunkvec_f0370b61 WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_v2_Chunkvec_f0370b61_i', 'drivine_v2_Chunkvec_f0370b61_d', 'drivine_v2_Chunkvec_f0370b61_u')) < 3"
           - "INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = c.nid)"
           - |-
             CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
@@ -5096,6 +5099,7 @@ cases:
         inPlace:
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_q (nid INTEGER PRIMARY KEY)"
+          - "DELETE FROM drivine_v2_Chunkvec_f0370b61 WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_v2_Chunkvec_f0370b61_i', 'drivine_v2_Chunkvec_f0370b61_d', 'drivine_v2_Chunkvec_f0370b61_u')) < 3"
           - "INSERT OR IGNORE INTO drivine_v2_Chunkvec_f0370b61_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunkvec_f0370b61 WHERE nid = c.nid)"
           - |-
             CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunkvec_f0370b61_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
@@ -5262,10 +5266,11 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "14a1799a645ea315499fc1cd7d9748ef9eb20d3016b669109fdfbf23d928defe"
+        digest: "d17a7704d1db78a7e3057fb165f68e666acc3b076bff2bf3f5e0cb4f28ded803"
         create:
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_q (nid INTEGER PRIMARY KEY)"
+          - "DELETE FROM drivine_v2_Chunktuned_be8d03f9 WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_v2_Chunktuned_be8d03f9_i', 'drivine_v2_Chunktuned_be8d03f9_d', 'drivine_v2_Chunktuned_be8d03f9_u')) < 3"
           - "INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = c.nid)"
           - |-
             CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
@@ -5296,6 +5301,7 @@ cases:
         inPlace:
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9 (nid INTEGER PRIMARY KEY REFERENCES drivine_node (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)"
           - "CREATE TABLE IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_q (nid INTEGER PRIMARY KEY)"
+          - "DELETE FROM drivine_v2_Chunktuned_be8d03f9 WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_v2_Chunktuned_be8d03f9_i', 'drivine_v2_Chunktuned_be8d03f9_d', 'drivine_v2_Chunktuned_be8d03f9_u')) < 3"
           - "INSERT OR IGNORE INTO drivine_v2_Chunktuned_be8d03f9_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '\"Chunk\"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_v2_Chunktuned_be8d03f9 WHERE nid = c.nid)"
           - |-
             CREATE TRIGGER IF NOT EXISTS drivine_v2_Chunktuned_be8d03f9_i AFTER INSERT ON drivine_node WHEN instr(new.labels, '"Chunk"') > 0 BEGIN
@@ -5474,7 +5480,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
+        digest: "be0f06355eaa55d0497ab130729181591443cd9ea3155e172225025f2bf55070"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5484,6 +5490,8 @@ cases:
               CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
           - |-
               CREATE TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_q (nid INTEGER PRIMARY KEY)
+          - |-
+              INSERT INTO drivine_t2_Doctitlebody_f4762232 (drivine_t2_Doctitlebody_f4762232) SELECT 'delete-all' WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_t2_Doctitlebody_f4762232_i', 'drivine_t2_Doctitlebody_f4762232_d', 'drivine_t2_Doctitlebody_f4762232_u')) < 3
           - |-
               INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = c.nid)
           - |-
@@ -5688,7 +5696,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
+        digest: "be0f06355eaa55d0497ab130729181591443cd9ea3155e172225025f2bf55070"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5698,6 +5706,8 @@ cases:
               CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
           - |-
               CREATE TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232_q (nid INTEGER PRIMARY KEY)
+          - |-
+              INSERT INTO drivine_t2_Doctitlebody_f4762232 (drivine_t2_Doctitlebody_f4762232) SELECT 'delete-all' WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_t2_Doctitlebody_f4762232_i', 'drivine_t2_Doctitlebody_f4762232_d', 'drivine_t2_Doctitlebody_f4762232_u')) < 3
           - |-
               INSERT OR IGNORE INTO drivine_t2_Doctitlebody_f4762232_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid = c.nid)
           - |-
@@ -5905,7 +5915,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "003b9ac536e27afb6bbfe417449c3e864512027bd4602f1d6da382ba1b7a7123"
+        digest: "4fe254bdd8682240471850432c34647526330fe390ecb7a65ab0f64d8aeb7957"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5915,6 +5925,8 @@ cases:
               CREATE TABLE IF NOT EXISTS drivine_ft_stats (object_name TEXT PRIMARY KEY, n INTEGER NOT NULL, total_len INTEGER NOT NULL)
           - |-
               CREATE TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70_q (nid INTEGER PRIMARY KEY)
+          - |-
+              INSERT INTO drivine_t2_Doctitle_e86cfd70 (drivine_t2_Doctitle_e86cfd70) SELECT 'delete-all' WHERE (SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN ('drivine_t2_Doctitle_e86cfd70_i', 'drivine_t2_Doctitle_e86cfd70_d', 'drivine_t2_Doctitle_e86cfd70_u')) < 3
           - |-
               INSERT OR IGNORE INTO drivine_t2_Doctitle_e86cfd70_q (nid) SELECT c.nid FROM drivine_node c WHERE instr(c.labels, '"Doc"') > 0 AND NOT EXISTS (SELECT 1 FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid = c.nid)
           - |-

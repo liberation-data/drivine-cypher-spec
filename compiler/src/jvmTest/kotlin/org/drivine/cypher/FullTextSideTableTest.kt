@@ -164,12 +164,26 @@ class FullTextSideTableTest {
                 store.sql("DROP TABLE $name")
             }
             assertFalse(listed(), "$what with $name dropped by hand is not listed, so an ensure makes it again")
+            // Written while a trigger is gone, as writes then go on: the side table falls behind them, and made again it is
+            // emptied and derived anew, not left holding the rows of the nodes changed meanwhile (#989).
+            if (type == "trigger") {
+                store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'epsilon', '$.e', json('[0.5, 0.5]')) WHERE props ->> '$.id' = 'a'")
+                store.sql("DELETE FROM $nodes WHERE props ->> '$.id' = 'b'")
+            }
             make()
             assertTrue(listed(), "$what made again after $name was dropped")
             store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'gamma') WHERE props ->> '$.id' = 'a'")
             store.sql("DELETE FROM $nodes WHERE props ->> '$.id' = 'b'")
             store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"id\": \"c\", \"body\": \"delta\"}')")
             if (what == "full text") assertIndexed(store, "$name dropped by hand and the index made again")
+            if (what == "vector") {
+                SqliteSql.vectorCatchUp(nodes, vectorSide, "Doc", "e", 2).forEach { store.sql(it) }
+                assertEquals(
+                    store.sql("SELECT c.nid, hex(${SqliteFunctions.VECTOR_PACK}(c.props -> '$.\"e\"', 2)) FROM $nodes c WHERE ${SqliteSql.holdsLabel("c.labels", "Doc")} AND c.props -> '$.\"e\"' IS NOT NULL ORDER BY c.nid"),
+                    store.sql("SELECT nid, hex(embedding) FROM $vectorSide ORDER BY nid"),
+                    "the vector side table after $name was dropped by hand and the index made again, against every node packed anew",
+                )
+            }
         }
     }
 

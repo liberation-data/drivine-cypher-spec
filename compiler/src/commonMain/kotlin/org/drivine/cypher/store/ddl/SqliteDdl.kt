@@ -256,6 +256,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         return listOf(
             "CREATE TABLE IF NOT EXISTS $side (nid INTEGER PRIMARY KEY REFERENCES $nodes (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)",
             "CREATE TABLE IF NOT EXISTS $queue (nid INTEGER PRIMARY KEY)",
+            "DELETE FROM $side WHERE ${triggersMissing(side)}",
             "INSERT OR IGNORE INTO $queue (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} AND NOT EXISTS (SELECT 1 FROM $side WHERE nid = c.nid)",
             """
                 CREATE TRIGGER IF NOT EXISTS ${side}_i AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
@@ -303,8 +304,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      *   ([SqliteSql.fullTextCatchUp]).
      * Every node of the label the side table doesn't hold is queued, and the queue caught up, and the statistics are counted
      * again: so an ensure that makes the index again over what an earlier one left, its side table dropped by hand or a
-     * trigger, leaves it whole, as one made anew, but for a row of a node changed or deleted while its `_u` or `_d` trigger
-     * was gone, which is not written again.
+     * trigger, leaves it whole, as one made anew: where any of its triggers was gone, the side table is emptied first
+     * ([triggersMissing]), so the rows of nodes written meanwhile are written again too.
      */
     private fun fullText(spec: FullTextIndexSpec, side: String): List<String> {
         val dirty = SqliteSql.fullTextQueue(side)
@@ -317,6 +318,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             "CREATE VIRTUAL TABLE IF NOT EXISTS ${side}_v USING fts5vocab($side, 'instance')",
             fullTextStatsTable,
             "CREATE TABLE IF NOT EXISTS $dirty (nid INTEGER PRIMARY KEY)",
+            "INSERT INTO $side ($side) SELECT 'delete-all' WHERE ${triggersMissing(side)}",
             "INSERT OR IGNORE INTO $dirty (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} " +
                 "AND NOT EXISTS (SELECT 1 FROM $side WHERE rowid = c.nid)",
             "INSERT INTO $fullTextStats (object_name, n, total_len) SELECT ${literal(side)}, COUNT(*), COALESCE(SUM(${length("c")}), 0) " +
@@ -402,6 +404,15 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * [fullTextStats], so an ensure makes again an index one of whose objects was dropped by hand, as it would leave writes
      * failing or the side table behind the nodes written after (liberation-data/drivine-cypher-spec#989).
      */
+    /**
+     * Whether any of the triggers that keep the side table [side] in step with the nodes is gone: then rows of nodes
+     * written while it was have gone stale, and the create empties the table, so every node of the label is queued and
+     * derived again, as a table made anew (liberation-data/drivine-cypher-spec#989). An index whose triggers are all
+     * there, and one made the first time, are left as they are: what is stored is the same, so this is no new form.
+     */
+    private fun triggersMissing(side: String): String =
+        "(SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (${listOf("_i", "_d", "_u").joinToString { literal(side + it) }})) < 3"
+
     private fun present(objectType: String, parts: List<String>): String =
         if (parts.isEmpty()) "EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name)"
         else "(SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, ${parts.joinToString()})) = ${parts.size + 1}"
