@@ -1792,6 +1792,7 @@ tables:
                       make('DROP INDEX IF EXISTS "' || it.index_name || '"');
                   END LOOP;
                   EXECUTE IMMEDIATE 'DELETE FROM drivine_schema WHERE kind IN (''RANGE'', ''UNIQUE'') AND REGEXP_LIKE(object_name, ''^DRIVINE_[RU]_[0-9A-F]{12}$'', ''c'')';
+                  COMMIT;
               END;
   sqlite:
     ddl:

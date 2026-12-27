@@ -264,7 +264,8 @@ class OracleDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * said of it, read from `user_errors` (liberation-data/drivine#818).
      *
      * Last, each index of the node table Drivine for TypeScript 3.0 to 3.2 made ([typeScriptEarlier]) is dropped, and the
-     * catalog's `RANGE` and `UNIQUE` records naming one are deleted: nothing on a store that has none.
+     * catalog's `RANGE` and `UNIQUE` records naming one are deleted: nothing on a store that has none. The delete is
+     * committed, as a write of rows isn't as it runs and a driver may not auto-commit the block.
      */
     val ensuring: String by lazy { """
         DECLARE
@@ -351,6 +352,7 @@ ${made.entries.joinToString("\n") { (function, making) ->
                 make('DROP INDEX IF EXISTS "' || it.index_name || '"');
             END LOOP;
             EXECUTE IMMEDIATE ${OracleSql.literal("DELETE FROM $catalog WHERE kind IN ('RANGE', 'UNIQUE') AND REGEXP_LIKE(object_name, '$typeScriptEarlier', 'c')")};
+            COMMIT;
         END;
     """.trimIndent() }
 

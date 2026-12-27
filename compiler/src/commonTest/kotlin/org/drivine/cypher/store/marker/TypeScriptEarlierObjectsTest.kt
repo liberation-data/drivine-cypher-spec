@@ -93,7 +93,11 @@ class TypeScriptEarlierObjectsTest {
                 make('DROP INDEX IF EXISTS "' || it.index_name || '"');
             END LOOP;
             EXECUTE IMMEDIATE 'DELETE FROM drivine_schema WHERE kind IN (''RANGE'', ''UNIQUE'') AND REGEXP_LIKE(object_name, ''$pattern'', ''c'')';
+            COMMIT;
         """.trimIndent().lines().map { it.trim() } + "END;"
+        // Committed in the block, as a write of rows, unlike DDL, isn't committed as it runs: a driver that doesn't
+        // auto-commit a block (node-oracledb's and python-oracledb's default) would otherwise leave its rows locked, holding
+        // up another session's ensure on them, until the connection's next commit or rollback, which would undo it.
         // Last in the block, line by line, whatever the block's indent.
         assertEquals(drop, oracle.ensuring.lines().map { it.trim() }.takeLast(drop.size), oracle.ensuring.takeLast(800))
         // Once each: not inside the block that makes a new store, which a migrated one skips.
