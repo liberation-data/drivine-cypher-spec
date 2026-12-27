@@ -11712,7 +11712,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(
                         sharedSum(a, b) { (x, y) ->
                             val given = (givenLeft ?: MadeText.takeIf { textLeft }) to (givenRight ?: MadeText.takeIf { textRight })
-                            temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> rangedIn(binary) { (if (lists) listSum(p, q) else null) ?: add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right), ranged) } } }
+                            entitySummed(left, right, x, y, temporalRefused(binary, left, right, x, y, truthsRead.zip(besideRead) { a, b -> a || b }, besideRead) { addTagged(x, left, y, right, textLeft, textRight) { p, q -> rangedIn(binary) { (if (lists) listSum(p, q) else null) ?: add(p, q, given, truths, maps, integerMade(binary.left) && integerMade(binary.right), ranged) } } })
                         }.let { sum -> sumTested(binary, left, right, a, b, scope, sum) },
                         items = itemsOf(left)?.takeIf { it == itemsOf(right) }, anyTyped = itemAnyTyped(left) || itemAnyTyped(right), itemItems = itemItemsOf(left)?.takeIf { it == itemItemsOf(right) },
                         temporals = hasTemporals(left) || hasTemporals(right),
@@ -11786,8 +11786,13 @@ abstract class SqlCypherCompiler(
                         val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_MISREAD, text(x)))} " } ?: ""
                         "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(COMPUTED_BACKREFERENCE, text(x)))} $construct$misread" + "ELSE $x END"
                     }
-                    // Its own: toString()'s check of a name matches a pattern of its own after it (#977).
-                    Value.Bool(matchedText(a, pattern)).also { patternGiven = null }
+                    // Its own: toString()'s check of a name matches a pattern of its own after it (#977). A pattern that is a node or a
+                    // relationship as the row reads it fails, as in Neo4j; a text matched that is one is null there, as here (#932).
+                    Value.Bool(matchedText(a, pattern).let { matched ->
+                        if (!mayBeToken(right)) matched else shared(b) { (p) ->
+                            "(CASE WHEN ${isEntityToken(p)} THEN ${failureOf("=~ takes a text, not a", entityNounOf(p), p)} WHEN $matched THEN 1 WHEN NOT ($matched) THEN 0 END) = 1"
+                        }
+                    }).also { patternGiven = null }
                 }
                 Operator.ENDS_WITH -> Value.Bool(searchedTexts(a, b) { texts -> shared(*texts.toTypedArray()) { (x, y) -> endsWith(x, y) } })
                 Operator.CONTAINS -> Value.Bool(searchedTexts(a, b) { (x, y) -> containsText(x, y) })
@@ -13007,21 +13012,21 @@ abstract class SqlCypherCompiler(
                 "split" -> {
                     if (arguments.size != 2) throw CompilerException("split() takes a text and a separator.")
                     // An empty text is one empty text, as in Cypher; split by an empty separator, it isn't (#416).
-                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
-                        whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }, list = true, texts = true)
+                    entityTexted(function, arguments, Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
+                        whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }, list = true, texts = true))
                 }
                 // Of a list of nodes or relationships, a list of them, so each keeps its identity; of one that holds their tokens, it holds them.
                 "reverse" -> (one() as? Value.Entities)?.let { list ->
                     val e = alias("e")
                     Value.Entities(shared(list.ids) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elements(x, e)}) END" }, list.relationships, flat = list.flat)
-                } ?: Value.Json(shared(comparable(json(one()))) { (x) ->
+                } ?: entityTexted(function, arguments, Value.Json(shared(comparable(json(one()))) { (x) ->
                     val e = alias("e")
                     val reversed = "(SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)})"
                     // A list the statement knows is one, where the store writes it alone: see [knownListsAlone].
                     if (knownListsAlone && isList(one())) "CASE WHEN ${reversedKind(x)} = 'array' THEN $reversed END"
                     else "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} WHEN 'array' THEN $reversed END"
                 }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
-                    temporals = holdsTemporals(one()), held = (one() as? Value.Json)?.held)
+                    temporals = holdsTemporals(one()), held = (one() as? Value.Json)?.held))
                 "tail" -> (one() as? Value.Entities)?.let { list ->
                     val e = alias("e")
                     Value.Entities(shared(list.ids) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), itemNo(e)), ordered = true))} FROM ${elements(x, e)} WHERE ${itemNo(e)} > 1) END" }, list.relationships, flat = list.flat)
@@ -13092,13 +13097,13 @@ abstract class SqlCypherCompiler(
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
                     else throw CompilerException("${function.name}() takes no argument.")
                 "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
-                "ltrim", "rtrim" -> Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true)
+                "ltrim", "rtrim" -> entityTexted(function, arguments, Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true))
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid())) else throw CompilerException("randomUUID() takes no argument.")
                 "rand" -> if (arguments.isEmpty()) Value.Json(scalar(random())) else throw CompilerException("rand() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
                 "substring" -> {
                     if (arguments.size !in 2..3) throw CompilerException("substring() takes a text, a start and a length.")
-                    Value.Json(madeText(comparable(json(arguments[0])), counts = { length ->
+                    entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { length ->
                         listOfNotNull(countOf(function, 1, "start", arguments, length), if (arguments.size == 3) countOf(function, 2, "length", arguments, length) else null)
                     }) { read ->
                         scalar(shared(read.single()) { (text) ->
@@ -13107,16 +13112,16 @@ abstract class SqlCypherCompiler(
                             val position = shared(start) { (s) -> "CASE WHEN $s < $MAX_COUNT THEN $s + 1 ELSE $s END" }
                             substr(text, position, if (arguments.size == 3) countOf(function, 2, "length", arguments, text) else null)
                         })
-                    }, text = true)
+                    }, text = true))
                 }
                 "left", "right" -> {
                     if (arguments.size != 2) throw CompilerException("${function.name}() takes a text and a length.")
-                    Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it)) }) { read ->
+                    entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it)) }) { read ->
                         scalar(shared(read.single()) { (text) ->
                             val count = countOf(function, 1, "length", arguments, text)
                             if (name == "left") substr(text, "1", count) else rightText(text, count)
                         })
-                    }, text = true)
+                    }, text = true))
                 }
                 "replace" -> {
                     if (arguments.size != 3) throw CompilerException("replace() takes a text, what to replace, and what with.")
@@ -13124,10 +13129,10 @@ abstract class SqlCypherCompiler(
                     val (searchBytes, replacementBytes) = function.arguments.drop(1).map { (given(it) as? String)?.let(org.drivine.cypher.text.JavaText::utf8)?.size }
                     // The empty text given is not read where [spaced] is all that is written.
                     if (searchBytes == 0) function.arguments[1].let { (it as? Expression.Property)?.subject ?: it }.let { if (it is Expression.Parameter) parameters.mayLeaveUnread(it.name) }
-                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true,
+                    entityTexted(function, arguments, Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true,
                         whereSecondEmpty = { texts: List<String> -> spaced(texts[0], texts[2]) }.takeUnless { (searchBytes ?: 0) > 0 }) { (text, search, replacement) ->
                         replaced(text, search, replacement, searchBytes, replacementBytes)
-                    }, text = true)
+                    }, text = true))
                 }
                 "date", "localtime", "time", "localdatetime", "datetime", "duration" -> temporal(Temporal.ofFunction(name)!!, function, arguments, scope)
                 "timestamp" -> if (arguments.isEmpty()) Value.Json(scalar(temporals.field(temporals.now(Temporal.DATE_TIME), Temporal.DATE_TIME, "epochMillis")!!.sql))
@@ -13283,14 +13288,14 @@ abstract class SqlCypherCompiler(
                         .let { read -> (one() as? Value.Relationship)?.takeIf { name == "keys" && it.deletable }?.let { readOfDeleted(it, read) } ?: read }
                     // abs() of a value only the row tells is no number fails a statement that writes, as in Neo4j (drivine-cypher-spec#607).
                     if (name == "abs") return numericTested(function, arguments, scope, Value.Json(result))
-                    Value.Json(
+                    entityTexted(function, arguments, Value.Json(
                         result,
                         temporal = if (taken) itemsOf(one()) else null, anyTyped = taken && (itemAnyTyped(one()) || itemEntriesOf(one()) != null),
                         items = if (taken) itemItemsOf(one()) else null, entries = if (taken) itemEntriesOf(one()) else null,
                         held = if (entitiesTaken) Value.Held.TOKEN else if (taken) (one() as? Value.Json)?.held?.items else null,
                         list = taken && holdsLists(one()), temporals = taken && itemTemporalsOf(one()),
                         text = if (taken) holdsTexts(one()) else name in TEXT_FUNCTIONS, jsonNull = taken && !isFlat(one()),
-                    )
+                    ))
                 }
             }
         }
@@ -13318,6 +13323,55 @@ abstract class SqlCypherCompiler(
             }
             throw CompilerException("${function.name}() takes ${CONVERTED_KINDS.getValue(function.name.lowercase()).second}, not $entity, as in Neo4j.")
         }
+
+        /**
+         * [made], what [function] gives, failing as a row reads it where an argument the function takes as a text ([TEXT_TAKEN]) may
+         * be a node or a relationship ([mayBeToken]), as Neo4j 2026.11.0 fails it then (22N01, "Expected a string value for `trim`"),
+         * where the SQL read the node's properties and gave null (liberation-data/drivine-cypher-spec#932, measured): an item of a
+         * list of a node and a text, a `CASE` of one, `coalesce()` with one among its values, and `reverse()` of a node itself, which
+         * Neo4j fails only as a row reads it. A node or a relationship it types as one at the other functions is refused before
+         * (`VariableKinds.texts`). [made] as it is where no such argument may.
+         */
+        private fun entityTexted(function: Expression.Function, arguments: List<Value>, made: Value): Value {
+            val made = made as? Value.Json ?: return made
+            val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty().mapNotNull { arguments.getOrNull(it) }.filter(::mayBeToken)
+            if (tested.isEmpty()) return made
+            val takes = "${function.name}() takes " + when {
+                function.name.equals("reverse", ignoreCase = true) -> "a text or a list"
+                TEXT_TAKEN.getValue(function.name.lowercase()).size > 1 -> "texts"
+                else -> "a text"
+            } + ", not a"
+            return made.copy(sql = shared(*tested.map { comparable(carried(it)) }.toTypedArray()) { xs ->
+                "CASE ${xs.joinToString(" ") { x -> "WHEN ${isEntityToken(x)} THEN ${failed(failureOf(takes, entityNounOf(x), x))}" }} ELSE ${made.sql} END"
+            })
+        }
+
+        /**
+         * [sum], `+` of [left] and [right], whose JSON is [x] and [y], each node or relationship its token ([carried]), failing as a
+         * row reads it where a side that may be a node or a relationship ([mayBeToken]) is one and the other is neither a list nor
+         * null, as Neo4j 2026.11.0 fails `[n, 'x'][0] + 'x'`, `'x' + [n, 'x'][0]` and `1 + [n, 'x'][0]` then (22N01), where the SQL
+         * gave null (liberation-data/drivine-cypher-spec#932, measured). A side the statement knows is a list, `n + [1]`, is a list
+         * as before; a node or a relationship Neo4j types as one beside a text or a number is refused before (`VariableKinds.entitySummed`).
+         */
+        private fun entitySummed(left: Value, right: Value, x: String, y: String, sum: String): String {
+            val tests = listOfNotNull((x to y).takeIf { mayBeToken(left) && !isList(right) }, (y to x).takeIf { mayBeToken(right) && !isList(left) })
+            if (tests.isEmpty()) return sum
+            return "CASE " + tests.joinToString(" ") { (entity, other) ->
+                "WHEN ${isEntityToken(entity)} AND ${typeOf(other)} <> 'array' AND NOT (${isJsonNull(other)}) THEN " +
+                    failed(failureOf("+ of a", "${entityNoun(entity)} || ${literal(" takes a list, not a ")} || ${entityNoun(other)} || ${literal(", as in Neo4j.")}", entity))
+            } + " ELSE $sum END"
+        }
+
+        /** Whether [value] may be a node or a relationship as a row reads it: one itself, or a value that may be one's token ([Value.Held.self]). */
+        private fun mayBeToken(value: Value): Boolean =
+            value is Value.Node || value is Value.Relationship || value is Value.Json && value.held?.self == true
+
+        /** Whether the JSON [json] is a node's or a relationship's token ([Value.Held]). */
+        private fun isEntityToken(json: String) = "(${isToken(json, NODE_ID)} OR ${isToken(json, RELATIONSHIP_ID)})"
+
+        /** `node, as in Neo4j.` or `relationship, as in Neo4j.`, as a SQL text, of the token [json]: how a failure ends that names it. */
+        private fun entityNounOf(json: String) =
+            "CASE WHEN ${isToken(json, NODE_ID)} THEN ${literal("node, as in Neo4j.")} ELSE ${literal("relationship, as in Neo4j.")} END"
 
         /**
          * `toInteger` of [value], the argument of [function], where the statement makes it a list ([givenKind], [isList]): a failure
@@ -15051,6 +15105,16 @@ abstract class SqlCypherCompiler(
         val MATH_FUNCTIONS = setOf("exp", "log", "log10", "sqrt", "sin", "cos", "tan", "cot", "asin", "acos", "atan", "degrees", "radians", "haversin")
 
         /** The functions of one value a store writes ([function]) whose result is a text, or null: see [Value.Json.text]. */
+        /**
+         * Functions of texts the compiler compiles, by the places of the arguments each takes as a text, which fail as a row reads a
+         * node or a relationship there ([entityTexted], liberation-data/drivine-cypher-spec#932); `reverse()` takes a list too.
+         */
+        val TEXT_TAKEN = mapOf(
+            "trim" to listOf(0), "ltrim" to listOf(0), "rtrim" to listOf(0), "toupper" to listOf(0), "tolower" to listOf(0),
+            "substring" to listOf(0), "left" to listOf(0), "right" to listOf(0), "replace" to listOf(0, 1, 2), "split" to listOf(0, 1),
+            "reverse" to listOf(0),
+        )
+
         val TEXT_FUNCTIONS = setOf("tostring", "toupper", "tolower", "trim")
 
         /** The functions whose value, null aside, is a float, whatever they are given, as Neo4j types them: see [Value.Json.known]. */
