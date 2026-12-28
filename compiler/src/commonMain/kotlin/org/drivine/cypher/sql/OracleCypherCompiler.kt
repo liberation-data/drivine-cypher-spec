@@ -2796,6 +2796,15 @@ class OracleCypherCompiler(
         "(${kind(x)} = 'double' AND (JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE OR ABS(JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)) >= 1e28))"
     }
 
+    /** By `type()` once: a `double` is tested for NaN and an infinity as [nanOf] and [infiniteOf] test it, and read as [number] reads it. */
+    override fun wholeByKind(json: String, failing: (String) -> String, other: String?, stored: Boolean) = shared(json) { (x) ->
+        val whole = "TRUNC(JSON_VALUE($x, '\$' RETURNING NUMBER))"
+        val double = "JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE)"
+        val doubles = "CASE WHEN $double IS NAN THEN 0 WHEN $double IS INFINITE OR ABS($double) >= 1e28 THEN ${failing(x)} ELSE $whole END"
+        val others = other?.let { "WHEN 'null' THEN NULL ELSE $it " } ?: ""
+        "CASE ${if (other == null) kind(x) else "NVL(${kind(x)}, 'null')"} WHEN 'number' THEN $whole WHEN 'double' THEN $doubles WHEN 'float' THEN $whole ${others}END"
+    }
+
     /**
      * Only where the statement is given or may work out NaN or an infinity ([nanWorkedOut]), as on the other stores: a NaN stored
      * and read by a statement that works none out is kept once, where Neo4j keeps each apart, as testing every value read made

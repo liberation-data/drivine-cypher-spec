@@ -197,4 +197,45 @@ class TextOfKindSqliteTest {
         val oracle = sql(OracleCypherCompiler("g"), "MATCH (n:A) RETURN left('abc', n.c), round(1.5, n.p)")
         assertTrue("IS NAN" in oracle && "IS INFINITE" in oracle, oracle)
     }
+
+    @Test
+    fun `a count read from data reads its kind once, and on Postgres a stored one is not tested for NaN, which jsonb holds none of`() {
+        // One CASE on the count's kind, which reads its number and fails another kind: no test of its kind before it.
+        val once = mapOf(
+            SqliteCypherCompiler("g") to "CASE COALESCE(json_type((n1.props -> '$.\"k\"')), 'null') WHEN 'integer' THEN",
+            PostgresCypherCompiler("g") to "CASE COALESCE(jsonb_typeof((n1.props -> 'k')), 'null') WHEN 'number' THEN",
+            OracleCypherCompiler("g") to "CASE NVL(JSON_VALUE(n1.props, '$.k.type()'), 'null') WHEN 'number' THEN",
+        )
+        once.forEach { (compiler, read) ->
+            for (cypher in listOf("MATCH (n:A) RETURN left(n.name, n.k)", "MATCH (n:A) WHERE left(n.name, n.k) = 'x' RETURN n", "MATCH (n:A) RETURN substring(n.name, n.k)")) {
+                val sql = sql(compiler, cypher)
+                assertTrue(read in sql && "<> 'number' AND NOT" !in sql, "${compiler::class.simpleName}: $cypher: $sql")
+            }
+        }
+        // Bound once on Postgres, where the length's range is read three times.
+        assertEquals(1, Regex("""TRUNC\(CAST\(\(n1\.props -> 'k'\)""").findAll(sql(PostgresCypherCompiler("g"), "MATCH (n:A) RETURN left(n.name, n.k)")).count())
+        // Beside NaN given, Postgres tests a count for the number that stands for NaN where the statement works it out, not where it is stored.
+        val nanTest = Regex("""= to_jsonb\(2e309 \+ 0\.5\)\) THEN 0 """)
+        val nan = mapOf("p" to Double.NaN)
+        val postgres = PostgresCypherCompiler("g")
+        listOf(
+            "MATCH (n:A) RETURN left(n.name, n.k), \$p", "MATCH (n:A) WITH n RETURN left(n.name, n.k), \$p", "MATCH ()-[r]->() RETURN left(r.name, r.k), \$p",
+            "MATCH (n:A) RETURN substring(n.name, n.k, n.j), \$p", "MATCH (n:A) RETURN round(n.x, n.k), \$p", "MATCH (n:A) RETURN round(n.x, n.k, 'HALF_UP'), \$p",
+        ).forEach { cypher -> assertTrue(!nanTest.containsMatchIn(sql(postgres, cypher, nan)), "$cypher: ${sql(postgres, cypher, nan)}") }
+        listOf(
+            "MATCH (n:A) RETURN left('abc', [n, 0.0/0.0][1]), \$p", "MATCH (n:A) RETURN left('abc', -n.k), \$p", "MATCH (n:A) RETURN left('abc', n.k + 1), \$p",
+            "MATCH (n:A) RETURN left('abc', CASE WHEN n.j > 0 THEN n.k END), \$p", "MATCH (n:A) RETURN left('abc', coalesce(n.j, n.k)), \$p",
+            "MATCH (n:A) RETURN left('abc', {k: n.k}.k), \$p", "MATCH (n:A) UNWIND [n.k] AS x RETURN left('abc', x), \$p", "MATCH (n:A) WITH n.k AS k RETURN left('abc', k), \$p",
+            "MATCH (n:A) RETURN round(1.5, [n, 0.0/0.0][1]), \$p",
+        ).forEach { cypher -> assertTrue(nanTest.containsMatchIn(sql(postgres, cypher, nan)), "$cypher: ${sql(postgres, cypher, nan)}") }
+        // On SQLite, given NaN, which it writes as a map, a map is told from NaN, and a node from both.
+        store().use { store ->
+            store.rows("CREATE (:P {name: 'abc'})")
+            mapOf("[n, {a: 1}][1]" to "not a map", "[n, 1][0]" to "not a node").forEach { (count, kind) ->
+                val failed = runCatching { store.rows("MATCH (n:P) RETURN left('abc', $count), \$p", nan) }.exceptionOrNull()?.message.orEmpty()
+                assertTrue("left() takes an integer for its length, $kind, as in Neo4j." in failed, "$count: $failed")
+            }
+            assertEquals(listOf("[\"\",\"ab\"]"), store.rows("MATCH (n:P) WITH n, \$p AS x RETURN [left('abc', [n, 0.0/0.0][1]), left('abc', [n, 2.5][1])]", nan))
+        }
+    }
 }

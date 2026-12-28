@@ -2468,6 +2468,16 @@ abstract class SqlCypherCompiler(
      */
     protected open fun infiniteOf(json: String): String? = null
 
+    /**
+     * The JSON [json], a count or `round()`'s precision, as a whole number toward zero, read by one `CASE` on its kind, as
+     * `countWhole` reads it: NaN as 0, an infinity by [failing] of the JSON, and where [other] is given, a value neither a number
+     * nor null by [other], else null. Each kind was read again by each test, for NaN, an infinity, another kind and the number,
+     * which cost a tenth to a fifth over 200,000 nodes (liberation-data/drivine-cypher-spec#1004). [stored] is whether [json] is
+     * a property read from the store, which may hold neither NaN nor an infinity (see Postgres's). Null where the store reads
+     * it by those tests, as by default.
+     */
+    protected open fun wholeByKind(json: String, failing: (String) -> String, other: String?, stored: Boolean): String? = null
+
     /** `avg` of the JSON values [json] of a group, as [sum] adds them, as a float: null where there are none. */
     protected open fun avg(json: String, distinct: String) = scalar(float("avg($distinct${number(json)})"))
 
@@ -13151,10 +13161,10 @@ abstract class SqlCypherCompiler(
                 "round" -> numericTested(function, arguments, scope, (arguments.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
                     when (arguments.size) {
                         3 -> roundingMode(function.arguments[2])?.let { mode ->
-                            Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1]) { n, p -> roundTo(n, p, mode) })))
+                            Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1], stored = stored(function.arguments[1], scope)) { n, p -> roundTo(n, p, mode) })))
                         } ?: Value.Json(literalJson(null))
                         // To 0 places Neo4j rounds as round(x) does, half toward +infinity, as Java's Math.round; to more, half away from zero.
-                        2 -> Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1], { roundWhole(it) }) { n, p -> roundPlaces(n, p) })))
+                        2 -> Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1], { roundWhole(it) }, stored(function.arguments[1], scope)) { n, p -> roundPlaces(n, p) })))
                         // one() fails a round() of more than three arguments, as it did before the value was bound.
                         else -> one().let { Value.Json(scalar(float(roundWhole(number(comparable(json(value))))))) }
                     }
@@ -14197,7 +14207,8 @@ abstract class SqlCypherCompiler(
             }
             // Read only beside a text that is not null, so a number past SQL's integer beside a null text is null, and a
             // constant out of range is not worked out before any row.
-            fun counted(json: String) = shared("CASE WHEN $text IS NOT NULL THEN ${countWhole(json, outOfRange)} END") { (n) ->
+            val stored = stored(count, scope)
+            fun counted(json: String, other: String? = null) = shared("CASE WHEN $text IS NOT NULL THEN ${countWhole(json, outOfRange, other = other, stored = stored)} END") { (n) ->
                 "CASE WHEN $n < 0 OR $n > $MAX_COUNT THEN ${failure(outOfRange, n)} ELSE CAST($n AS INTEGER) END"
             }
             val argument = arguments[index]
@@ -14205,9 +14216,9 @@ abstract class SqlCypherCompiler(
             if (isGiven(written) && given == null || argument is Value.Json && (numberKind(argument, count, scope) != null || numberMade(argument, count, scope, temporals = false))) {
                 return counted(comparable(json(argument)))
             }
+            // Its kind is read once, by the read of its number, and the failure of another kind is that read's ([countWhole]).
             return shared(comparable(carried(argument))) { (x) ->
-                val kind = failureOf("${function.name}() takes an integer for its $what, not a", "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x)
-                "CASE WHEN $text IS NOT NULL AND ${typeOf(x)} <> 'number' AND NOT (${isJsonNull(x)}) THEN $kind ELSE ${counted(x)} END"
+                counted(x, failureOf("${function.name}() takes an integer for its $what, not a", "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x))
             }
         }
 
@@ -14218,13 +14229,17 @@ abstract class SqlCypherCompiler(
          * Neo4j fails it (22003, "The numeric value Infinity is outside the required range"), where Oracle gave null
          * (liberation-data/drivine-cypher-spec#1004, measured). Where [reached] is given, an infinity fails only where it holds,
          * and is null else, as `round()` reads its precision only where it rounds a number. Where the store holds neither, as the
-         * statement runs ([nanOf], [infiniteOf]), its number as before.
+         * statement runs ([nanOf], [infiniteOf]), its number as before. Where [other] is given, a value neither a number nor null
+         * fails by it. [stored] is whether [json] is a property read from the store ([stored]), which the store may hold neither in.
+         * A store whose kinds a `CASE` names reads the kind once for all of these ([wholeByKind]), where each read it again.
          */
-        private fun countWhole(json: String, outOfRange: String, reached: String? = null): String {
+        private fun countWhole(json: String, outOfRange: String, reached: String? = null, other: String? = null, stored: Boolean = false): String {
+            fun failing(j: String) = failure(outOfRange, nonFiniteName(j)).let { if (reached == null) it else "CASE WHEN $reached THEN $it END" }
+            wholeByKind(json, ::failing, other, stored)?.let { return it }
+            if (other != null) return shared(json) { (j) -> "CASE WHEN ${typeOf(j)} <> 'number' AND NOT (${isJsonNull(j)}) THEN $other ELSE ${countWhole(j, outOfRange, reached)} END" }
             if (nanOf(json) == null && infiniteOf(json) == null) return "${temporalSql.trunc}(${number(json)})"
             return shared(json) { (j) ->
-                val failing = failure(outOfRange, nonFiniteName(j)).let { if (reached == null) it else "CASE WHEN $reached THEN $it END" }
-                val nonFinite = listOfNotNull(nanOf(j)?.let { "WHEN $it THEN 0 " }, infiniteOf(j)?.let { "WHEN $it THEN $failing " })
+                val nonFinite = listOfNotNull(nanOf(j)?.let { "WHEN $it THEN 0 " }, infiniteOf(j)?.let { "WHEN $it THEN ${failing(j)} " })
                 "CASE ${nonFinite.joinToString("")}ELSE ${temporalSql.trunc}(${number(j)}) END"
             }
         }
@@ -14250,7 +14265,7 @@ abstract class SqlCypherCompiler(
          * failed before either rounding: so the precision each rounding writes out, more than once on a store, is the places
          * alone, and the value is asked of its kind, whose test writes it out fewer times than its number does.
          */
-        private fun rounded(value: Value, precision: Value, written: Expression, whole: ((String) -> String)? = null, places: (String, String) -> String): String {
+        private fun rounded(value: Value, precision: Value, written: Expression, whole: ((String) -> String)? = null, stored: Boolean = false, places: (String, String) -> String): String {
             val negated = written is Expression.Unary && written.operator == Expression.Unary.Operator.NEGATE
             val given = (given(if (negated) (written as Expression.Unary).operand else written) as? Number)?.toDouble()
             if (given != null) {
@@ -14267,7 +14282,7 @@ abstract class SqlCypherCompiler(
                 return places(number, if (signed.isNaN()) "CAST(0 AS INTEGER)" else truncatedWhole(precision))
             }
             val rounds = "${typeOf(comparable(json(value)))} = 'number'"
-            return shared(comparable(json(value)), countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds)) { (x, t) ->
+            return shared(comparable(json(value)), countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored)) { (x, t) ->
                 val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
                 // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
                 "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"

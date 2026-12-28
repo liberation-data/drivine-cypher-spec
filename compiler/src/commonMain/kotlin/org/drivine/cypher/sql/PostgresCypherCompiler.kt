@@ -113,6 +113,24 @@ class PostgresCypherCompiler(
     override fun infiniteOf(json: String) =
         if (nonFinite) "(jsonb_typeof($json) = 'number' AND ($json >= '$INFINITE'::jsonb OR $json <= '-$INFINITE'::jsonb))" else null
 
+    /**
+     * By `jsonb_typeof` once, where a value of another kind fails ([other]) or the number may stand for NaN or an infinity: only
+     * where the statement is given or works one out ([nonFinite]), and of no property read from the store ([stored]), as `jsonb`
+     * holds neither and a write given one is refused ([refuseNonFiniteWrite]) (#1004, measured). A number past a double's that a
+     * write works out, `1e308 * 10`, is stored as the number it is, and as a count is past the range all the same. Else as
+     * [nanOf] and [number] read it.
+     */
+    override fun wholeByKind(json: String, failing: (String) -> String, other: String?, stored: Boolean): String? {
+        val finite = !nonFinite || stored
+        if (other == null && !nonFinite) return null
+        return shared(json) { (x) ->
+            val whole = "TRUNC(CAST($x #>> '{}' AS numeric))"
+            val numbers = if (finite) whole else "CASE WHEN ${isNaN(x)} THEN 0 WHEN $x >= '$INFINITE'::jsonb OR $x <= '-$INFINITE'::jsonb THEN ${failing(x)} ELSE $whole END"
+            if (other == null) "CASE WHEN jsonb_typeof($x) = 'number' THEN $numbers END"
+            else "CASE COALESCE(jsonb_typeof($x), 'null') WHEN 'number' THEN $numbers WHEN 'null' THEN NULL ELSE $other END"
+        }
+    }
+
     /** Only where the statement is given or works out NaN or an infinity ([nonFinite]): Postgres's JSON holds none. */
     override val nonFiniteHeld get() = nonFinite
 

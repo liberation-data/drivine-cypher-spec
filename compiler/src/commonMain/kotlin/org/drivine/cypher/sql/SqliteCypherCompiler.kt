@@ -73,6 +73,18 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** SQLite's JSON holds an infinity, given, worked out or stored, as a real past any double. */
     override fun infiniteOf(json: String) = "(json_type($json) = 'real' AND abs($json ->> '\$') > 1.7976931348623157e308)"
 
+    /**
+     * By `json_type` once: a `real` is tested for an infinity as [infiniteOf] tests it, and where the statement is given or works
+     * out NaN ([nonFinite]), an `object` for the NaN it stands for ([nanOf]).
+     */
+    override fun wholeByKind(json: String, failing: (String) -> String, other: String?, stored: Boolean) = shared(json) { (x) ->
+        val whole = "${SqliteFunctions.TRUNC}($x ->> '\$')"
+        val nan = if (nonFinite) "WHEN 'object' THEN CASE WHEN ${isNaN(x)} THEN 0 ${other?.let { "ELSE $it " } ?: ""}END " else ""
+        val others = other?.let { "WHEN 'null' THEN NULL ELSE $it " } ?: ""
+        "CASE ${if (other == null) "json_type($x)" else "COALESCE(json_type($x), 'null')"} WHEN 'integer' THEN $whole " +
+            "WHEN 'real' THEN CASE WHEN abs($x ->> '\$') > 1.7976931348623157e308 THEN ${failing(x)} ELSE $whole END $nan${others}END"
+    }
+
     /** SQLite's JSON holds an infinity, given, worked out or stored, whatever the statement is given: see [nonFiniteName]. */
     override val nonFiniteHeld get() = true
 

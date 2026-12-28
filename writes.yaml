@@ -10435,6 +10435,37 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) RETURN substring('abc', 0, [n, 0.0/0.0][1]) AS r"
         rows: [""]
+      - note: "So does NaN the statement works out by any other way: unwound, by a CASE, by coalesce(), as a map's value, by arithmetic, through a WITH, or given."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) UNWIND [[n, 0.0/0.0][1]] AS x RETURN left('abc', x) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', CASE WHEN n.half > 0 THEN [n, 0.0/0.0][1] END) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', coalesce(n.missing, [n, 0.0/0.0][1])) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', {k: [n, 0.0/0.0][1]}.k) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', [n, 0.0/0.0][1] + 1) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) WITH n, [n, 0.0/0.0][1] AS k RETURN left('abc', k) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', $nan) AS r"
+        parameters: {nan: {$float: "NaN"}}
+        rows: [""]
+      - note: "A count stored beside NaN given or worked out is read as before, through a WITH too."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) WITH n, $nan AS x RETURN [left('abc', n.half), right('abc', n.num), substring('abc', n.num)] AS r"
+        parameters: {nan: {$float: "NaN"}}
+        rows: [["ab", "c", "bc"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN [left('abc', n.half), round(1.25, n.num), [n, 0.0/0.0][1] = 1] AS r"
+        rows: [["ab", 1.3, false]]
       - only: [sql]
         cypher: "MATCH (n:P) RETURN round(1.5, [n, 0.0/0.0][1]) AS r"
         rows: [2.0]
