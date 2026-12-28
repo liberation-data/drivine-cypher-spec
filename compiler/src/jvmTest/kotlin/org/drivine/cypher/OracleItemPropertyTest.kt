@@ -144,11 +144,12 @@ class OracleItemPropertyTest {
             "n.a CONTAINS #", "# CONTAINS n.a", "n.a STARTS WITH #", "n.a ENDS WITH #", "split(n.a, #)", "replace(n.a, #, 'x')", "replace(n.a, 'x', #)",
             "replace(n.a, n.b, #)",
         )
+        // A read may test its text's kind after reading it (#1004).
         for (shape in shapes) {
             for (cypher in listOf("MATCH (n:Doc), (m:Doc) RETURN ${shape.replace("#", long)}", "MATCH (n:Doc), (m:Doc) WITH n, m WHERE ${shape.replace("#", long)} IS NOT NULL RETURN 1")) {
                 val sql = compiledBeside(cypher)
-                assertTrue(Regex("JSON_VALUE\\([\\w.]+props, '\\$.a'\\) END AS v\\d+").containsMatchIn(sql), "$cypher: $sql")
-                assertTrue(Regex("JSON_VALUE\\([\\w.]+props, '\\$.a' RETURNING CLOB\\) END AS v\\d+").containsMatchIn(sql), "$cypher: $sql")
+                assertTrue(Regex("JSON_VALUE\\([\\w.]+props, '\\$.a'\\) (?:WHEN .{0,2000}? )?END AS v\\d+").containsMatchIn(sql), "$cypher: $sql")
+                assertTrue(Regex("JSON_VALUE\\([\\w.]+props, '\\$.a' RETURNING CLOB\\) (?:WHEN .{0,2000}? )?END AS v\\d+").containsMatchIn(sql), "$cypher: $sql")
                 assertTrue(!Regex("THEN JSON_VALUE\\([\\w.]+props, '\\$.a' RETURNING CLOB\\) END(?! AS v)").containsMatchIn(sql), "$cypher: $sql")
             }
         }
@@ -185,7 +186,7 @@ class OracleItemPropertyTest {
         for (aggregate in listOf("count(CASE WHEN n.a CONTAINS $long THEN 1 END)", "collect(split(n.a, $long))")) {
             val cypher = "MATCH (n:Doc), (m:Doc) RETURN $aggregate"
             val sql = compiledBeside(cypher)
-            assertTrue(Regex("JSON_VALUE\\([\\w.]+props, '\\$.a' RETURNING CLOB\\) END AS v\\d+").containsMatchIn(sql), "$cypher: $sql")
+            assertTrue(Regex("JSON_VALUE\\([\\w.]+props, '\\$.a' RETURNING CLOB\\) (?:WHEN .{0,2000}? )?END AS v\\d+").containsMatchIn(sql), "$cypher: $sql")
         }
     }
 

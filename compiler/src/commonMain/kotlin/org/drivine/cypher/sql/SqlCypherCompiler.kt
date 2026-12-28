@@ -1234,7 +1234,51 @@ abstract class SqlCypherCompiler(
     protected abstract fun integral(json: String): String
 
     /** The JSON [json] as text, where it is a string. */
-    protected abstract fun text(json: String): String
+    protected fun text(json: String): String = text(json, null)
+
+    /**
+     * The JSON [json] as text, where it is a string, as [text] reads it; where [taken] is given, the reader of an argument a
+     * function of texts takes, which fails where [json] is of another kind, neither null nor, where [taken] takes one, a list
+     * ([takenOther]), by [takenFailure] (liberation-data/drivine-cypher-spec#1004). The test is one more branch after the
+     * reader's own test of a string, so a text never reaches it and a null fails nothing: measured over 200,000 nodes it cost
+     * no more than the reader alone, where a test around the function's call cost up to half again.
+     */
+    protected abstract fun text(json: String, taken: TextTaken?): String
+
+    /**
+     * What a function of texts takes at an argument whose kind only the row tells, which fails a row where it reads a value of
+     * another kind there, neither null nor a text, nor a list where [lists], as Neo4j 2026.11.0 fails it (22N38, "Invalid
+     * argument to the function trim()"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#1004, measured):
+     * `trim(n.num)`, `toUpper(n.list)`, `split('a,b', n.num)`. [function] is the function's name as the statement writes it, and
+     * [takes] what it takes, "a text", "texts" or "a text or a list", as its failure names them ([takenFailure]).
+     */
+    protected class TextTaken(val function: String, val takes: String, val lists: Boolean)
+
+    /** Whether [kind], the store's own SQL of a JSON value's kind, is one [taken] fails: neither `null` nor, where it takes a list, `array`. */
+    protected fun takenOther(taken: TextTaken, kind: String): String = if (taken.lists) "$kind NOT IN ('null', 'array')" else "$kind <> 'null'"
+
+    /**
+     * Whether the JSON [json] is of a kind [taken] fails, as one test that is never null, which a statement that writes gathers
+     * where the reader would test it ([text]): neither null nor a text, nor a list where it takes one, by the store's own SQL of
+     * its kind, which costs less than [typeOf]'s where the store names its kinds otherwise.
+     */
+    protected open fun takenWrong(taken: TextTaken, json: String): String =
+        "COALESCE(${typeOf(json)}, 'null') NOT IN ('null', 'string'${if (taken.lists) ", 'array'" else ""})"
+
+    /**
+     * The failure of [taken] where the JSON [json] is of a kind it doesn't take, a whole number as [failure] is, named as the
+     * failures of a row's kind name theirs ([kindNoun]): "trim() takes a text, not a number, as in Neo4j."
+     */
+    protected fun takenFailure(taken: TextTaken, json: String): String =
+        failureOf("${taken.function}() takes ${taken.takes}, not a", "${kindNoun(json)} || ${literal(", as in Neo4j.")}", json)
+
+    /**
+     * The kind of the JSON [json], a SQL text, as a message names it: a list, a map, a temporal value, a text, a number or a
+     * truth value, where [typeOf] names a store's JSON (`array`, `object`, `string`, `boolean`).
+     */
+    protected fun kindNoun(json: String): String =
+        "CASE ${typeOf(json)} WHEN 'array' THEN 'list' WHEN 'object' THEN CASE WHEN ${tagKind(json)} IS NULL THEN 'map' ELSE 'temporal value' END " +
+            "WHEN 'string' THEN 'text' WHEN 'boolean' THEN 'truth value' ELSE ${typeOf(json)} END"
 
     /**
      * The JSON string [json] as text, as [text] reads it, where `toString()` of a list or a map writes it among its items: a store
@@ -1246,7 +1290,8 @@ abstract class SqlCypherCompiler(
      * [body] over the texts of the JSON values [jsons], each read as [text] reads it where it is a string. A store whose
      * text read from JSON holds only so much reads a longer one otherwise: see Oracle's.
      */
-    protected open fun texts(vararg jsons: String, body: (List<String>) -> String): String = body(jsons.map(::text))
+    protected open fun texts(vararg jsons: String, taken: List<TextTaken?> = emptyList(), body: (List<String>) -> String): String =
+        body(jsons.mapIndexed { i, json -> text(json, taken.getOrNull(i)) })
 
     /**
      * `STARTS WITH`, `ENDS WITH` or `CONTAINS` of the JSON values [a] and [b]: [search] over their texts, as [texts] reads them.
@@ -1318,7 +1363,8 @@ abstract class SqlCypherCompiler(
      * the first text is empty. [counts] reads them as [countOf] does beside the first text's length, which is not null there,
      * so a count out of range still fails. Where [guarded], a store whose [body] may give a text where one of the texts is
      * null, as Oracle's `REPLACE` does, gives null there. Where a [whereSecondEmpty] is given, a store whose [body] can't tell
-     * an empty second text from a null one gives that over the texts there instead, as JSON. See Oracle's (#416).
+     * an empty second text from a null one gives that over the texts there instead, as JSON. See Oracle's (#416). Each text
+     * is read with what [taken] holds at its place, where it holds one ([text], #1004).
      */
     protected open fun madeText(
         vararg jsons: String,
@@ -1327,8 +1373,9 @@ abstract class SqlCypherCompiler(
         whereFirstEmpty: Boolean = false,
         guarded: Boolean = false,
         whereSecondEmpty: ((List<String>) -> String)? = null,
+        taken: List<TextTaken?> = emptyList(),
         body: (List<String>) -> String,
-    ): String = texts(*jsons, body = body)
+    ): String = texts(*jsons, taken = taken, body = body)
 
     /** The JSON [json] as a condition, where it is `true` or `false`. */
     protected abstract fun boolOf(json: String): String
@@ -2660,6 +2707,12 @@ abstract class SqlCypherCompiler(
      * it plans it, so one a store not yet ensured lacks fails the statement whatever the row holds (drivine4j#696).
      */
     protected open fun function(name: String, json: String, mayBeText: Boolean): String? = function(name, json)
+
+    /**
+     * [function] `toUpper`, `toLower`, `trim` or `size` ([name]) of the JSON [json], which reads it as [taken] says, failing
+     * where it is of a kind the function doesn't take ([text], liberation-data/drivine-cypher-spec#1004); null for another.
+     */
+    protected abstract fun takenFunction(name: String, json: String, taken: TextTaken): String?
 
     /** The `OFFSET` and `LIMIT` of a query, each a SQL whole number or null. */
     protected abstract fun page(skip: String?, limit: String?): List<String>
@@ -8322,14 +8375,6 @@ abstract class SqlCypherCompiler(
             "CASE WHEN ${isToken(json, NODE_ID)} THEN 'node' WHEN ${isToken(json, RELATIONSHIP_ID)} THEN 'relationship' ELSE ${kindNoun(json)} END"
 
         /**
-         * The kind of the JSON [json], a SQL text, as a message names it: a list, a map, a temporal value, a text, a number or a
-         * truth value, where [typeOf] names a store's JSON (`array`, `object`, `string`, `boolean`).
-         */
-        private fun kindNoun(json: String): String =
-            "CASE ${typeOf(json)} WHEN 'array' THEN 'list' WHEN 'object' THEN CASE WHEN ${tagKind(json)} IS NULL THEN 'map' ELSE 'temporal value' END " +
-                "WHEN 'string' THEN 'text' WHEN 'boolean' THEN 'truth value' ELSE ${typeOf(json)} END"
-
-        /**
          * Whether [value], written [written], is to be tested for its kind as the statement runs where an operator or a function
          * takes it as a number or converts it ([numbersTested], [conversionTested]): in a statement that writes, where only the row
          * tells its kind. A value the statement writes, a parameter or a key of one given a value [taken] takes, or null (the
@@ -13021,21 +13066,27 @@ abstract class SqlCypherCompiler(
                 "split" -> {
                     if (arguments.size != 2) throw CompilerException("split() takes a text and a separator.")
                     // An empty text is one empty text, as in Cypher; split by an empty separator, it isn't (#416).
-                    entityTexted(function, arguments, Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
-                        whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }, list = true, texts = true))
+                    entityTexted(function, arguments, scope) { taken ->
+                        Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
+                            whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }, taken = taken) { (text, separator) -> split(text, separator) }, list = true, texts = true)
+                    }
                 }
                 // Of a list of nodes or relationships, a list of them, so each keeps its identity; of one that holds their tokens, it holds them.
                 "reverse" -> (one() as? Value.Entities)?.let { list ->
                     val e = alias("e")
                     Value.Entities(shared(list.ids) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elements(x, e)}) END" }, list.relationships, flat = list.flat)
-                } ?: entityTexted(function, arguments, Value.Json(shared(comparable(json(one()))) { (x) ->
-                    val e = alias("e")
-                    val reversed = "(SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)})"
-                    // A list the statement knows is one, where the store writes it alone: see [knownListsAlone].
-                    if (knownListsAlone && isList(one())) "CASE WHEN ${reversedKind(x)} = 'array' THEN $reversed END"
-                    else "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} WHEN 'array' THEN $reversed END"
-                }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
-                    temporals = holdsTemporals(one()), held = (one() as? Value.Json)?.held))
+                } ?: entityTexted(function, arguments, scope) { (taken) ->
+                    Value.Json(shared(comparable(json(one()))) { (x) ->
+                        val e = alias("e")
+                        val reversed = "(SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)})"
+                        // A value of another kind, neither null, a text nor a list, fails as the row reads it, as in Neo4j (#1004).
+                        val other = taken?.let { "ELSE CASE WHEN ${takenOther(it, reversedKind(x))} THEN ${failed(takenFailure(it, x))} END " } ?: ""
+                        // A list the statement knows is one, where the store writes it alone: see [knownListsAlone].
+                        if (knownListsAlone && isList(one())) "CASE WHEN ${reversedKind(x)} = 'array' THEN $reversed END"
+                        else "CASE ${reversedKind(x)} WHEN 'string' THEN ${madeText(x) { (t) -> reversedText(t) }} WHEN 'array' THEN $reversed ${other}END"
+                    }, items = itemsOf(one()), anyTyped = itemAnyTyped(one()), itemItems = itemItemsOf(one()), list = isList(one()), itemLists = holdsLists(one()), text = isText(one()), texts = holdsTexts(one()),
+                        temporals = holdsTemporals(one()), held = (one() as? Value.Json)?.held)
+                }
                 "tail" -> (one() as? Value.Entities)?.let { list ->
                     val e = alias("e")
                     Value.Entities(shared(list.ids) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), itemNo(e)), ordered = true))} FROM ${elements(x, e)} WHERE ${itemNo(e)} > 1) END" }, list.relationships, flat = list.flat)
@@ -13106,31 +13157,36 @@ abstract class SqlCypherCompiler(
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
                     else throw CompilerException("${function.name}() takes no argument.")
                 "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
-                "ltrim", "rtrim" -> entityTexted(function, arguments, Value.Json(madeText(comparable(json(one()))) { (t) -> scalar("${name.uppercase()}($t)") }, text = true))
-                "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid())) else throw CompilerException("randomUUID() takes no argument.")
+                "ltrim", "rtrim" -> entityTexted(function, arguments, scope) { taken -> Value.Json(madeText(comparable(json(one())), taken = taken) { (t) -> scalar("${name.uppercase()}($t)") }, text = true) }
+                // A text, which a function of texts takes with no test of its kind (#1004).
+                "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid()), text = true) else throw CompilerException("randomUUID() takes no argument.")
                 "rand" -> if (arguments.isEmpty()) Value.Json(scalar(random())) else throw CompilerException("rand() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
                 "substring" -> {
                     if (arguments.size !in 2..3) throw CompilerException("substring() takes a text, a start and a length.")
-                    entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { length ->
-                        listOfNotNull(countOf(function, 1, "start", arguments, length, scope), if (arguments.size == 3) countOf(function, 2, "length", arguments, length, scope) else null)
-                    }) { read ->
-                        scalar(shared(read.single()) { (text) ->
-                            val start = countOf(function, 1, "start", arguments, text, scope)
-                            // The greatest start is past any text, so it is kept as it is rather than counted past Postgres's integer.
-                            val position = shared(start) { (s) -> "CASE WHEN $s < $MAX_COUNT THEN $s + 1 ELSE $s END" }
-                            substr(text, position, if (arguments.size == 3) countOf(function, 2, "length", arguments, text, scope) else null)
-                        })
-                    }, text = true))
+                    entityTexted(function, arguments, scope) { taken ->
+                        Value.Json(madeText(comparable(json(arguments[0])), counts = { length ->
+                            listOfNotNull(countOf(function, 1, "start", arguments, length, scope), if (arguments.size == 3) countOf(function, 2, "length", arguments, length, scope) else null)
+                        }, taken = taken) { read ->
+                            scalar(shared(read.single()) { (text) ->
+                                val start = countOf(function, 1, "start", arguments, text, scope)
+                                // The greatest start is past any text, so it is kept as it is rather than counted past Postgres's integer.
+                                val position = shared(start) { (s) -> "CASE WHEN $s < $MAX_COUNT THEN $s + 1 ELSE $s END" }
+                                substr(text, position, if (arguments.size == 3) countOf(function, 2, "length", arguments, text, scope) else null)
+                            })
+                        }, text = true)
+                    }
                 }
                 "left", "right" -> {
                     if (arguments.size != 2) throw CompilerException("${function.name}() takes a text and a length.")
-                    entityTexted(function, arguments, Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it, scope)) }) { read ->
-                        scalar(shared(read.single()) { (text) ->
-                            val count = countOf(function, 1, "length", arguments, text, scope)
-                            if (name == "left") substr(text, "1", count) else rightText(text, count)
-                        })
-                    }, text = true))
+                    entityTexted(function, arguments, scope) { taken ->
+                        Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it, scope)) }, taken = taken) { read ->
+                            scalar(shared(read.single()) { (text) ->
+                                val count = countOf(function, 1, "length", arguments, text, scope)
+                                if (name == "left") substr(text, "1", count) else rightText(text, count)
+                            })
+                        }, text = true)
+                    }
                 }
                 "replace" -> {
                     if (arguments.size != 3) throw CompilerException("replace() takes a text, what to replace, and what with.")
@@ -13138,10 +13194,12 @@ abstract class SqlCypherCompiler(
                     val (searchBytes, replacementBytes) = function.arguments.drop(1).map { (given(it) as? String)?.let(org.drivine.cypher.text.JavaText::utf8)?.size }
                     // The empty text given is not read where [spaced] is all that is written.
                     if (searchBytes == 0) function.arguments[1].let { (it as? Expression.Property)?.subject ?: it }.let { if (it is Expression.Parameter) parameters.mayLeaveUnread(it.name) }
-                    entityTexted(function, arguments, Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true,
-                        whereSecondEmpty = { texts: List<String> -> spaced(texts[0], texts[2]) }.takeUnless { (searchBytes ?: 0) > 0 }) { (text, search, replacement) ->
-                        replaced(text, search, replacement, searchBytes, replacementBytes)
-                    }, text = true))
+                    entityTexted(function, arguments, scope) { taken ->
+                        Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true,
+                            whereSecondEmpty = { texts: List<String> -> spaced(texts[0], texts[2]) }.takeUnless { (searchBytes ?: 0) > 0 }, taken = taken) { (text, search, replacement) ->
+                            replaced(text, search, replacement, searchBytes, replacementBytes)
+                        }, text = true)
+                    }
                 }
                 "date", "localtime", "time", "localdatetime", "datetime", "duration" -> temporal(Temporal.ofFunction(name)!!, function, arguments, scope)
                 "timestamp" -> if (arguments.isEmpty()) Value.Json(scalar(temporals.field(temporals.now(Temporal.DATE_TIME), Temporal.DATE_TIME, "epochMillis")!!.sql))
@@ -13276,8 +13334,11 @@ abstract class SqlCypherCompiler(
                         (givenKind(written, scope) ?: (one() as? Value.Json)?.given).let { it == null || it == Value.Known.TEXT }
                     // abs() of the least long is past a long's range: tested as the statement runs, but where it knows the result within it (#822).
                     val ranged = name != "abs" || written != null && absWithin(written, scope, one())
+                    // toUpper(), toLower(), trim() or size() of a value only the row tells the kind of reads it with its test (#1004).
+                    val textTaken = textsTaken(function, arguments, scope).firstOrNull()
+                    fun called(x: String) = textTaken?.let { takenFunction(name, x, it) } ?: function(name, x, mayBeText)!!
                     val made = shared(argument) { (x) ->
-                        val worked = rangedIn(function) { absRangedIf(ranged) { if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${function(name, x, mayBeText)!!} END" else function(name, x, mayBeText)!! } }
+                        val worked = rangedIn(function) { absRangedIf(ranged) { if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${called(x)} END" else called(x) } }
                         when {
                             maps || open && identity != null -> textOfOpen(x, worked, identity)
                             open && stored(written!!, scope) -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} ELSE $worked END"
@@ -13345,15 +13406,79 @@ abstract class SqlCypherCompiler(
             val made = made as? Value.Json ?: return made
             val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty().mapNotNull { arguments.getOrNull(it) }.filter(::mayBeToken)
             if (tested.isEmpty()) return made
-            val takes = "${function.name}() takes " + when {
-                function.name.equals("reverse", ignoreCase = true) -> "a text or a list"
-                TEXT_TAKEN.getValue(function.name.lowercase()).size > 1 -> "texts"
-                else -> "a text"
-            } + ", not a"
+            val takes = "${function.name}() takes ${takesOf(function)}, not a"
             return made.copy(sql = shared(*tested.map { comparable(carried(it)) }.toTypedArray()) { xs ->
                 "CASE ${xs.joinToString(" ") { x -> "WHEN ${isEntityToken(x)} THEN ${failed(failureOf(takes, entityNounOf(x), x))}" }} ELSE ${made.sql} END"
             })
         }
+
+        /**
+         * [entityTexted] of what [made] makes of the readers of [function]'s arguments ([textsTaken]): each argument it takes as a
+         * text whose kind only the row tells is read with the test of its kind ([text]), and a node or a relationship among them
+         * fails first, so it is named as one (liberation-data/drivine-cypher-spec#932, #1004).
+         */
+        private fun entityTexted(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, made: (List<TextTaken?>) -> Value): Value =
+            entityTexted(function, arguments, made(textsTaken(function, arguments, scope)))
+
+        /** What [function], a function of texts ([TEXT_TAKEN]), takes, as its failures name it: "a text", "texts" or "a text or a list". */
+        private fun takesOf(function: Expression.Function): String = when (val name = function.name.lowercase()) {
+            in LISTS_TAKEN -> "a text or a list"
+            else -> if (TEXT_TAKEN.getValue(name).size > 1) "texts" else "a text"
+        }
+
+        /**
+         * What each of [function]'s [arguments] is read as, by its place: a [TextTaken] where [function] takes it as a text
+         * ([TEXT_TAKEN]) and only the row tells whether it is one ([textTaken]), so its reader fails as the row reads a value of
+         * another kind (liberation-data/drivine-cypher-spec#1004); else null. None for a function of no texts.
+         */
+        private fun textsTaken(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<TextTaken?> {
+            val places = TEXT_TAKEN[function.name.lowercase()].orEmpty()
+            return arguments.indices.map { i -> if (i in places && i < function.arguments.size) textTaken(function, i, arguments[i], function.arguments[i], scope) else null }
+        }
+
+        /**
+         * What [function] takes as a text at its argument [index], [value] written [written], where only the row tells its kind:
+         * its reader then fails a value of another kind, neither null nor a text, nor a list where the function takes one
+         * (`size()`, `reverse()` and `split()`'s separator), as Neo4j 2026.11.0 fails it as the row reads it (22N38 of a text
+         * function's text, 22G03 of a separator or a replacement), where the SQL stores gave null
+         * (liberation-data/drivine-cypher-spec#1004, measured): `trim(n.num)`, `toUpper(n.list)`, `replace('abc', n.num, 'x')`.
+         * Null, no test, where it is text ([textKnown]), or a list where one is taken ([typedKind]: `keys()`, `labels()`,
+         * `collect()`, `split()`, `range()`, a list written), or where its kind is otherwise settled when compiling ([rowKindTold]):
+         * a parameter given a text, or rows given of texts. A node or a relationship is [entityTexted]'s; a value Neo4j types as
+         * no text when it plans the statement is refused before (`VariableKinds.texts`). `reverse()` of a map written is no
+         * refusal: Neo4j fails it only as the row reads it.
+         *
+         * In a statement that writes, the test is gathered ([kindTested]) and the statement fails before it writes, as a
+         * conversion's is (#738); the reader is then the plain one. A test of a row reads it where SQL reads it, which may be
+         * before a condition Neo4j would drop the row by: `WHERE n.kind = 'str' AND toUpper(n.value) = 'X'` over values of
+         * mixed kinds may fail where Neo4j doesn't, as a count's test may (`countOf`, #738). Guarded by its own test,
+         * `CASE WHEN n.value IS :: STRING THEN toUpper(n.value) END`, it is read only where it is a text.
+         */
+        private fun textTaken(function: Expression.Function, index: Int, value: Value, written: Expression, scope: Map<String, Value>): TextTaken? {
+            val name = function.name.lowercase()
+            val lists = name in LISTS_TAKEN || name == "split" && index == 1
+            if (value !is Value.Json || textKnown(value, written, scope)) return null
+            if (lists && (isList(value) || (givenKind(written, scope) ?: typedKind(written, scope)) == Value.Known.LIST)) return null
+            // A map written, which `reverse()` alone takes as the statement is planned (the others refuse it), fails as the row reads it.
+            val other = value.known != null && value.known != Value.Known.TEXT && !(lists && value.known == Value.Known.LIST)
+            if (!other && !rowKindTold(value, written, scope) { it.isTextual || lists && it.isArray }) return null
+            val x = comparable(carried(value))
+            val taken = TextTaken(function.name, takesOf(function), lists)
+            var read = false
+            // A node or a relationship fails by name as the row reads it ([entityTexted]), in a statement that writes too.
+            val test = takenWrong(taken, x).let { if (mayBeToken(value)) truly("$it AND NOT ${isEntityToken(x)}") else it }
+            afterAggregate(listOf(written)) { kindTested(test, "") { read = true; "" } }
+            return taken.takeIf { read }
+        }
+
+        /**
+         * Whether the statement knows [value], written [written], is a text or null, so a function of texts reads it with no test
+         * of its kind ([textTaken]): a value it makes a text ([isText]: a text function's, `toString()`, `type()`, `randomUUID()`,
+         * a `+` whose every side is a text it makes), or a parameter given a text, a `WITH` carrying it too ([Value.Json.given]).
+         * `n.name + 'x'` is not: a list put together with a text is a list.
+         */
+        private fun textKnown(value: Value.Json, written: Expression, scope: Map<String, Value>): Boolean =
+            isText(value) || value.given == Value.Known.TEXT || givenKind(written, scope) == Value.Known.TEXT
 
         /**
          * [sum], `+` of [left] and [right], whose JSON is [x] and [y], each node or relationship its token ([carried]), failing as a
@@ -13996,7 +14121,7 @@ abstract class SqlCypherCompiler(
             }
             // Read only beside a text that is not null, so a number past SQL's integer beside a null text is null, and a
             // constant out of range is not worked out before any row.
-            fun counted(json: String) = shared("CASE WHEN $text IS NOT NULL THEN ${temporalSql.trunc}(${number(json)}) END") { (n) ->
+            fun counted(json: String) = shared("CASE WHEN $text IS NOT NULL THEN ${countWhole(json, outOfRange)} END") { (n) ->
                 "CASE WHEN $n < 0 OR $n > $MAX_COUNT THEN ${failure(outOfRange, n)} ELSE CAST($n AS INTEGER) END"
             }
             val argument = arguments[index]
@@ -14007,6 +14132,24 @@ abstract class SqlCypherCompiler(
             return shared(comparable(carried(argument))) { (x) ->
                 val kind = failureOf("${function.name}() takes an integer for its $what, not a", "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x)
                 "CASE WHEN $text IS NOT NULL AND ${typeOf(x)} <> 'number' AND NOT (${isJsonNull(x)}) THEN $kind ELSE ${counted(x)} END"
+            }
+        }
+
+        /**
+         * The JSON number [json], a count or `round()`'s precision read from data, its fraction cut off toward zero, as a SQL number:
+         * NaN as 0, as Neo4j 2026.11.0 reads it, as Java casts it to a long (`left('abc', n.nan)` is `""`, `round(1.5, n.nan)` 2.0),
+         * where the SQL stores gave null or failed; an infinity fails as past the range, by [outOfRange] and the infinity's name, as
+         * Neo4j fails it (22003, "The numeric value Infinity is outside the required range"), where Oracle gave null
+         * (liberation-data/drivine-cypher-spec#1004, measured). Where [reached] is given, an infinity fails only where it holds,
+         * and is null else, as `round()` reads its precision only where it rounds a number. Where the store holds neither, as the
+         * statement runs ([nanOf], [infiniteOf]), its number as before.
+         */
+        private fun countWhole(json: String, outOfRange: String, reached: String? = null): String {
+            if (nanOf(json) == null && infiniteOf(json) == null) return "${temporalSql.trunc}(${number(json)})"
+            return shared(json) { (j) ->
+                val failing = failure(outOfRange, nonFiniteName(j)).let { if (reached == null) it else "CASE WHEN $reached THEN $it END" }
+                val nonFinite = listOfNotNull(nanOf(j)?.let { "WHEN $it THEN 0 " }, infiniteOf(j)?.let { "WHEN $it THEN $failing " })
+                "CASE ${nonFinite.joinToString("")}ELSE ${temporalSql.trunc}(${number(j)}) END"
             }
         }
 
@@ -14047,7 +14190,8 @@ abstract class SqlCypherCompiler(
                 if (whole != null && !(signed >= 1)) return whole(number)
                 return places(number, if (signed.isNaN()) "CAST(0 AS INTEGER)" else truncatedWhole(precision))
             }
-            return shared(comparable(json(value)), "${temporalSql.trunc}(${number(comparable(json(precision)))})") { (x, t) ->
+            val rounds = "${typeOf(comparable(json(value)))} = 'number'"
+            return shared(comparable(json(value)), countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds)) { (x, t) ->
                 val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
                 // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
                 "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
@@ -15129,10 +15273,14 @@ abstract class SqlCypherCompiler(
 
         /**
          * Functions of texts, by the places of the arguments each takes as a text, which fail as a row reads a node or a relationship
-         * there ([entityTexted], liberation-data/drivine-cypher-spec#932): those Neo4j refuses one at when it plans the statement
-         * ([VariableKinds.TEXT_ARGUMENTS]), and `reverse()`, which takes a list too.
+         * there ([entityTexted], liberation-data/drivine-cypher-spec#932), and a value of another kind, neither null nor a text, nor
+         * a list where one is taken ([LISTS_TAKEN]), where only the row tells its kind ([textTaken], #1004): those Neo4j refuses one
+         * at when it plans the statement ([VariableKinds.TEXT_ARGUMENTS]), and `reverse()` and `size()`, which take a list too.
          */
-        val TEXT_TAKEN = VariableKinds.TEXT_ARGUMENTS + ("reverse" to listOf(0))
+        val TEXT_TAKEN = VariableKinds.TEXT_ARGUMENTS + ("reverse" to listOf(0)) + ("size" to listOf(0))
+
+        /** The functions of [TEXT_TAKEN] that take a list too, as their texts: `size()` and `reverse()` (#1004). */
+        val LISTS_TAKEN = setOf("size", "reverse")
 
         /** The functions of one value a store writes ([function]) whose result is a text, or null: see [Value.Json.text]. */
         val TEXT_FUNCTIONS = setOf("tostring", "toupper", "tolower", "trim")

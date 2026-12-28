@@ -10143,3 +10143,301 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:A) RETURN n.w"
         rows: [null]
+
+  - name: "A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity"
+    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
+    steps:
+      - cypher: "CREATE (:CyWrite:P {name: 'abc', num: 1, flt: 1.5, flag: true, list: [1, 2], half: 2.5})"
+      - note: "A text that is a number, a float, a truth value or a list as the row reads it fails (22N38, \"Invalid argument to the function trim()\")."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN trim(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN trim(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN trim(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN trim(n.list) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN ltrim(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN ltrim(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN ltrim(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN ltrim(n.list) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN rtrim(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN rtrim(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN rtrim(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN rtrim(n.list) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toUpper(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toUpper(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toUpper(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toUpper(n.list) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toLower(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toLower(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toLower(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN toLower(n.list) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.num, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.flt, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.flag, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.list, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left(n.num, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left(n.flt, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left(n.flag, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left(n.list, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN right(n.num, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN right(n.flt, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN right(n.flag, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN right(n.list, 1) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.num, 'a', 'b') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.flt, 'a', 'b') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.flag, 'a', 'b') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.list, 'a', 'b') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.num, ',') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.flt, ',') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.flag, ',') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.list, ',') AS r"
+        error: true
+      - note: "reverse() and size() of a number, a float or a truth value fail too (22N38); of a list, they read it."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN reverse(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN reverse(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN reverse(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN size(n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN size(n.flt) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN size(n.flag) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN reverse(n.list) AS r"
+        rows: [[2, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN size(n.list) AS r"
+        rows: [2]
+      - note: "reverse() of a map written fails as the row reads it (22N38), not as the statement is planned."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN reverse({k: 1}) AS r"
+        error: true
+      - note: "A separator, a search or a replacement that is a number as the row reads it fails (22G03)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split('a,b', n.num) AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace('abc', n.num, 'x') AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace('abc', 'a', n.num) AS r"
+        error: true
+      - note: "An item unwound of a list of a number and a text fails at the number."
+        only: [neo4j, sql]
+        cypher: "UNWIND [1, 'x'] AS x RETURN trim(x)"
+        error: true
+      - note: "A parameter given a float fails as a row reads it, and over no rows nothing fails (\"Expected a string value for `trim`\"), as a parameter given another kind is refused as the statement is planned (refusals.yaml)."
+        only: [neo4j, sql]
+        cypher: "RETURN trim($p)"
+        parameters: {p: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Nothing) RETURN trim($p)"
+        parameters: {p: 1.5}
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "RETURN toUpper($p)"
+        parameters: {p: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN left($p, 1)"
+        parameters: {p: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN substring($p, 0)"
+        parameters: {p: 1.5}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN replace($p, 'a', 'b')"
+        parameters: {p: 1.5}
+        error: true
+      - note: "A missing value is null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN [trim(n.missing), ltrim(n.missing), rtrim(n.missing), toUpper(n.missing), toLower(n.missing), substring(n.missing, 1), left(n.missing, 1), right(n.missing, 1), replace(n.missing, 'a', 'b'), split(n.missing, ','), reverse(n.missing), size(n.missing)] AS r"
+        rows: [[null, null, null, null, null, null, null, null, null, null, null, null]]
+      - note: "A text is read as before."
+        only: [sql]
+        cypher: "MATCH (n:P) RETURN [toUpper(n.name), trim(n.name + 'x'), substring(n.name, 1), replace(n.name, 'b', 'x'), split(n.name, 'b'), reverse(n.name), size(n.name)] AS r"
+        rows: [["ABC", "abcx", "bc", "axc", ["a", "c"], "cba", 3]]
+      - note: "A list the statement knows is one is read by size() and reverse() as before."
+        only: [sql]
+        cypher: "MATCH (n:P) RETURN [size(keys(n)), size(labels(n)), reverse(split('a,b', ',')), reverse(range(1, 3)), size([1, 2])] AS r"
+        rows: [[6, 2, ["b", "a"], [3, 2, 1], 2]]
+      - only: [sql]
+        cypher: "MATCH (n:P) RETURN size(collect(n.num)) AS r"
+        rows: [1]
+      - note: "Nothing fails where no row reads a value of another kind: a CASE's branch not taken, a coalesce() of a missing value and a text, a node an OPTIONAL MATCH doesn't find, and no row kept."
+        only: [sql]
+        cypher: "MATCH (n:P) RETURN [CASE WHEN n.name = 'none' THEN trim(n.num) ELSE 'kept' END, trim(coalesce(n.missing, ' x '))] AS r"
+        rows: [["kept", "x"]]
+      - only: [sql]
+        cypher: "OPTIONAL MATCH (m:Nothing) RETURN [trim(m.num), size(m.num), reverse(m.num)] AS r"
+        rows: [[null, null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) WITH n WHERE false RETURN trim(n.num) AS r"
+        rows: []
+      - note: "In a statement that writes too, which then writes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) CREATE (:CyWrite:Z {v: trim(n.num)})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (z:Z) RETURN count(z)"
+        rows: [0]
+      - note: "A count that is a float is cut toward zero, as before; one that is NaN reads as 0, as Java casts it to a long, where the SQL stores gave null or failed."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', n.half) AS r"
+        rows: ["ab"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN right('abc', n.half) AS r"
+        rows: ["bc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left('abc', [n, 0.0/0.0][1]) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN right('abc', [n, 0.0/0.0][1]) AS r"
+        rows: [""]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring('abc', [n, 0.0/0.0][1]) AS r"
+        rows: ["abc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring('abc', 0, [n, 0.0/0.0][1]) AS r"
+        rows: [""]
+      - only: [sql]
+        cypher: "MATCH (n:P) RETURN round(1.5, [n, 0.0/0.0][1]) AS r"
+        rows: [2.0]
+      - note: "An infinity fails as past the range, as Neo4j fails a stored one (22003, \"The numeric value Infinity is outside the required range\")."
+        only: [sql]
+        cypher: "MATCH (n:P) RETURN left('abc', [n, 1.0/0.0][1]) AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) RETURN substring('abc', 0, [n, -1.0/0.0][1]) AS r"
+        error: true
+      - note: "Stored, where the store holds NaN and the infinities: Neo4j and Oracle, and SQLite an infinity."
+        only: [neo4j, oracle]
+        cypher: "MATCH (n:P) SET n.nan = $nan, n.inf = $inf"
+        parameters: {nan: {$float: "NaN"}, inf: {$float: "Infinity"}}
+      - only: [sqlite]
+        cypher: "MATCH (n:P) SET n.inf = $inf"
+        parameters: {inf: {$float: "Infinity"}}
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:P) RETURN left('abc', n.nan) AS r"
+        rows: [""]
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:P) RETURN right('abc', n.nan) AS r"
+        rows: [""]
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:P) RETURN substring('abc', n.nan) AS r"
+        rows: ["abc"]
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:P) RETURN substring('abc', 0, n.nan) AS r"
+        rows: [""]
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:P) RETURN left(null, n.nan) AS r"
+        rows: [null]
+      - only: [neo4j, oracle]
+        cypher: "MATCH (n:P) RETURN round(1.5, n.nan) AS r"
+        rows: [2.0]
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P) RETURN left('abc', n.inf) AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P) RETURN left('abc', -n.inf) AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P) RETURN right('abc', n.inf) AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P) RETURN right('abc', -n.inf) AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P) RETURN substring('abc', n.inf) AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P) RETURN substring('abc', 0, n.inf) AS r"
+        error: true

@@ -423,7 +423,9 @@ class OracleCypherCompiler(
     }
 
     /** A `VARCHAR2`, which holds 4,000 bytes: a longer text is null. See [texts], which reads one as a CLOB. */
-    override fun text(json: String) = shared(json) { (x) -> "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '$') END" }
+    override fun text(json: String, taken: TextTaken?) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '$') ${taken?.let { "WHEN ${takenOther(it, kind(x))} THEN CAST(${takenFailure(it, x)} AS VARCHAR2(4000)) " } ?: ""}END"
+    }
 
     /**
      * A text past 4,000 bytes, which [text] reads as null, fails by name, where `toString()` of a list or a map would write it
@@ -433,8 +435,13 @@ class OracleCypherCompiler(
         "COALESCE(${text(x)}, CASE WHEN LENGTH(${longText(x)}) > 0 THEN TO_CHAR(${failure(LONG_ITEM_TEXT, "LENGTH(${longText(x)})")}) END)"
     }
 
-    /** The JSON [json] as a CLOB, where it is a string: a text of any length, slower to read than [text]'s `VARCHAR2`. */
-    private fun longText(json: String) = shared(json) { (x) -> "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '$' RETURNING CLOB) END" }
+    /**
+     * The JSON [json] as a CLOB, where it is a string: a text of any length, slower to read than [text]'s `VARCHAR2`. With
+     * [taken], failing where it is of another kind, as [text] fails.
+     */
+    private fun longText(json: String, taken: TextTaken? = null) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '$' RETURNING CLOB) ${taken?.let { "WHEN ${takenOther(it, kind(x))} THEN TO_CLOB(CAST(${takenFailure(it, x)} AS VARCHAR2(4000))) " } ?: ""}END"
+    }
 
     /**
      * [body] over the texts as [text] reads them, `VARCHAR2`s, and where it gives null, over them as CLOBs (#298). A text
@@ -448,7 +455,7 @@ class OracleCypherCompiler(
      * CLOB, and searched or compared, beside such a subquery for each of two rows or more (#370), where the property was
      * left where it is read, and where it was bound as JSON and read as a CLOB from that.
      */
-    override fun texts(vararg jsons: String, body: (List<String>) -> String): String = texts(*jsons, lengths = null, body = body)
+    override fun texts(vararg jsons: String, taken: List<TextTaken?>, body: (List<String>) -> String): String = texts(*jsons, lengths = null, taken = taken, body = body)
 
     /**
      * [texts], and where [lengths] is given, where [body] gives null over them as `VARCHAR2`s and as CLOBs, [lengths] over
@@ -456,16 +463,21 @@ class OracleCypherCompiler(
      * and as a CLOB, as Oracle's empty text is, so [body] gives null where one is: [lengths] answers for it (#416). It is
      * read only there, as `COALESCE` reads a value only where those before it are null.
      */
-    private fun texts(vararg jsons: String, lengths: ((List<String>) -> String)?, guarded: Boolean = false, whereSecondEmpty: ((List<String>) -> String)? = null, body: (List<String>) -> String): String {
+    private fun texts(
+        vararg jsons: String, lengths: ((List<String>) -> String)?, guarded: Boolean = false, whereSecondEmpty: ((List<String>) -> String)? = null,
+        taken: List<TextTaken?> = emptyList(), body: (List<String>) -> String,
+    ): String {
         val properties = jsons.map(::besideLong)
-        if (!binds(*jsons) || properties.none { it }) return shared(*jsons) { xs -> textsOf(xs.map { textsOf(it, lengths != null) }, lengths, guarded, whereSecondEmpty, body) }
+        val first = guarded && lengths != null
+        if (!binds(*jsons) || properties.none { it }) return shared(*jsons) { xs -> textsOf(xs.mapIndexed { i, x -> textsOf(x, lengths != null, readsTaken(taken.getOrNull(i), first)) }, lengths, guarded, whereSecondEmpty, body) }
         // Within a body given CLOBs, a property's CLOB alone: its VARCHAR2 is not read. Its length, where it is asked for.
         val columns = jsons.withIndex().flatMap { (i, json) ->
-            fun rest() = listOfNotNull(lengths?.let { textLengthOf(json) }, whereSecondEmpty?.let { writtenOf(json) })
+            val tested = readsTaken(taken.getOrNull(i), first)
+            fun rest() = listOfNotNull(lengths?.let { textLengthOf(json, tested.length) }, whereSecondEmpty?.let { writtenOf(json) })
             when {
                 !properties[i] -> listOf(json)
-                long -> listOf(textOf(json, clob = true)) + rest()
-                else -> listOf(textOf(json, clob = false), textOf(json, clob = true)) + rest()
+                long -> listOf(textOf(json, clob = true, tested.whole)) + rest()
+                else -> listOf(textOf(json, clob = false, tested.short), textOf(json, clob = true, tested.whole)) + rest()
             }
         }
         return sharedBound(*columns.toTypedArray()) { names ->
@@ -474,7 +486,7 @@ class OracleCypherCompiler(
                 fun length() = if (lengths != null) next.next() else "NULL"
                 fun written() = if (whereSecondEmpty != null) next.next() else "NULL"
                 when {
-                    !properties[i] -> textsOf(next.next(), lengths != null)
+                    !properties[i] -> textsOf(next.next(), lengths != null, readsTaken(taken.getOrNull(i), first))
                     long -> next.next().let { whole -> Texts(whole, whole, length(), written()) }
                     else -> Texts(next.next(), next.next(), length(), written())
                 }
@@ -486,8 +498,25 @@ class OracleCypherCompiler(
     /** A text as a `VARCHAR2`, null past 4,000 bytes, and as a CLOB; its [length]; and [written], as JSON: see [texts] and [writtenOf]. */
     private data class Texts(val short: String, val whole: String, val length: String, val written: String)
 
-    /** The JSON [json]'s texts, and where [length], its length: see [textOf] and [textLengthOf]. */
-    private fun textsOf(json: String, length: Boolean) = Texts(textOf(json, clob = false), textOf(json, clob = true), if (length) textLengthOf(json) else "NULL", writtenOf(json))
+    /** The JSON [json]'s texts, and where [length], its length, each read as [taken] says: see [textOf] and [textLengthOf]. */
+    private fun textsOf(json: String, length: Boolean, taken: TextsTaken = TextsTaken()) =
+        Texts(textOf(json, clob = false, taken.short), textOf(json, clob = true, taken.whole), if (length) textLengthOf(json, taken.length) else "NULL", writtenOf(json))
+
+    /** What each of a text's reads, its `VARCHAR2`, its CLOB and its length, is read as ([text]): see [readsTaken]. */
+    private data class TextsTaken(val short: TextTaken? = null, val whole: TextTaken? = null, val length: TextTaken? = null)
+
+    /**
+     * [taken] on the read of a text [textsOf] reads first, alone, so a value of another kind fails there and no other read
+     * repeats the test: its length where those are read first ([first], a `REPLACE`'s guard), its CLOB in a body given CLOBs
+     * ([long]), and else its `VARCHAR2`, which `COALESCE` reads before the CLOB and the length (#1004). Each read held it, the
+     * statement grew by three tests' SQL at each text.
+     */
+    private fun readsTaken(taken: TextTaken?, first: Boolean): TextsTaken = when {
+        taken == null -> TextsTaken()
+        first -> TextsTaken(length = taken)
+        long -> TextsTaken(whole = taken)
+        else -> TextsTaken(short = taken)
+    }
 
     /**
      * [body] over [texts] as `VARCHAR2`s, and where it gives null, as CLOBs, and then [lengths] over their lengths: see [texts].
@@ -521,15 +550,19 @@ class OracleCypherCompiler(
         return try { body() } finally { long = before }
     }
 
-    /** The JSON [json] as text, where it is a string: a CLOB where [clob], else as [text] reads it; a property by its own path (see [direct]). */
-    private fun textOf(json: String, clob: Boolean) = direct(if (clob) longText(json) else text(json), json)
+    /**
+     * The JSON [json] as text, where it is a string: a CLOB where [clob], else as [text] reads it; a property by its own path (see
+     * [direct]). With [taken], failing where it is of another kind ([text]): the `VARCHAR2`, the CLOB and the length alike, as
+     * [textsOf] may read any of them first.
+     */
+    private fun textOf(json: String, clob: Boolean, taken: TextTaken? = null) = direct(if (clob) longText(json, taken) else text(json, taken), json)
 
     /**
      * The length of the JSON [json], where it is a string, an empty one too, and of any length; a property by its own path
      * (see [direct]). Oracle counts it in UTF-8 bytes, not characters (a character past U+FFFF is 4), so only whether it
      * is 0 is read.
      */
-    private fun textLengthOf(json: String) = direct(textLength(json), json)
+    private fun textLengthOf(json: String, taken: TextTaken? = null) = direct(textLength(json, taken), json)
 
     /**
      * The JSON [json], where it is a string, as JSON writes it in ASCII, its quotes too; a property by its own path, as
@@ -539,7 +572,9 @@ class OracleCypherCompiler(
     private fun writtenOf(json: String) = propertyRead(json)?.let { (props, path) -> "JSON_QUERY($props, $path RETURNING CLOB ASCII)" }
         ?: "JSON_SERIALIZE($json RETURNING CLOB ASCII)"
 
-    private fun textLength(json: String) = shared(json) { (x) -> "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '\$.length()' RETURNING NUMBER) END" }
+    private fun textLength(json: String, taken: TextTaken? = null) = shared(json) { (x) ->
+        "CASE WHEN ${kind(x)} = 'string' THEN JSON_VALUE($x, '\$.length()' RETURNING NUMBER) ${taken?.let { "WHEN ${takenOther(it, kind(x))} THEN ${takenFailure(it, x)} " } ?: ""}END"
+    }
 
     /**
      * Any text starts with, ends with and holds the empty text, and the empty text no other, as in Cypher: Oracle's empty
@@ -585,12 +620,15 @@ class OracleCypherCompiler(
      * read first, on every row, where the other functions read them only where both reads give null. Where the second text,
      * what to replace or the separator, is empty, [whereSecondEmpty] answers: see [textsOf].
      */
-    override fun madeText(vararg jsons: String, counts: (String) -> List<String>, empty: Any, whereFirstEmpty: Boolean, guarded: Boolean, whereSecondEmpty: ((List<String>) -> String)?, body: (List<String>) -> String) =
+    override fun madeText(
+        vararg jsons: String, counts: (String) -> List<String>, empty: Any, whereFirstEmpty: Boolean, guarded: Boolean, whereSecondEmpty: ((List<String>) -> String)?,
+        taken: List<TextTaken?>, body: (List<String>) -> String,
+    ) =
         texts(*jsons, lengths = { lengths ->
             val given = (if (whereFirstEmpty) listOf("${lengths.first()} = 0") else emptyList()) +
                 lengths.map { "$it IS NOT NULL" } + counts(lengths.first()).map { "$it IS NOT NULL" }
             "CASE WHEN ${given.joinToString(" AND ")} THEN ${literalJson(empty)} END"
-        }, guarded = guarded, whereSecondEmpty = whereSecondEmpty, body = body)
+        }, guarded = guarded, whereSecondEmpty = whereSecondEmpty, taken = taken, body = body)
 
     /** Whether [json] is a property as [propertyOf] reads it, short beside a long value: see [texts] and [sharedSum]. */
     private fun besideLong(json: String) = json.length <= SHARED_ABOVE && propertyRead(json) != null
@@ -3141,6 +3179,19 @@ class OracleCypherCompiler(
         }
         return "$name($t)"
     }
+
+    /** By the JSON's own kind, `double` and `float` among the kinds failed, as [typeOf] reads it through a `DECODE`. */
+    override fun takenWrong(taken: TextTaken, json: String) = "NVL(${kind(json)}, 'null') NOT IN ('null', 'string'${if (taken.lists) ", 'array'" else ""})"
+
+    override fun takenFunction(name: String, json: String, taken: TextTaken): String? = when (name) {
+        "size" -> "CASE WHEN ${kind(json)} = 'array' THEN JSON_SCALAR(JSON_VALUE($json, '\$.size()' RETURNING NUMBER)) " +
+            "WHEN ${kind(json)} = 'string' THEN JSON_SCALAR(COALESCE(LENGTH(JSON_VALUE($json, '\$')), LENGTH(JSON_VALUE($json, '\$' RETURNING CLOB)), 0)) " +
+            "WHEN ${takenOther(taken, kind(json))} THEN ${failed(takenFailure(taken, json))} END"
+        "tolower" -> madeText(json, taken = listOf(taken)) { (t) -> scalar(cased(t, upper = false)) }
+        "toupper" -> madeText(json, taken = listOf(taken)) { (t) -> scalar(cased(t, upper = true)) }
+        "trim" -> madeText(json, taken = listOf(taken)) { (t) -> scalar("TRIM($t)") }
+        else -> null
+    }?.let { direct(it, json) }
 
     private fun functionOf(name: String, json: String): String? = when (name) {
         // A text past 4,000 bytes, null as a VARCHAR2, is measured as a CLOB (#298); a text null as both is empty (#416).

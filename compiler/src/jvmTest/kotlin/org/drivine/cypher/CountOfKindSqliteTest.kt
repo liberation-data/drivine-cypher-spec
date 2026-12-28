@@ -93,7 +93,8 @@ class CountOfKindSqliteTest {
                 "MATCH (n:A) RETURN date() + duration('P1D')", "MATCH (n:A) RETURN n.d + duration('P1D')",
             ).forEach { cypher ->
                 val sql = compiler.compile(cypher).sql
-                assertTrue("as in Neo4j." !in sql.replace("from 0 to 2147483647, as in Neo4j.", ""), "${compiler::class.simpleName}: $cypher: $sql")
+                // A text read from a property is tested for its kind (#1004), which is no count's test.
+                assertTrue("takes an integer for its" !in sql && "+ of a" !in sql, "${compiler::class.simpleName}: $cypher: $sql")
             }
             val given = compiler.compile("MATCH (n:A) RETURN left(n.name, \$c)", mapOf("c" to 2L)).sql
             assertTrue("takes an integer for its length, not a" !in given.replace("''", "'"), "${compiler::class.simpleName}: $given")

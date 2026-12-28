@@ -1,0 +1,142 @@
+package org.drivine.cypher
+
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.ObjectMapper
+import org.drivine.cypher.spec.CypherSpec
+import org.drivine.cypher.sql.OracleCypherCompiler
+import org.drivine.cypher.sql.PostgresCypherCompiler
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.store.SqliteFunctions
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * liberation-data/drivine-cypher-spec#1004: a text function's text, `size()`'s and `reverse()`'s, and `replace()`'s and `split()`'s
+ * other texts, that are a number, a float, a truth value or a list as the row reads it (no list where a list is taken), fail
+ * there, as Neo4j 2026.11.0 fails them (22N38, 22G03), where the SQL stores gave null; and a count, or `round()`'s precision,
+ * that is NaN reads as 0, where an infinity fails. What each gives is the spec's (writes.yaml): this runs SQLite's steps, the
+ * failures by name, and reads what each store compiles for where a test is and isn't written.
+ */
+class TextOfKindSqliteTest {
+
+    private val writes = CypherSpec.load("writes.yaml")
+    private val case = writes.cases.single { it.name == "A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity" }
+    private val json = ObjectMapper()
+
+    private fun value(node: JsonNode): Any? = when {
+        node.isNull -> null
+        node.isIntegralNumber -> node.longValue()
+        node.isNumber -> node.doubleValue()
+        node.isTextual -> node.asText()
+        node.isBoolean -> node.booleanValue()
+        node.isArray -> node.map { value(it) }
+        else -> json.treeToValue(node, Any::class.java)
+    }
+
+    private fun rows(table: List<List<String>>): List<Any?> = table.map { row -> row.map { value(json.readTree(it)) }.let { if (it.size == 1) it[0] else it } }
+
+    /** A store with each library's own `drivine_split` and `drivine_reverse`, which the module doesn't implement, as Java gives them. */
+    private fun store() = SqliteStore().also { store ->
+        store.register(SqliteFunctions.SPLIT, object : org.sqlite.Function() {
+            override fun xFunc() {
+                val text = value_text(0) ?: return result()
+                result(json.writeValueAsString(text.split(value_text(1) ?: return result())))
+            }
+        }, 2)
+        store.register(SqliteFunctions.REVERSE, object : org.sqlite.Function() {
+            override fun xFunc() = value_text(0)?.let { result(StringBuilder(it).reverse().toString()) } ?: result()
+        }, 1)
+    }
+
+    /**
+     * How a failure of a step reads: named by the function, what it takes and the kind the row read; a count past its range;
+     * a kind refused as the statement is planned; or, in a statement that writes, as its test of the kinds it reads fails it.
+     */
+    private val named = Regex(
+        """\w+\(\) takes (a text|texts|a text or a list), not a (number|truth value|list|map), as in Neo4j\.""" +
+            """|\w+\(\) takes a (length|start) from 0 to 2147483647, as in Neo4j\.""" +
+            """|A value is of a kind Neo4j fails the statement for""",
+    )
+
+    @Test
+    fun `the spec's steps give Neo4j 2026_11's rows on SQLite, and fail by name where it fails`() {
+        // Each failure as the step fails, its parameters as the spec gives them (`{$float: …}` the double it names).
+        val failures = mutableListOf<Pair<String, String>>()
+        store().use { store ->
+            writes.copy(cases = listOf(case)).tests("sqlite", before = {}) { step ->
+                runCatching { rows(store.table(step.cypher, step.parameters)) }.onFailure { failures += step.cypher to it.message.orEmpty() }.getOrThrow()
+            }.forEach { it.executable.execute() }
+        }
+        failures.forEach { (cypher, message) -> assertTrue(named.containsMatchIn(message), "$cypher: $message") }
+        assertEquals(case.steps.count { it.runsOn("sqlite") && it.error != null }, failures.size)
+        assertEquals(65, failures.size)
+    }
+
+    private val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
+
+    private fun sql(compiler: org.drivine.cypher.sql.SqlCypherCompiler, cypher: String, parameters: Map<String, Any?> = emptyMap()) =
+        compiler.compile(cypher, parameters).sql.replace("''", "'")
+
+    @Test
+    fun `a text whose kind only the row tells is tested on every store, in each function and at each text it takes`() {
+        val tested = mapOf(
+            "MATCH (n:A) RETURN trim(n.v)" to "trim() takes a text, not a",
+            "MATCH (n:A) RETURN ltrim(n.v)" to "ltrim() takes a text, not a",
+            "MATCH (n:A) RETURN toUpper(n.v)" to "toUpper() takes a text, not a",
+            "MATCH (n:A) RETURN toLower(n.v)" to "toLower() takes a text, not a",
+            "MATCH (n:A) RETURN substring(n.v, 1)" to "substring() takes a text, not a",
+            "MATCH (n:A) RETURN left(n.v, 1)" to "left() takes a text, not a",
+            "MATCH (n:A) RETURN replace('abc', 'a', n.v)" to "replace() takes texts, not a",
+            "MATCH (n:A) RETURN split('a,b', n.v)" to "split() takes texts, not a",
+            "MATCH (n:A) RETURN size(n.v)" to "size() takes a text or a list, not a",
+            "MATCH (n:A) RETURN reverse(n.v)" to "reverse() takes a text or a list, not a",
+            "MATCH (n:A) RETURN trim(n.name + 'x')" to "trim() takes a text, not a",
+            "UNWIND [1, 'x'] AS x RETURN trim(x)" to "trim() takes a text, not a",
+            "RETURN reverse({k: 1})" to "reverse() takes a text or a list, not a",
+        )
+        compilers.forEach { compiler ->
+            tested.forEach { (cypher, message) ->
+                assertTrue(message in sql(compiler, cypher), "${compiler::class.simpleName}: $cypher: ${sql(compiler, cypher)}")
+            }
+            assertTrue("trim() takes a text, not a" in sql(compiler, "RETURN trim(\$p)", mapOf("p" to 1.5)), "${compiler::class.simpleName}: a float given")
+        }
+    }
+
+    @Test
+    fun `a value the statement knows is a text, or a list where one is taken, is read with no test`() {
+        val untested = listOf(
+            "MATCH (n:A) RETURN trim(toString(n.v))", "MATCH (n:A) RETURN toUpper(trim(toString(n.v)))", "MATCH (n:A) RETURN trim(randomUUID())",
+            "MATCH (n:A) RETURN trim('a' + 'b')", "MATCH (n:A) RETURN left(substring(toUpper(toString(n.v)), 1), 2)", "MATCH ()-[r]->() RETURN toLower(type(r))",
+            "MATCH (n:A) WITH \$p AS s RETURN trim(s)", "MATCH (n:A) RETURN trim(\$p)", "UNWIND ['a', 'b'] AS x RETURN trim(x)",
+            "MATCH (n:A) RETURN [size(keys(n)), size(labels(n)), reverse(range(1, 3)), size(split('a,b', ',')), reverse([1, 2])]",
+            "MATCH (n:A) RETURN size(collect(n.name))", "MATCH (n:A) RETURN split(toString(n.v), ',')",
+        )
+        compilers.forEach { compiler ->
+            untested.forEach { cypher ->
+                val sql = sql(compiler, cypher, mapOf("p" to "x"))
+                assertTrue("takes a text" !in sql && "takes texts" !in sql, "${compiler::class.simpleName}: $cypher: $sql")
+            }
+        }
+    }
+
+    @Test
+    fun `in a statement that writes, the test is the statement's, before it writes, and no reader fails`() {
+        compilers.forEach { compiler ->
+            val sql = sql(compiler, "MATCH (n:A) SET n.u = toUpper(n.v)")
+            assertTrue("toUpper() takes a text, not a" !in sql, "${compiler::class.simpleName}: $sql")
+            assertTrue("A value is of a kind Neo4j fails the statement for" in sql, "${compiler::class.simpleName}: $sql")
+        }
+    }
+
+    @Test
+    fun `a count that is NaN reads as 0 and one that is an infinity fails, on every store, by its name`() {
+        compilers.forEach { compiler ->
+            val sql = sql(compiler, "MATCH (n:A) RETURN left('abc', [n, 0.0/0.0][1])")
+            assertTrue("left() takes a length from 0 to 2147483647, as in Neo4j." in sql, "${compiler::class.simpleName}: $sql")
+        }
+        // Oracle holds NaN and the infinities in what it stores, so it tests a count read from data for either.
+        val oracle = sql(OracleCypherCompiler("g"), "MATCH (n:A) RETURN left('abc', n.c), round(1.5, n.p)")
+        assertTrue("IS NAN" in oracle && "IS INFINITE" in oracle, oracle)
+    }
+}

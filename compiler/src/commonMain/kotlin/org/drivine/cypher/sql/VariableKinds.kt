@@ -1352,8 +1352,8 @@ internal class VariableKinds(
      * `trim(1)`, `toUpper(true)`, `left([1], 1)`, `trim(${'$'}p)` of a list, a map, an integer or a truth value, as Neo4j refuses
      * each then ("Type mismatch: expected String but was Integer", or of a parameter "Type mismatch for parameter 'p'"), where the
      * SQL stores gave null (#997, measured). `split()`'s separator may be a list, as Neo4j takes a list of texts there. A parameter
-     * given a float, which Neo4j types as any value ([givenType]) and fails as a row reads it, is compiled as before, null
-     * there (#1004), and a path or a point to the message of its own ([REFUSED_ELSEWHERE]).
+     * given a float, which Neo4j types as any value ([givenType]) and fails as a row reads it, fails as a row reads it
+     * (`SqlCypherCompiler`'s `textTaken`, #1004), and a path or a point to the message of its own ([REFUSED_ELSEWHERE]).
      * `reverse()` of one Neo4j fails only as a row reads it, and so does a function of texts of a value it types as any value,
      * `[n, 'x'][0]` or a `CASE` of a node and a text: the compiler fails those as the row reads a node there.
      */

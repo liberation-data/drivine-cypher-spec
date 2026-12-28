@@ -211,7 +211,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun integral(json: String) = "(json_type($json) = 'integer')"
 
-    override fun text(json: String) = shared(json) { (x) -> "CASE WHEN json_type($x) = 'text' THEN $x ->> '$' END" }
+    override fun text(json: String, taken: TextTaken?) = shared(json) { (x) ->
+        "CASE WHEN json_type($x) = 'text' THEN $x ->> '$' ${taken?.let { "WHEN ${takenOther(it, "json_type($x)")} THEN ${takenFailure(it, x)} " } ?: ""}END"
+    }
 
     override fun boolOf(json: String) = "(CASE json_type($json) WHEN 'true' THEN 1 WHEN 'false' THEN 0 END)"
 
@@ -782,14 +784,31 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun containsText(a: String, b: String) = "(instr($a, $b) > 0)"
 
+    /** By `json_type`, whose text is `text`, as [typeOf] reads it through a `CASE` of its names. */
+    override fun takenWrong(taken: TextTaken, json: String) = "COALESCE(json_type($json), 'null') NOT IN ('null', 'text'${if (taken.lists) ", 'array'" else ""})"
+
+    override fun takenFunction(name: String, json: String, taken: TextTaken): String? = when (name) {
+        "size" -> shared(json) { (x) ->
+            "CASE json_type($x) WHEN 'array' THEN json_quote(json_array_length($x)) WHEN 'text' THEN json_quote(${shared("$x ->> '$'") { (t) -> nulGuarded(t, "length", "length($t)") }}) " +
+                "ELSE CASE WHEN ${takenOther(taken, "json_type($x)")} THEN ${takenFailure(taken, x)} END END"
+        }
+        else -> textFunction(name, json, taken)
+    }
+
+    /** `toLower`, `toUpper` or `trim` ([name]) of the JSON [json], read as [taken] says where it is given ([text]). */
+    private fun textFunction(name: String, json: String, taken: TextTaken?): String? = when (name) {
+        "tolower" -> scalar("${SqliteFunctions.LOWER}(${text(json, taken)})")
+        "toupper" -> scalar("${SqliteFunctions.UPPER}(${text(json, taken)})")
+        "trim" -> scalar("trim(${text(json, taken)}, $WHITESPACE)")
+        else -> null
+    }
+
     override fun function(name: String, json: String): String? = when (name) {
         "keys" -> shared(json) { (x) -> keysOrFailure(x, typeOf(x), "(SELECT json_group_array(u.k ORDER BY u.k) FROM (SELECT ${unescapedKey("k.key")} AS k FROM json_each($x) k) u)") }
         "size" -> shared(json) { (x) ->
             "CASE json_type($x) WHEN 'array' THEN json_quote(json_array_length($x)) WHEN 'text' THEN json_quote(${shared("$x ->> '$'") { (t) -> nulGuarded(t, "length", "length($t)") }}) END"
         }
-        "tolower" -> scalar("${SqliteFunctions.LOWER}(${text(json)})")
-        "toupper" -> scalar("${SqliteFunctions.UPPER}(${text(json)})")
-        "trim" -> scalar("trim(${text(json)}, $WHITESPACE)")
+        "tolower", "toupper", "trim" -> textFunction(name, json, null)
         // A string is itself; anything else is the text of its JSON.
         "tostring" -> shared(json) { (x) ->
             (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '\"NaN\"' ELSE " else "") +

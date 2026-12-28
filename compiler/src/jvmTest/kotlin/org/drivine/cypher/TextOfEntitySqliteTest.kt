@@ -85,12 +85,13 @@ class TextOfEntitySqliteTest {
                 assertTrue(message in sql.replace("''", "'"), "${compiler::class.simpleName}: $cypher: $sql")
             }
             // None where no node can reach the value, nor in a STARTS WITH, nor where a node is the text matched, as Neo4j gives null.
+            // A text read from a property is tested for its kind (#1004), which names no node.
             listOf(
                 "MATCH (n:A) RETURN trim(n.name)", "MATCH (n:A) RETURN trim(['x', 'y'][0])", "MATCH (n:A) RETURN n.name + 'x'",
                 "MATCH (n:A) RETURN [n, 'x'][0] STARTS WITH 'a'", "MATCH (n:A) RETURN [n, 'x'][0] =~ 'a'", "MATCH (n:A) RETURN n + [1]",
             ).forEach { cypher ->
-                val sql = compiler.compile(cypher).sql
-                assertTrue("as in Neo4j." !in sql, "${compiler::class.simpleName}: $cypher: $sql")
+                val sql = compiler.compile(cypher).sql.replace("''", "'")
+                assertTrue("node, as in Neo4j." !in sql && " takes a list, not a " !in sql, "${compiler::class.simpleName}: $cypher: $sql")
             }
         }
     }

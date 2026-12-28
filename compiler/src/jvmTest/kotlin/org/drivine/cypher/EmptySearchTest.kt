@@ -40,7 +40,8 @@ class EmptySearchTest {
     fun `on Postgres and SQLite, replace of the empty text given asks nothing as it runs`() {
         for ((compiler, _) in stores.drop(1)) {
             val sql = compiler.compile("MATCH (n:N) RETURN replace(n.t, '', 'b')", emptyMap()).sql
-            assertTrue(!Regex("REPLACE\\(", RegexOption.IGNORE_CASE).containsMatchIn(sql.replace("JSON_REPLACE(", "")), sql)
+            // The test of the text's kind names replace() in its failure (#1004), which calls nothing.
+            assertTrue(!Regex("REPLACE\\(", RegexOption.IGNORE_CASE).containsMatchIn(sql.replace("JSON_REPLACE(", "").replace("replace() takes", "")), sql)
         }
     }
 

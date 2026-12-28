@@ -324,7 +324,9 @@ class PostgresCypherCompiler(
 
     override fun integral(json: String) = shared(json) { (x) -> "(jsonb_typeof($x) = 'number' AND ($x #>> '{}') ~ '^-?[0-9]+$')" }
 
-    override fun text(json: String) = shared(json) { (x) -> "CASE WHEN jsonb_typeof($x) = 'string' THEN $x #>> '{}' END" }
+    override fun text(json: String, taken: TextTaken?) = shared(json) { (x) ->
+        "CASE WHEN jsonb_typeof($x) = 'string' THEN $x #>> '{}' ${taken?.let { "WHEN ${takenOther(it, "jsonb_typeof($x)")} THEN CAST(${takenFailure(it, x)} AS text) " } ?: ""}END"
+    }
 
     /** Of the type `text`, which a function of any type, `to_jsonb` among them, takes as it takes a text read. */
     override fun textLiteralOf(text: String) = "CAST(${literal(text)} AS text)"
@@ -1168,10 +1170,7 @@ class PostgresCypherCompiler(
         "keys" -> shared(json) { (x) ->
             keysOrFailure(x, "jsonb_typeof($x)", "(SELECT COALESCE(jsonb_agg(u.k ORDER BY u.k), '[]'::jsonb) FROM (SELECT ${unescapedKey("o.k")} AS k FROM jsonb_object_keys($x) o (k)) u)")
         }
-        "size" -> "CASE jsonb_typeof($json) WHEN 'array' THEN to_jsonb(jsonb_array_length($json)) WHEN 'string' THEN to_jsonb(length($json #>> '{}')) END"
-        "tolower" -> shared(text(json)) { (t) -> "to_jsonb(${PostgresCasing.lower(t) { replaced, body -> shared(replaced) { (r) -> body(r) } }})" }
-        "toupper" -> shared(text(json)) { (t) -> "to_jsonb(${uppered(t)})" }
-        "trim" -> "to_jsonb(btrim(${text(json)}))"
+        "size", "tolower", "toupper", "trim" -> textFunction(name, json, null)
         "tostring" -> "to_jsonb(${asText(json)})"
         // Of a value the statement may not know is a text, [function] with mayBeText reads one: see [toInteger].
         "tointeger" -> toInteger(json, texts = false)
@@ -1183,6 +1182,21 @@ class PostgresCypherCompiler(
         "last" -> ofList(json) { "($it -> -1)" }
         // abs() of the least long is past a long's range (#822).
         "abs" -> scalar("abs(${number(json)})".let { if (absRanged) it else longRanged(it, json, json, integers = false) })
+        else -> null
+    }
+
+    override fun takenFunction(name: String, json: String, taken: TextTaken) = textFunction(name, json, taken)
+
+    /** `size`, `toLower`, `toUpper` or `trim` ([name]) of the JSON [json], read as [taken] says where it is given ([text]). */
+    private fun textFunction(name: String, json: String, taken: TextTaken?): String? = when (name) {
+        "size" -> if (taken == null) "CASE jsonb_typeof($json) WHEN 'array' THEN to_jsonb(jsonb_array_length($json)) WHEN 'string' THEN to_jsonb(length($json #>> '{}')) END"
+        else shared(json) { (x) ->
+            "CASE WHEN jsonb_typeof($x) = 'array' THEN to_jsonb(jsonb_array_length($x)) WHEN jsonb_typeof($x) = 'string' THEN to_jsonb(length($x #>> '{}')) " +
+                "WHEN ${takenOther(taken, "jsonb_typeof($x)")} THEN to_jsonb(${takenFailure(taken, x)}) END"
+        }
+        "tolower" -> shared(text(json, taken)) { (t) -> "to_jsonb(${PostgresCasing.lower(t) { replaced, body -> shared(replaced) { (r) -> body(r) } }})" }
+        "toupper" -> shared(text(json, taken)) { (t) -> "to_jsonb(${uppered(t)})" }
+        "trim" -> "to_jsonb(btrim(${text(json, taken)}))"
         else -> null
     }
 
