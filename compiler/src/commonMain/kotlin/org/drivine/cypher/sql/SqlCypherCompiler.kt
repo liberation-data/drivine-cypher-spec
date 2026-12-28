@@ -13474,11 +13474,21 @@ abstract class SqlCypherCompiler(
         /**
          * Whether the statement knows [value], written [written], is a text or null, so a function of texts reads it with no test
          * of its kind ([textTaken]): a value it makes a text ([isText]: a text function's, `toString()`, `type()`, `randomUUID()`,
-         * a `+` whose every side is a text it makes), or a parameter given a text, a `WITH` carrying it too ([Value.Json.given]).
-         * `n.name + 'x'` is not: a list put together with a text is a list.
+         * a `+` whose every side is a text it makes), or a parameter given a text, a `WITH` carrying it too ([Value.Json.given]),
+         * and a `+` whose every side is one of these ([textWritten]). `n.name + 'x'` is not: a list put together with a text is a list.
          */
         private fun textKnown(value: Value.Json, written: Expression, scope: Map<String, Value>): Boolean =
-            isText(value) || value.given == Value.Known.TEXT || givenKind(written, scope) == Value.Known.TEXT
+            isText(value) || value.given == Value.Known.TEXT || givenKind(written, scope) == Value.Known.TEXT || textWritten(written, scope)
+
+        /**
+         * Whether [expression] is a text or null the statement gives or makes, as [textKnown] reads one: a text written or a parameter
+         * given one, a variable bound to such a value, and a `+` of two such, `t + t` of `WITH ${'$'}t AS t`.
+         */
+        private fun textWritten(expression: Expression, scope: Map<String, Value>): Boolean = when (expression) {
+            is Expression.Binary -> expression.operator == Operator.ADD && textWritten(expression.left, scope) && textWritten(expression.right, scope)
+            is Expression.Variable -> (scope[expression.name] as? Value.Json)?.let { isText(it) || it.given == Value.Known.TEXT } == true
+            else -> givenKind(expression, scope) == Value.Known.TEXT
+        }
 
         /**
          * [sum], `+` of [left] and [right], whose JSON is [x] and [y], each node or relationship its token ([carried]), failing as a

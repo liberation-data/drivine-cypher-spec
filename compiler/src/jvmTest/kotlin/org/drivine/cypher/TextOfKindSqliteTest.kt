@@ -108,7 +108,7 @@ class TextOfKindSqliteTest {
         val untested = listOf(
             "MATCH (n:A) RETURN trim(toString(n.v))", "MATCH (n:A) RETURN toUpper(trim(toString(n.v)))", "MATCH (n:A) RETURN trim(randomUUID())",
             "MATCH (n:A) RETURN trim('a' + 'b')", "MATCH (n:A) RETURN left(substring(toUpper(toString(n.v)), 1), 2)", "MATCH ()-[r]->() RETURN toLower(type(r))",
-            "MATCH (n:A) WITH \$p AS s RETURN trim(s)", "MATCH (n:A) RETURN trim(\$p)", "UNWIND ['a', 'b'] AS x RETURN trim(x)",
+            "MATCH (n:A) WITH \$p AS s RETURN trim(s)", "MATCH (n:A) WITH \$p AS s RETURN trim(s + s + 'x')", "MATCH (n:A) RETURN trim(\$p)", "UNWIND ['a', 'b'] AS x RETURN trim(x)",
             "MATCH (n:A) RETURN [size(keys(n)), size(labels(n)), reverse(range(1, 3)), size(split('a,b', ',')), reverse([1, 2])]",
             "MATCH (n:A) RETURN size(collect(n.name))", "MATCH (n:A) RETURN split(toString(n.v), ',')",
         )
