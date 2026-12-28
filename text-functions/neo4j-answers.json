@@ -1,0 +1,3023 @@
+{
+"trim/1/0/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"trim/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"trim/1/0/int/ret": {
+"fail": "Expected a string value for `trim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"trim/1/0/int/where": {
+"fail": "Expected a string value for `trim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"trim/1/0/float/ret": {
+"fail": "Expected a string value for `trim`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"trim/1/0/float/where": {
+"fail": "Expected a string value for `trim`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"trim/1/0/bool/ret": {
+"fail": "Expected a string value for `trim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"trim/1/0/bool/where": {
+"fail": "Expected a string value for `trim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"trim/1/0/list/ret": {
+"fail": "Expected a string value for `trim`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"trim/1/0/list/where": {
+"fail": "Expected a string value for `trim`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"trim/1/0/textlist/ret": {
+"fail": "Expected a string value for `trim`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"trim/1/0/textlist/where": {
+"fail": "Expected a string value for `trim`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"trim/1/0/nan/ret": {
+"fail": "Expected a string value for `trim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"trim/1/0/nan/where": {
+"fail": "Expected a string value for `trim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"trim/1/0/inf/ret": {
+"fail": "Expected a string value for `trim`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"trim/1/0/inf/where": {
+"fail": "Expected a string value for `trim`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"trim/1/0/ninf/ret": {
+"fail": "Expected a string value for `trim`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"trim/1/0/ninf/where": {
+"fail": "Expected a string value for `trim`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"trim/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"trim/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"trim/1/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN trim(m) AS r\"\n                              "
+},
+"trim/1/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE trim(m) IS NOT NULL RETURN count(*) AS r\"\n   "
+},
+"trim/1/0/c_int/ret": {
+"fail": "Expected a string value for `trim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"trim/1/0/c_int/where": {
+"fail": "Expected a string value for `trim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"trim/1/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"trim/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"trim/1/0/c_bool/ret": {
+"fail": "Expected a string value for `trim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"trim/1/0/c_bool/where": {
+"fail": "Expected a string value for `trim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"trim/1/0/c_nan/ret": {
+"fail": "Expected a string value for `trim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"trim/1/0/c_nan/where": {
+"fail": "Expected a string value for `trim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"trim/1/0/c_list/ret": {
+"fail": "Expected a string value for `trim`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"trim/1/0/c_list/where": {
+"fail": "Expected a string value for `trim`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"ltrim/1/0/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"ltrim/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ltrim/1/0/int/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"ltrim/1/0/int/where": {
+"fail": "Expected a string value for `ltrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"ltrim/1/0/float/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"ltrim/1/0/float/where": {
+"fail": "Expected a string value for `ltrim`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"ltrim/1/0/bool/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"ltrim/1/0/bool/where": {
+"fail": "Expected a string value for `ltrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"ltrim/1/0/list/ret": {
+"fail": "Expected a string value for `ltrim`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"ltrim/1/0/list/where": {
+"fail": "Expected a string value for `ltrim`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"ltrim/1/0/textlist/ret": {
+"fail": "Expected a string value for `ltrim`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"ltrim/1/0/textlist/where": {
+"fail": "Expected a string value for `ltrim`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"ltrim/1/0/nan/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"ltrim/1/0/nan/where": {
+"fail": "Expected a string value for `ltrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"ltrim/1/0/inf/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"ltrim/1/0/inf/where": {
+"fail": "Expected a string value for `ltrim`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"ltrim/1/0/ninf/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"ltrim/1/0/ninf/where": {
+"fail": "Expected a string value for `ltrim`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"ltrim/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"ltrim/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"ltrim/1/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN ltrim(m) AS r\"\n                             "
+},
+"ltrim/1/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE ltrim(m) IS NOT NULL RETURN count(*) AS r\"\n  "
+},
+"ltrim/1/0/c_int/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_int/where": {
+"fail": "Expected a string value for `ltrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"ltrim/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ltrim/1/0/c_bool/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_bool/where": {
+"fail": "Expected a string value for `ltrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_nan/ret": {
+"fail": "Expected a string value for `ltrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_nan/where": {
+"fail": "Expected a string value for `ltrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_list/ret": {
+"fail": "Expected a string value for `ltrim`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"ltrim/1/0/c_list/where": {
+"fail": "Expected a string value for `ltrim`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"rtrim/1/0/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"rtrim/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"rtrim/1/0/int/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"rtrim/1/0/int/where": {
+"fail": "Expected a string value for `rtrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"rtrim/1/0/float/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"rtrim/1/0/float/where": {
+"fail": "Expected a string value for `rtrim`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"rtrim/1/0/bool/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"rtrim/1/0/bool/where": {
+"fail": "Expected a string value for `rtrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"rtrim/1/0/list/ret": {
+"fail": "Expected a string value for `rtrim`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"rtrim/1/0/list/where": {
+"fail": "Expected a string value for `rtrim`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"rtrim/1/0/textlist/ret": {
+"fail": "Expected a string value for `rtrim`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"rtrim/1/0/textlist/where": {
+"fail": "Expected a string value for `rtrim`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"rtrim/1/0/nan/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"rtrim/1/0/nan/where": {
+"fail": "Expected a string value for `rtrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"rtrim/1/0/inf/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"rtrim/1/0/inf/where": {
+"fail": "Expected a string value for `rtrim`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"rtrim/1/0/ninf/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"rtrim/1/0/ninf/where": {
+"fail": "Expected a string value for `rtrim`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"rtrim/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"rtrim/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"rtrim/1/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN rtrim(m) AS r\"\n                             "
+},
+"rtrim/1/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE rtrim(m) IS NOT NULL RETURN count(*) AS r\"\n  "
+},
+"rtrim/1/0/c_int/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_int/where": {
+"fail": "Expected a string value for `rtrim`, but got: Long(1); consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"rtrim/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"rtrim/1/0/c_bool/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_bool/where": {
+"fail": "Expected a string value for `rtrim`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_nan/ret": {
+"fail": "Expected a string value for `rtrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_nan/where": {
+"fail": "Expected a string value for `rtrim`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_list/ret": {
+"fail": "Expected a string value for `rtrim`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"rtrim/1/0/c_list/where": {
+"fail": "Expected a string value for `rtrim`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"toUpper/1/0/text/ret": {
+"rows": [
+[
+"ABCDE"
+]
+]
+},
+"toUpper/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"toUpper/1/0/int/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toUpper/1/0/int/where": {
+"fail": "Expected a string value for `toUpper`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toUpper/1/0/float/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"toUpper/1/0/float/where": {
+"fail": "Expected a string value for `toUpper`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"toUpper/1/0/bool/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toUpper/1/0/bool/where": {
+"fail": "Expected a string value for `toUpper`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toUpper/1/0/list/ret": {
+"fail": "Expected a string value for `toUpper`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"toUpper/1/0/list/where": {
+"fail": "Expected a string value for `toUpper`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"toUpper/1/0/textlist/ret": {
+"fail": "Expected a string value for `toUpper`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"toUpper/1/0/textlist/where": {
+"fail": "Expected a string value for `toUpper`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"toUpper/1/0/nan/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toUpper/1/0/nan/where": {
+"fail": "Expected a string value for `toUpper`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toUpper/1/0/inf/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"toUpper/1/0/inf/where": {
+"fail": "Expected a string value for `toUpper`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"toUpper/1/0/ninf/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"toUpper/1/0/ninf/where": {
+"fail": "Expected a string value for `toUpper`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"toUpper/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"toUpper/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"toUpper/1/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 48 (offset: 47))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN toUpper(m) AS r\"\n                           "
+},
+"toUpper/1/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 47 (offset: 46))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE toUpper(m) IS NOT NULL RETURN count(*) AS r\"\n"
+},
+"toUpper/1/0/c_int/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_int/where": {
+"fail": "Expected a string value for `toUpper`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_text/ret": {
+"rows": [
+[
+"X"
+]
+]
+},
+"toUpper/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"toUpper/1/0/c_bool/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_bool/where": {
+"fail": "Expected a string value for `toUpper`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_nan/ret": {
+"fail": "Expected a string value for `toUpper`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_nan/where": {
+"fail": "Expected a string value for `toUpper`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_list/ret": {
+"fail": "Expected a string value for `toUpper`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"toUpper/1/0/c_list/where": {
+"fail": "Expected a string value for `toUpper`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"toLower/1/0/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"toLower/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"toLower/1/0/int/ret": {
+"fail": "Expected a string value for `toLower`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toLower/1/0/int/where": {
+"fail": "Expected a string value for `toLower`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toLower/1/0/float/ret": {
+"fail": "Expected a string value for `toLower`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"toLower/1/0/float/where": {
+"fail": "Expected a string value for `toLower`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"toLower/1/0/bool/ret": {
+"fail": "Expected a string value for `toLower`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toLower/1/0/bool/where": {
+"fail": "Expected a string value for `toLower`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toLower/1/0/list/ret": {
+"fail": "Expected a string value for `toLower`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"toLower/1/0/list/where": {
+"fail": "Expected a string value for `toLower`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"toLower/1/0/textlist/ret": {
+"fail": "Expected a string value for `toLower`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"toLower/1/0/textlist/where": {
+"fail": "Expected a string value for `toLower`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"toLower/1/0/nan/ret": {
+"fail": "Expected a string value for `toLower`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toLower/1/0/nan/where": {
+"fail": "Expected a string value for `toLower`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toLower/1/0/inf/ret": {
+"fail": "Expected a string value for `toLower`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"toLower/1/0/inf/where": {
+"fail": "Expected a string value for `toLower`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"toLower/1/0/ninf/ret": {
+"fail": "Expected a string value for `toLower`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"toLower/1/0/ninf/where": {
+"fail": "Expected a string value for `toLower`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"toLower/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"toLower/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"toLower/1/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 48 (offset: 47))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN toLower(m) AS r\"\n                           "
+},
+"toLower/1/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 47 (offset: 46))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE toLower(m) IS NOT NULL RETURN count(*) AS r\"\n"
+},
+"toLower/1/0/c_int/ret": {
+"fail": "Expected a string value for `toLower`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toLower/1/0/c_int/where": {
+"fail": "Expected a string value for `toLower`, but got: Long(1); consider converting it to a string with toString()."
+},
+"toLower/1/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"toLower/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"toLower/1/0/c_bool/ret": {
+"fail": "Expected a string value for `toLower`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toLower/1/0/c_bool/where": {
+"fail": "Expected a string value for `toLower`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"toLower/1/0/c_nan/ret": {
+"fail": "Expected a string value for `toLower`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toLower/1/0/c_nan/where": {
+"fail": "Expected a string value for `toLower`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"toLower/1/0/c_list/ret": {
+"fail": "Expected a string value for `toLower`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"toLower/1/0/c_list/where": {
+"fail": "Expected a string value for `toLower`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"reverse/1/0/text/ret": {
+"rows": [
+[
+"edcba"
+]
+]
+},
+"reverse/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"reverse/1/0/int/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/int/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/float/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/float/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/bool/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/bool/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/list/ret": {
+"rows": [
+[
+[
+2,
+1
+]
+]
+]
+},
+"reverse/1/0/list/where": {
+"rows": [
+[
+1
+]
+]
+},
+"reverse/1/0/textlist/ret": {
+"rows": [
+[
+[
+"b",
+"a"
+]
+]
+]
+},
+"reverse/1/0/textlist/where": {
+"rows": [
+[
+1
+]
+]
+},
+"reverse/1/0/nan/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/nan/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/inf/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/inf/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/ninf/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/ninf/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"reverse/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"reverse/1/0/map/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/map/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_int/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_int/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"reverse/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"reverse/1/0/c_bool/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_bool/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_nan/ret": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_nan/where": {
+"fail": "Invalid input for function 'reverse()': Expected a string or a list; consider converting the value to a string with toString() or creating a list."
+},
+"reverse/1/0/c_list/ret": {
+"rows": [
+[
+[
+1
+]
+]
+]
+},
+"reverse/1/0/c_list/where": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/text/ret": {
+"rows": [
+[
+5
+]
+]
+},
+"size/1/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/int/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Long(1)"
+},
+"size/1/0/int/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Long(1)"
+},
+"size/1/0/float/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(1.500000e+00)"
+},
+"size/1/0/float/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(1.500000e+00)"
+},
+"size/1/0/bool/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Boolean('true')"
+},
+"size/1/0/bool/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Boolean('true')"
+},
+"size/1/0/list/ret": {
+"rows": [
+[
+2
+]
+]
+},
+"size/1/0/list/where": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/textlist/ret": {
+"rows": [
+[
+2
+]
+]
+},
+"size/1/0/textlist/where": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/nan/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(NaN)"
+},
+"size/1/0/nan/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(NaN)"
+},
+"size/1/0/inf/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(Infinity)"
+},
+"size/1/0/inf/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(Infinity)"
+},
+"size/1/0/ninf/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(-Infinity)"
+},
+"size/1/0/ninf/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(-Infinity)"
+},
+"size/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"size/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"size/1/0/map/ret": {
+"fail": "Type mismatch: expected String, Vector or List<T> but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN size(m) AS r\"\n           "
+},
+"size/1/0/map/where": {
+"fail": "Type mismatch: expected String, Vector or List<T> but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE size(m) IS NOT NULL RETURN"
+},
+"size/1/0/c_int/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Long(1)"
+},
+"size/1/0/c_int/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Long(1)"
+},
+"size/1/0/c_text/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/c_bool/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Boolean('true')"
+},
+"size/1/0/c_bool/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Boolean('true')"
+},
+"size/1/0/c_nan/ret": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(NaN)"
+},
+"size/1/0/c_nan/where": {
+"fail": "Invalid input for function 'size()': Expected a String, Vector or List, got: Double(NaN)"
+},
+"size/1/0/c_list/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"size/1/0/c_list/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/0/text/ret": {
+"rows": [
+[
+"cde"
+]
+]
+},
+"substring/2/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/0/int/ret": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/2/0/int/where": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/2/0/float/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"substring/2/0/float/where": {
+"fail": "Expected a string value for `substring`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"substring/2/0/bool/ret": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/2/0/bool/where": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/2/0/list/ret": {
+"fail": "Expected a string value for `substring`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"substring/2/0/list/where": {
+"fail": "Expected a string value for `substring`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"substring/2/0/textlist/ret": {
+"fail": "Expected a string value for `substring`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"substring/2/0/textlist/where": {
+"fail": "Expected a string value for `substring`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"substring/2/0/nan/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/2/0/nan/where": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/2/0/inf/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"substring/2/0/inf/where": {
+"fail": "Expected a string value for `substring`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"substring/2/0/ninf/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"substring/2/0/ninf/where": {
+"fail": "Expected a string value for `substring`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"substring/2/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"substring/2/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"substring/2/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 50 (offset: 49))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN substring(m, 2) AS r\"\n                      "
+},
+"substring/2/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 49 (offset: 48))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE substring(m, 2) IS NOT NULL RETURN count(*) A"
+},
+"substring/2/0/c_int/ret": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/2/0/c_int/where": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/2/0/c_text/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"substring/2/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/0/c_bool/ret": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/2/0/c_bool/where": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/2/0/c_nan/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/2/0/c_nan/where": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/2/0/c_list/ret": {
+"fail": "Expected a string value for `substring`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"substring/2/0/c_list/where": {
+"fail": "Expected a string value for `substring`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"substring/2/1/text/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"abcde\")"
+},
+"substring/2/1/text/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"abcde\")"
+},
+"substring/2/1/int/ret": {
+"rows": [
+[
+"bcde"
+]
+]
+},
+"substring/2/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/1/float/ret": {
+"rows": [
+[
+"bcde"
+]
+]
+},
+"substring/2/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/1/bool/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/2/1/bool/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/2/1/list/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"substring/2/1/list/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"substring/2/1/textlist/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: StringArray[a, b]"
+},
+"substring/2/1/textlist/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: StringArray[a, b]"
+},
+"substring/2/1/nan/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"substring/2/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/1/inf/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"substring/2/1/inf/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"substring/2/1/ninf/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"substring/2/1/ninf/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"substring/2/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"substring/2/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"substring/2/1/map/ret": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 59 (offset: 58))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', m) AS r\"\n               "
+},
+"substring/2/1/map/where": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 58 (offset: 57))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', m) IS NOT NULL RETURN cou"
+},
+"substring/2/1/c_int/ret": {
+"rows": [
+[
+"bcde"
+]
+]
+},
+"substring/2/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/1/c_text/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"x\")"
+},
+"substring/2/1/c_text/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"x\")"
+},
+"substring/2/1/c_bool/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/2/1/c_bool/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/2/1/c_nan/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"substring/2/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/2/1/c_list/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: List{Long(1)}"
+},
+"substring/2/1/c_list/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: List{Long(1)}"
+},
+"substring/3/0/text/ret": {
+"rows": [
+[
+"cd"
+]
+]
+},
+"substring/3/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/0/int/ret": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/3/0/int/where": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/3/0/float/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"substring/3/0/float/where": {
+"fail": "Expected a string value for `substring`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"substring/3/0/bool/ret": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/3/0/bool/where": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/3/0/list/ret": {
+"fail": "Expected a string value for `substring`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"substring/3/0/list/where": {
+"fail": "Expected a string value for `substring`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"substring/3/0/textlist/ret": {
+"fail": "Expected a string value for `substring`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"substring/3/0/textlist/where": {
+"fail": "Expected a string value for `substring`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"substring/3/0/nan/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/3/0/nan/where": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/3/0/inf/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"substring/3/0/inf/where": {
+"fail": "Expected a string value for `substring`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"substring/3/0/ninf/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"substring/3/0/ninf/where": {
+"fail": "Expected a string value for `substring`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"substring/3/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"substring/3/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"substring/3/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 50 (offset: 49))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN substring(m, 2, 2) AS r\"\n                   "
+},
+"substring/3/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 49 (offset: 48))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE substring(m, 2, 2) IS NOT NULL RETURN count(*"
+},
+"substring/3/0/c_int/ret": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/3/0/c_int/where": {
+"fail": "Expected a string value for `substring`, but got: Long(1); consider converting it to a string with toString()."
+},
+"substring/3/0/c_text/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"substring/3/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/0/c_bool/ret": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/3/0/c_bool/where": {
+"fail": "Expected a string value for `substring`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"substring/3/0/c_nan/ret": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/3/0/c_nan/where": {
+"fail": "Expected a string value for `substring`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"substring/3/0/c_list/ret": {
+"fail": "Expected a string value for `substring`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"substring/3/0/c_list/where": {
+"fail": "Expected a string value for `substring`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"substring/3/1/text/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"abcde\")"
+},
+"substring/3/1/text/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"abcde\")"
+},
+"substring/3/1/int/ret": {
+"rows": [
+[
+"bc"
+]
+]
+},
+"substring/3/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/1/float/ret": {
+"rows": [
+[
+"bc"
+]
+]
+},
+"substring/3/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/1/bool/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/1/bool/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/1/list/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"substring/3/1/list/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"substring/3/1/textlist/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: StringArray[a, b]"
+},
+"substring/3/1/textlist/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: StringArray[a, b]"
+},
+"substring/3/1/nan/ret": {
+"rows": [
+[
+"ab"
+]
+]
+},
+"substring/3/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/1/inf/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"substring/3/1/inf/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"substring/3/1/ninf/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"substring/3/1/ninf/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"substring/3/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"substring/3/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"substring/3/1/map/ret": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 59 (offset: 58))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', m, 2) AS r\"\n            "
+},
+"substring/3/1/map/where": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 58 (offset: 57))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', m, 2) IS NOT NULL RETURN "
+},
+"substring/3/1/c_int/ret": {
+"rows": [
+[
+"bc"
+]
+]
+},
+"substring/3/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/1/c_text/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"x\")"
+},
+"substring/3/1/c_text/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: String(\"x\")"
+},
+"substring/3/1/c_bool/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/1/c_bool/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/1/c_nan/ret": {
+"rows": [
+[
+"ab"
+]
+]
+},
+"substring/3/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/1/c_list/ret": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: List{Long(1)}"
+},
+"substring/3/1/c_list/where": {
+"fail": "Invalid input for start value in function 'substring()': Expected a numeric value but got: List{Long(1)}"
+},
+"substring/3/2/text/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: String(\"abcde\")"
+},
+"substring/3/2/text/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: String(\"abcde\")"
+},
+"substring/3/2/int/ret": {
+"rows": [
+[
+"c"
+]
+]
+},
+"substring/3/2/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/2/float/ret": {
+"rows": [
+[
+"c"
+]
+]
+},
+"substring/3/2/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/2/bool/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/2/bool/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/2/list/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"substring/3/2/list/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"substring/3/2/textlist/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: StringArray[a, b]"
+},
+"substring/3/2/textlist/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: StringArray[a, b]"
+},
+"substring/3/2/nan/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"substring/3/2/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/2/inf/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"substring/3/2/inf/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"substring/3/2/ninf/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"substring/3/2/ninf/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"substring/3/2/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"substring/3/2/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"substring/3/2/map/ret": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 62 (offset: 61))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, m) AS r\"\n            "
+},
+"substring/3/2/map/where": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 61 (offset: 60))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, m) IS NOT NULL RETURN "
+},
+"substring/3/2/c_int/ret": {
+"rows": [
+[
+"c"
+]
+]
+},
+"substring/3/2/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/2/c_text/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: String(\"x\")"
+},
+"substring/3/2/c_text/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: String(\"x\")"
+},
+"substring/3/2/c_bool/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/2/c_bool/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: Boolean('true')"
+},
+"substring/3/2/c_nan/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"substring/3/2/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"substring/3/2/c_list/ret": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: List{Long(1)}"
+},
+"substring/3/2/c_list/where": {
+"fail": "Invalid input for length value in function 'substring()': Expected a numeric value but got: List{Long(1)}"
+},
+"left/2/0/text/ret": {
+"rows": [
+[
+"ab"
+]
+]
+},
+"left/2/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/0/int/ret": {
+"fail": "Expected a string value for `left`, but got: Long(1); consider converting it to a string with toString()."
+},
+"left/2/0/int/where": {
+"fail": "Expected a string value for `left`, but got: Long(1); consider converting it to a string with toString()."
+},
+"left/2/0/float/ret": {
+"fail": "Expected a string value for `left`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"left/2/0/float/where": {
+"fail": "Expected a string value for `left`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"left/2/0/bool/ret": {
+"fail": "Expected a string value for `left`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"left/2/0/bool/where": {
+"fail": "Expected a string value for `left`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"left/2/0/list/ret": {
+"fail": "Expected a string value for `left`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"left/2/0/list/where": {
+"fail": "Expected a string value for `left`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"left/2/0/textlist/ret": {
+"fail": "Expected a string value for `left`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"left/2/0/textlist/where": {
+"fail": "Expected a string value for `left`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"left/2/0/nan/ret": {
+"fail": "Expected a string value for `left`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"left/2/0/nan/where": {
+"fail": "Expected a string value for `left`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"left/2/0/inf/ret": {
+"fail": "Expected a string value for `left`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"left/2/0/inf/where": {
+"fail": "Expected a string value for `left`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"left/2/0/ninf/ret": {
+"fail": "Expected a string value for `left`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"left/2/0/ninf/where": {
+"fail": "Expected a string value for `left`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"left/2/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"left/2/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"left/2/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN left(m, 2) AS r\"\n                           "
+},
+"left/2/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE left(m, 2) IS NOT NULL RETURN count(*) AS r\"\n"
+},
+"left/2/0/c_int/ret": {
+"fail": "Expected a string value for `left`, but got: Long(1); consider converting it to a string with toString()."
+},
+"left/2/0/c_int/where": {
+"fail": "Expected a string value for `left`, but got: Long(1); consider converting it to a string with toString()."
+},
+"left/2/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"left/2/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/0/c_bool/ret": {
+"fail": "Expected a string value for `left`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"left/2/0/c_bool/where": {
+"fail": "Expected a string value for `left`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"left/2/0/c_nan/ret": {
+"fail": "Expected a string value for `left`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"left/2/0/c_nan/where": {
+"fail": "Expected a string value for `left`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"left/2/0/c_list/ret": {
+"fail": "Expected a string value for `left`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"left/2/0/c_list/where": {
+"fail": "Expected a string value for `left`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"left/2/1/text/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: String(\"abcde\")"
+},
+"left/2/1/text/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: String(\"abcde\")"
+},
+"left/2/1/int/ret": {
+"rows": [
+[
+"a"
+]
+]
+},
+"left/2/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/1/float/ret": {
+"rows": [
+[
+"a"
+]
+]
+},
+"left/2/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/1/bool/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: Boolean('true')"
+},
+"left/2/1/bool/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: Boolean('true')"
+},
+"left/2/1/list/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"left/2/1/list/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"left/2/1/textlist/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: StringArray[a, b]"
+},
+"left/2/1/textlist/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: StringArray[a, b]"
+},
+"left/2/1/nan/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"left/2/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/1/inf/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"left/2/1/inf/where": {
+"fail": "Invalid input for length value in function 'left()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"left/2/1/ninf/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"left/2/1/ninf/where": {
+"fail": "Invalid input for length value in function 'left()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"left/2/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"left/2/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"left/2/1/map/ret": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 54 (offset: 53))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', m) AS r\"\n                    "
+},
+"left/2/1/map/where": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 53 (offset: 52))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', m) IS NOT NULL RETURN count(*)"
+},
+"left/2/1/c_int/ret": {
+"rows": [
+[
+"a"
+]
+]
+},
+"left/2/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/1/c_text/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: String(\"x\")"
+},
+"left/2/1/c_text/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: String(\"x\")"
+},
+"left/2/1/c_bool/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: Boolean('true')"
+},
+"left/2/1/c_bool/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: Boolean('true')"
+},
+"left/2/1/c_nan/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"left/2/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"left/2/1/c_list/ret": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: List{Long(1)}"
+},
+"left/2/1/c_list/where": {
+"fail": "Invalid input for length value in function 'left()': Expected a numeric value but got: List{Long(1)}"
+},
+"right/2/0/text/ret": {
+"rows": [
+[
+"de"
+]
+]
+},
+"right/2/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/0/int/ret": {
+"fail": "Expected a string value for `right`, but got: Long(1); consider converting it to a string with toString()."
+},
+"right/2/0/int/where": {
+"fail": "Expected a string value for `right`, but got: Long(1); consider converting it to a string with toString()."
+},
+"right/2/0/float/ret": {
+"fail": "Expected a string value for `right`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"right/2/0/float/where": {
+"fail": "Expected a string value for `right`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"right/2/0/bool/ret": {
+"fail": "Expected a string value for `right`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"right/2/0/bool/where": {
+"fail": "Expected a string value for `right`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"right/2/0/list/ret": {
+"fail": "Expected a string value for `right`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"right/2/0/list/where": {
+"fail": "Expected a string value for `right`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"right/2/0/textlist/ret": {
+"fail": "Expected a string value for `right`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"right/2/0/textlist/where": {
+"fail": "Expected a string value for `right`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"right/2/0/nan/ret": {
+"fail": "Expected a string value for `right`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"right/2/0/nan/where": {
+"fail": "Expected a string value for `right`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"right/2/0/inf/ret": {
+"fail": "Expected a string value for `right`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"right/2/0/inf/where": {
+"fail": "Expected a string value for `right`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"right/2/0/ninf/ret": {
+"fail": "Expected a string value for `right`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"right/2/0/ninf/where": {
+"fail": "Expected a string value for `right`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"right/2/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"right/2/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"right/2/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN right(m, 2) AS r\"\n                          "
+},
+"right/2/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE right(m, 2) IS NOT NULL RETURN count(*) AS r\""
+},
+"right/2/0/c_int/ret": {
+"fail": "Expected a string value for `right`, but got: Long(1); consider converting it to a string with toString()."
+},
+"right/2/0/c_int/where": {
+"fail": "Expected a string value for `right`, but got: Long(1); consider converting it to a string with toString()."
+},
+"right/2/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"right/2/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/0/c_bool/ret": {
+"fail": "Expected a string value for `right`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"right/2/0/c_bool/where": {
+"fail": "Expected a string value for `right`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"right/2/0/c_nan/ret": {
+"fail": "Expected a string value for `right`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"right/2/0/c_nan/where": {
+"fail": "Expected a string value for `right`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"right/2/0/c_list/ret": {
+"fail": "Expected a string value for `right`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"right/2/0/c_list/where": {
+"fail": "Expected a string value for `right`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"right/2/1/text/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: String(\"abcde\")"
+},
+"right/2/1/text/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: String(\"abcde\")"
+},
+"right/2/1/int/ret": {
+"rows": [
+[
+"e"
+]
+]
+},
+"right/2/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/1/float/ret": {
+"rows": [
+[
+"e"
+]
+]
+},
+"right/2/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/1/bool/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: Boolean('true')"
+},
+"right/2/1/bool/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: Boolean('true')"
+},
+"right/2/1/list/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"right/2/1/list/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: LongArray[1, 2]"
+},
+"right/2/1/textlist/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: StringArray[a, b]"
+},
+"right/2/1/textlist/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: StringArray[a, b]"
+},
+"right/2/1/nan/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"right/2/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/1/inf/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"right/2/1/inf/where": {
+"fail": "Invalid input for length value in function 'right()': Expected an integer between 0 and 2147483647, but got: 9223372036854775807"
+},
+"right/2/1/ninf/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"right/2/1/ninf/where": {
+"fail": "Invalid input for length value in function 'right()': Expected an integer between 0 and 2147483647, but got: -9223372036854775808"
+},
+"right/2/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"right/2/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"right/2/1/map/ret": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 55 (offset: 54))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', m) AS r\"\n                   "
+},
+"right/2/1/map/where": {
+"fail": "Type mismatch: expected Integer but was Map (line 1, column 54 (offset: 53))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', m) IS NOT NULL RETURN count(*"
+},
+"right/2/1/c_int/ret": {
+"rows": [
+[
+"e"
+]
+]
+},
+"right/2/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/1/c_text/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: String(\"x\")"
+},
+"right/2/1/c_text/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: String(\"x\")"
+},
+"right/2/1/c_bool/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: Boolean('true')"
+},
+"right/2/1/c_bool/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: Boolean('true')"
+},
+"right/2/1/c_nan/ret": {
+"rows": [
+[
+""
+]
+]
+},
+"right/2/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"right/2/1/c_list/ret": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: List{Long(1)}"
+},
+"right/2/1/c_list/where": {
+"fail": "Invalid input for length value in function 'right()': Expected a numeric value but got: List{Long(1)}"
+},
+"replace/3/0/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"replace/3/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"replace/3/0/int/ret": {
+"fail": "Expected a string value for `replace`, but got: Long(1); consider converting it to a string with toString()."
+},
+"replace/3/0/int/where": {
+"fail": "Expected a string value for `replace`, but got: Long(1); consider converting it to a string with toString()."
+},
+"replace/3/0/float/ret": {
+"fail": "Expected a string value for `replace`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"replace/3/0/float/where": {
+"fail": "Expected a string value for `replace`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"replace/3/0/bool/ret": {
+"fail": "Expected a string value for `replace`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"replace/3/0/bool/where": {
+"fail": "Expected a string value for `replace`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"replace/3/0/list/ret": {
+"fail": "Expected a string value for `replace`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"replace/3/0/list/where": {
+"fail": "Expected a string value for `replace`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"replace/3/0/textlist/ret": {
+"fail": "Expected a string value for `replace`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"replace/3/0/textlist/where": {
+"fail": "Expected a string value for `replace`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"replace/3/0/nan/ret": {
+"fail": "Expected a string value for `replace`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"replace/3/0/nan/where": {
+"fail": "Expected a string value for `replace`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"replace/3/0/inf/ret": {
+"fail": "Expected a string value for `replace`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"replace/3/0/inf/where": {
+"fail": "Expected a string value for `replace`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"replace/3/0/ninf/ret": {
+"fail": "Expected a string value for `replace`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"replace/3/0/ninf/where": {
+"fail": "Expected a string value for `replace`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"replace/3/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"replace/3/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"replace/3/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 48 (offset: 47))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN replace(m, 'abcde', 'abcde') AS r\"\n         "
+},
+"replace/3/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 47 (offset: 46))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE replace(m, 'abcde', 'abcde') IS NOT NULL RETU"
+},
+"replace/3/0/c_int/ret": {
+"fail": "Expected a string value for `replace`, but got: Long(1); consider converting it to a string with toString()."
+},
+"replace/3/0/c_int/where": {
+"fail": "Expected a string value for `replace`, but got: Long(1); consider converting it to a string with toString()."
+},
+"replace/3/0/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"replace/3/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"replace/3/0/c_bool/ret": {
+"fail": "Expected a string value for `replace`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"replace/3/0/c_bool/where": {
+"fail": "Expected a string value for `replace`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"replace/3/0/c_nan/ret": {
+"fail": "Expected a string value for `replace`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"replace/3/0/c_nan/where": {
+"fail": "Expected a string value for `replace`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"replace/3/0/c_list/ret": {
+"fail": "Expected a string value for `replace`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"replace/3/0/c_list/where": {
+"fail": "Expected a string value for `replace`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"replace/3/1/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"replace/3/1/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"replace/3/1/int/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/1/int/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/1/float/ret": {
+"fail": "Expected Double(1.500000e+00) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/float/where": {
+"fail": "Expected Double(1.500000e+00) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/bool/ret": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/1/bool/where": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/1/list/ret": {
+"fail": "Expected LongArray[1, 2] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongArray"
+},
+"replace/3/1/list/where": {
+"fail": "Expected LongArray[1, 2] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongArray"
+},
+"replace/3/1/textlist/ret": {
+"fail": "Expected StringArray[a, b] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.StringArray"
+},
+"replace/3/1/textlist/where": {
+"fail": "Expected StringArray[a, b] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.StringArray"
+},
+"replace/3/1/nan/ret": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/nan/where": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/inf/ret": {
+"fail": "Expected Double(Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/inf/where": {
+"fail": "Expected Double(Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/ninf/ret": {
+"fail": "Expected Double(-Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/ninf/where": {
+"fail": "Expected Double(-Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"replace/3/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"replace/3/1/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 57 (offset: 56))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN replace('abcde', m, 'abcde') AS r\"\n         "
+},
+"replace/3/1/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 56 (offset: 55))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE replace('abcde', m, 'abcde') IS NOT NULL RETU"
+},
+"replace/3/1/c_int/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/1/c_int/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/1/c_text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"replace/3/1/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"replace/3/1/c_bool/ret": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/1/c_bool/where": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/1/c_nan/ret": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/c_nan/where": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/1/c_list/ret": {
+"fail": "Expected List{Long(1)} to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.virtual.ListValue$ArrayListValue"
+},
+"replace/3/1/c_list/where": {
+"fail": "Expected List{Long(1)} to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.virtual.ListValue$ArrayListValue"
+},
+"replace/3/2/text/ret": {
+"rows": [
+[
+"abcde"
+]
+]
+},
+"replace/3/2/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"replace/3/2/int/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/2/int/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/2/float/ret": {
+"fail": "Expected Double(1.500000e+00) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/float/where": {
+"fail": "Expected Double(1.500000e+00) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/bool/ret": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/2/bool/where": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/2/list/ret": {
+"fail": "Expected LongArray[1, 2] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongArray"
+},
+"replace/3/2/list/where": {
+"fail": "Expected LongArray[1, 2] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongArray"
+},
+"replace/3/2/textlist/ret": {
+"fail": "Expected StringArray[a, b] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.StringArray"
+},
+"replace/3/2/textlist/where": {
+"fail": "Expected StringArray[a, b] to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.StringArray"
+},
+"replace/3/2/nan/ret": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/nan/where": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/inf/ret": {
+"fail": "Expected Double(Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/inf/where": {
+"fail": "Expected Double(Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/ninf/ret": {
+"fail": "Expected Double(-Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/ninf/where": {
+"fail": "Expected Double(-Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"replace/3/2/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"replace/3/2/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 66 (offset: 65))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN replace('abcde', 'abcde', m) AS r\"\n         "
+},
+"replace/3/2/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 65 (offset: 64))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE replace('abcde', 'abcde', m) IS NOT NULL RETU"
+},
+"replace/3/2/c_int/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/2/c_int/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"replace/3/2/c_text/ret": {
+"rows": [
+[
+"x"
+]
+]
+},
+"replace/3/2/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"replace/3/2/c_bool/ret": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/2/c_bool/where": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"replace/3/2/c_nan/ret": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/c_nan/where": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"replace/3/2/c_list/ret": {
+"fail": "Expected List{Long(1)} to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.virtual.ListValue$ArrayListValue"
+},
+"replace/3/2/c_list/where": {
+"fail": "Expected List{Long(1)} to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.virtual.ListValue$ArrayListValue"
+},
+"split/2/0/text/ret": {
+"rows": [
+[
+[
+"abcde"
+]
+]
+]
+},
+"split/2/0/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"split/2/0/int/ret": {
+"fail": "Expected a string value for `split`, but got: Long(1); consider converting it to a string with toString()."
+},
+"split/2/0/int/where": {
+"fail": "Expected a string value for `split`, but got: Long(1); consider converting it to a string with toString()."
+},
+"split/2/0/float/ret": {
+"fail": "Expected a string value for `split`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"split/2/0/float/where": {
+"fail": "Expected a string value for `split`, but got: Double(1.500000e+00); consider converting it to a string with toString()."
+},
+"split/2/0/bool/ret": {
+"fail": "Expected a string value for `split`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"split/2/0/bool/where": {
+"fail": "Expected a string value for `split`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"split/2/0/list/ret": {
+"fail": "Expected a string value for `split`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"split/2/0/list/where": {
+"fail": "Expected a string value for `split`, but got: LongArray[1, 2]; consider converting it to a string with toString()."
+},
+"split/2/0/textlist/ret": {
+"fail": "Expected a string value for `split`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"split/2/0/textlist/where": {
+"fail": "Expected a string value for `split`, but got: StringArray[a, b]; consider converting it to a string with toString()."
+},
+"split/2/0/nan/ret": {
+"fail": "Expected a string value for `split`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"split/2/0/nan/where": {
+"fail": "Expected a string value for `split`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"split/2/0/inf/ret": {
+"fail": "Expected a string value for `split`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"split/2/0/inf/where": {
+"fail": "Expected a string value for `split`, but got: Double(Infinity); consider converting it to a string with toString()."
+},
+"split/2/0/ninf/ret": {
+"fail": "Expected a string value for `split`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"split/2/0/ninf/where": {
+"fail": "Expected a string value for `split`, but got: Double(-Infinity); consider converting it to a string with toString()."
+},
+"split/2/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"split/2/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"split/2/0/map/ret": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN split(m, ',') AS r\"\n                        "
+},
+"split/2/0/map/where": {
+"fail": "Type mismatch: expected String but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE split(m, ',') IS NOT NULL RETURN count(*) AS "
+},
+"split/2/0/c_int/ret": {
+"fail": "Expected a string value for `split`, but got: Long(1); consider converting it to a string with toString()."
+},
+"split/2/0/c_int/where": {
+"fail": "Expected a string value for `split`, but got: Long(1); consider converting it to a string with toString()."
+},
+"split/2/0/c_text/ret": {
+"rows": [
+[
+[
+"x"
+]
+]
+]
+},
+"split/2/0/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"split/2/0/c_bool/ret": {
+"fail": "Expected a string value for `split`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"split/2/0/c_bool/where": {
+"fail": "Expected a string value for `split`, but got: Boolean('true'); consider converting it to a string with toString()."
+},
+"split/2/0/c_nan/ret": {
+"fail": "Expected a string value for `split`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"split/2/0/c_nan/where": {
+"fail": "Expected a string value for `split`, but got: Double(NaN); consider converting it to a string with toString()."
+},
+"split/2/0/c_list/ret": {
+"fail": "Expected a string value for `split`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"split/2/0/c_list/where": {
+"fail": "Expected a string value for `split`, but got: List{Long(1)}; consider converting it to a string with toString()."
+},
+"split/2/1/text/ret": {
+"rows": [
+[
+[
+"",
+""
+]
+]
+]
+},
+"split/2/1/text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"split/2/1/int/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/int/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/float/ret": {
+"fail": "Expected Double(1.500000e+00) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/float/where": {
+"fail": "Expected Double(1.500000e+00) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/bool/ret": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"split/2/1/bool/where": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"split/2/1/list/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/list/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/textlist/ret": {
+"rows": [
+[
+[
+"",
+"",
+"cde"
+]
+]
+]
+},
+"split/2/1/textlist/where": {
+"rows": [
+[
+1
+]
+]
+},
+"split/2/1/nan/ret": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/nan/where": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/inf/ret": {
+"fail": "Expected Double(Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/inf/where": {
+"fail": "Expected Double(Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/ninf/ret": {
+"fail": "Expected Double(-Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/ninf/where": {
+"fail": "Expected Double(-Infinity) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"split/2/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"split/2/1/map/ret": {
+"fail": "Type mismatch: expected String or List<String> but was Map (line 1, column 55 (offset: 54))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN split('abcde', m) AS r\"\n    "
+},
+"split/2/1/map/where": {
+"fail": "Type mismatch: expected String or List<String> but was Map (line 1, column 54 (offset: 53))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE split('abcde', m) IS NOT NULL"
+},
+"split/2/1/c_int/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/c_int/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/c_text/ret": {
+"rows": [
+[
+[
+"abcde"
+]
+]
+]
+},
+"split/2/1/c_text/where": {
+"rows": [
+[
+1
+]
+]
+},
+"split/2/1/c_bool/ret": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"split/2/1/c_bool/where": {
+"fail": "Expected Boolean('true') to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.BooleanValue$1"
+},
+"split/2/1/c_nan/ret": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/c_nan/where": {
+"fail": "Expected Double(NaN) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.DoubleValue"
+},
+"split/2/1/c_list/ret": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"split/2/1/c_list/where": {
+"fail": "Expected Long(1) to be a org.neo4j.values.storable.TextValue, but it was a org.neo4j.values.storable.LongValue"
+},
+"round/2/0/text/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/text/where": {
+"fail": "round() requires numbers"
+},
+"round/2/0/int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/2/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/float/ret": {
+"rows": [
+[
+1.5
+]
+]
+},
+"round/2/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/bool/where": {
+"fail": "round() requires numbers"
+},
+"round/2/0/list/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/list/where": {
+"fail": "round() requires numbers"
+},
+"round/2/0/textlist/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/textlist/where": {
+"fail": "round() requires numbers"
+},
+"round/2/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"round/2/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"round/2/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"round/2/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"round/2/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"round/2/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN round(m, 2) AS r\"\n                           "
+},
+"round/2/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE round(m, 2) IS NOT NULL RETURN count(*) AS r\"\n"
+},
+"round/2/0/c_int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/2/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/c_text/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/c_text/where": {
+"fail": "round() requires numbers"
+},
+"round/2/0/c_bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/c_bool/where": {
+"fail": "round() requires numbers"
+},
+"round/2/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"round/2/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/0/c_list/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/0/c_list/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/text/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/text/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/int/ret": {
+"rows": [
+[
+2.6
+]
+]
+},
+"round/2/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/1/float/ret": {
+"rows": [
+[
+2.6
+]
+]
+},
+"round/2/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/1/bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/bool/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/list/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/list/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/textlist/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/textlist/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/nan/ret": {
+"rows": [
+[
+3.0
+]
+]
+},
+"round/2/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/1/inf/ret": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: 9223372036854775807"
+},
+"round/2/1/inf/where": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: 9223372036854775807"
+},
+"round/2/1/ninf/ret": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: -9223372036854775808"
+},
+"round/2/1/ninf/where": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: -9223372036854775808"
+},
+"round/2/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"round/2/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"round/2/1/map/ret": {
+"fail": "Type mismatch: expected Float, Integer or Number but was Map (line 1, column 53 (offset: 52))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN round(2.567, m) AS r\"\n    "
+},
+"round/2/1/map/where": {
+"fail": "Type mismatch: expected Float, Integer or Number but was Map (line 1, column 52 (offset: 51))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE round(2.567, m) IS NOT NULL"
+},
+"round/2/1/c_int/ret": {
+"rows": [
+[
+2.6
+]
+]
+},
+"round/2/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/1/c_text/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/c_text/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/c_bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/c_bool/where": {
+"fail": "round() requires numbers"
+},
+"round/2/1/c_nan/ret": {
+"rows": [
+[
+3.0
+]
+]
+},
+"round/2/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/2/1/c_list/ret": {
+"fail": "round() requires numbers"
+},
+"round/2/1/c_list/where": {
+"fail": "round() requires numbers"
+}
+}
