@@ -14282,10 +14282,19 @@ abstract class SqlCypherCompiler(
                 return places(number, if (signed.isNaN()) "CAST(0 AS INTEGER)" else truncatedWhole(precision))
             }
             val rounds = "${typeOf(comparable(json(value)))} = 'number'"
-            return shared(comparable(json(value)), countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored)) { (x, t) ->
+            fun rounding(placed: String) = shared(comparable(json(value)), placed) { (x, t) ->
                 val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
                 // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
                 "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
+            }
+            // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607).
+            if (checking) return rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
+            // In one that reads, it fails where a number is rounded, read once with the precision's number ([countWhole]), as Neo4j
+            // 2026.11.0 fails `round(1.5, n.flag)` (22N38, "Invalid argument to the function round()"), where the SQL gave null
+            // (liberation-data/drivine-cypher-spec#1004, measured).
+            return shared(comparable(json(precision))) { (p) ->
+                val other = "CASE WHEN $rounds THEN ${failureOf(PRECISION_OF_KIND, "${entityNoun(p)} || ${literal(", as in Neo4j.")}", p)} END"
+                rounding(countWhole(p, PRECISION_OUT_OF_RANGE, rounds, other, stored))
             }
         }
 
@@ -15124,6 +15133,9 @@ abstract class SqlCypherCompiler(
 
         /** What `round()` fails with, as Neo4j fails it, a precision below 0 or past [MAX_COUNT]. */
         const val PRECISION_OUT_OF_RANGE = "round() takes a precision from 0 to 2147483647, as in Neo4j."
+
+        /** What `round()` of a number fails with, as Neo4j fails it, in a statement that reads, a precision of another kind than a number: see rounded. */
+        const val PRECISION_OF_KIND = "round() takes a number for its precision, not a"
 
         /**
          * What a statement fails with where a time zone an expression gives is no offset a store's text reads (drivine4j#424),

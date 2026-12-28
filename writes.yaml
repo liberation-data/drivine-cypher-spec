@@ -10145,7 +10145,7 @@ cases:
         rows: [null]
 
   - name: "A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity"
-    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
+    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. round()'s precision that is a truth value fails too. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
     steps:
       - cypher: "CREATE (:CyWrite:P {name: 'abc', num: 1, flt: 1.5, flag: true, list: [1, 2], half: 2.5})"
       - note: "A text that is a number, a float, a truth value or a list as the row reads it fails (22N38, \"Invalid argument to the function trim()\")."
@@ -10469,6 +10469,10 @@ cases:
       - only: [sql]
         cypher: "MATCH (n:P) RETURN round(1.5, [n, 0.0/0.0][1]) AS r"
         rows: [2.0]
+      - note: "round()'s precision that is a truth value fails (22N38, \"Invalid argument to the function round()\"), where the SQL stores gave null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN round(1.5, n.flag) AS r"
+        error: true
       - note: "An infinity fails as past the range, as Neo4j fails a stored one (22003, \"The numeric value Infinity is outside the required range\")."
         only: [sql]
         cypher: "MATCH (n:P) RETURN left('abc', [n, 1.0/0.0][1]) AS r"

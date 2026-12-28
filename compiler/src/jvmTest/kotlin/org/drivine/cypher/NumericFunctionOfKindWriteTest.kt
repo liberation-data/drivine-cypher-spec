@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  * `degrees()`, `radians()`, `haversin()`, `isNaN()` (#625)) of a text (a number's text too), a list, a map, a truth value or a temporal value
  * whose kind only the row tells fails the statement before it writes anything, as Neo4j fails it as it runs (22N01), where a
  * SQL store gave null and a SET removed the property or a WHERE that asked for null deleted the node. Null is null. A read is
- * as it was (#453), and so is a value whose kind is known as the statement compiles: a number written, a parameter given a
+ * as it was (#453), but for `round()`'s precision, which fails there too (#1004), and so is a value whose kind is known as the statement compiles: a number written, a parameter given a
  * number and a bulk write's rows of numbers. A value of another kind known as the statement compiles, a parameter given one or a
  * temporal value a temporal function makes, is refused as it compiles (NumberFunctionOfKindTest). writes.yaml pins these on
  * each store; this runs them on SQLite in memory.
@@ -153,7 +153,9 @@ class NumericFunctionOfKindWriteTest {
     fun `a read is as it was, null where Neo4j fails`() {
         SqliteStore().use { store ->
             store.run(seed)
-            assertEquals("[[null,null,null,null,null]]", store.run("MATCH (n:T) RETURN [abs(n.vs), round(n.ls), floor(n.vb), round(2.5, n.vs), sign(n.d)]").replace(" ", ""))
+            assertEquals("[[null,null,null,null]]", store.run("MATCH (n:T) RETURN [abs(n.vs), round(n.ls), floor(n.vb), sign(n.d)]").replace(" ", ""))
+            // But round()'s precision of another kind, which Neo4j 2026.11.0 fails in a read too (liberation-data/drivine-cypher-spec#1004).
+            assertTrue("round() takes a number for its precision, not a text, as in Neo4j." in store.run("MATCH (n:T) RETURN round(2.5, n.vs)"))
         }
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             val sql = compiler.compile("MATCH (n:T) RETURN [abs(n.vs), sign(n.vs), round(n.vs, n.p), ceil(n.vs), sqrt(n.vs), atan2(n.vs, n.vs)]").sql

@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
  * liberation-data/drivine-cypher-spec#1004: a text function's text, `size()`'s and `reverse()`'s, and `replace()`'s and `split()`'s
  * other texts, that are a number, a float, a truth value or a list as the row reads it (no list where a list is taken), fail
  * there, as Neo4j 2026.11.0 fails them (22N38, 22G03), where the SQL stores gave null; and a count, or `round()`'s precision,
- * that is NaN reads as 0, where an infinity fails. What each gives is the spec's (writes.yaml): this runs SQLite's steps, the
+ * that is NaN reads as 0, where an infinity fails, and a precision of another kind fails where a number is rounded. What each gives is the spec's (writes.yaml): this runs SQLite's steps, the
  * failures by name, and reads what each store compiles for where a test is and isn't written.
  */
 class TextOfKindSqliteTest {
@@ -56,6 +56,7 @@ class TextOfKindSqliteTest {
     private val named = Regex(
         """\w+\(\) takes (a text|texts|a text or a list), not a (number|truth value|list|map), as in Neo4j\.""" +
             """|\w+\(\) takes a (length|start) from 0 to 2147483647, as in Neo4j\.""" +
+            """|round\(\) takes a number for its precision, not a truth value, as in Neo4j\.""" +
             """|A value is of a kind Neo4j fails the statement for""",
     )
 
@@ -70,7 +71,7 @@ class TextOfKindSqliteTest {
         }
         failures.forEach { (cypher, message) -> assertTrue(named.containsMatchIn(message), "$cypher: $message") }
         assertEquals(case.steps.count { it.runsOn("sqlite") && it.error != null }, failures.size)
-        assertEquals(65, failures.size)
+        assertEquals(66, failures.size)
     }
 
     private val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
@@ -196,6 +197,29 @@ class TextOfKindSqliteTest {
         // Oracle holds NaN and the infinities in what it stores, so it tests a count read from data for either.
         val oracle = sql(OracleCypherCompiler("g"), "MATCH (n:A) RETURN left('abc', n.c), round(1.5, n.p)")
         assertTrue("IS NAN" in oracle && "IS INFINITE" in oracle, oracle)
+    }
+
+    @Test
+    fun `round()'s precision of another kind than a number fails where a number is rounded, and a null is null`() {
+        compilers.forEach { compiler ->
+            for (cypher in listOf("MATCH (n:A) RETURN round(1.5, n.p)", "MATCH (n:A) RETURN round(n.x, n.p, 'HALF_UP')")) {
+                assertTrue("round() takes a number for its precision, not a" in sql(compiler, cypher), "${compiler::class.simpleName}: $cypher: ${sql(compiler, cypher)}")
+            }
+        }
+        store().use { store ->
+            store.rows("CREATE (:P {flag: true, s: 'x', list: [1], two: 2})")
+            mapOf("n.flag" to "truth value", "n.s" to "text", "n.list" to "list", "[n, {k: 1}][1]" to "map", "[n, 1][0]" to "node").forEach { (precision, kind) ->
+                for (call in listOf("round(1.5, $precision)", "round(1.25, $precision, 'HALF_UP')")) {
+                    val failed = runCatching { store.rows("MATCH (n:P) RETURN $call") }.exceptionOrNull()?.message.orEmpty()
+                    assertTrue("round() takes a number for its precision, not a $kind, as in Neo4j." in failed, "$call: $failed")
+                }
+            }
+            // A null precision, or a null value beside a precision of another kind, is null; a number is rounded as before.
+            assertEquals(listOf("[null,null,null,1.25,1.3]"), store.rows("MATCH (n:P) RETURN [round(1.5, n.missing), round(n.missing, n.flag), round(n.missing, n.s, 'HALF_UP'), round(1.25, n.two), round(1.25, 1.0 * n.two - 1)]"))
+            // In a statement that writes, the statement's test of the kinds fails it first, as before (#607).
+            val written = runCatching { store.rows("MATCH (n:P) SET n.w = round(1.5, n.flag)") }.exceptionOrNull()?.message.orEmpty()
+            assertTrue("A value is of a kind Neo4j fails the statement for" in written || "take numbers, as in Neo4j, not" in written, written)
+        }
     }
 
     @Test
