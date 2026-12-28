@@ -2574,6 +2574,14 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split('xab', ['', 'b', 'ab']), split('abcd', ['', 'b', 'ac']), split('xab', n.gone), split('aabb', ['', 'ab', 'ab'])"
         rows: [[["x", "a"], ["d"], ["x", "a"], []]]
+      - note: "Where an item is empty, an item that starts another, the same item twice, one past ASCII, a line break, a quote and a backslash are each taken out as Neo4j takes them out, and a null among them is null."
+        only: [neo4j, sql]
+        cypher: "RETURN split('xab', ['', 'a', 'ab']), split('xab', ['', 'ab', 'a']), split('abab', ['', 'b', 'b', 'a']), split('aébé😀c', ['', 'é', 'c']), split('a\\nb\\nc', ['', '\\n', 'b']), split('a\"b\\\\c', ['', '\"', '\\\\']), split('a,b', ['', null, ',']), split('a,b', ['', ',', null])"
+        rows: [[["x", "b"], ["x"], [], ["a", "b", "😀"], ["a", "c"], ["a", "b", "c"], null, null]]
+      - note: "U+0000 is taken out and cut at as another character. Postgres fails, as its JSON holds no U+0000."
+        only: [neo4j, oracle, sqlite]
+        cypher: "RETURN split('a\\u0000b,c', ['', ',', 'b']) = ['a', '\\u0000', 'c'], split('a\\u0000b,c', ['', '\\u0000']) = ['a', 'b', ',', 'c'], split('a\\u0000b,c', [',', '\\u0000'])"
+        rows: [[true, true, ["a", "b", "c"]]]
       - note: "Where an item is empty, the others make no regular expression, so a list longer than Oracle's 512 bytes of one splits too."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split(n.s, [''] + [x IN range(1, 200) | 'zz' + toString(x)] + [','])"
@@ -2582,6 +2590,10 @@ cases:
         only: [neo4j, sql]
         cypher: "WITH reduce(s = '', i IN range(1, 3000) | s + 'ab') AS t, reduce(s = '', i IN range(1, 666) | s + 'ab') AS u RETURN size(split(t, ['', 'b'])), size(split(t, ['', 'ab'])), size(split(u, ['', 'b', 'ab'])), size(split(u, ['', 'ab', 'b']))"
         rows: [[3000, 0, 666, 0]]
+      - note: "A text of exactly 1,333 bytes as JSON writes it in ASCII, by the empty text and two others, splits on every store."
+        only: [neo4j, sql]
+        cypher: "WITH 'a' + reduce(s = '', i IN range(1, 666) | s + 'ab') AS t RETURN size(t), size(split(t, ['', 'b', 'ab']))"
+        rows: [[1333, 667]]
       - note: "Oracle takes the items out one after another in a VARCHAR2, so a longer text, by the empty text and two others, fails there by name; the other stores split it."
         only: [neo4j, postgres, sqlite]
         cypher: "WITH reduce(s = '', i IN range(1, 667) | s + 'ab') AS t RETURN size(split(t, ['', 'b', 'ab']))"
@@ -2593,6 +2605,10 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN split('a,;b', [',', ',;']), split('a,;b', [',;', ',']), split('abc', ['bc', 'ab']), split('xabx', ['b', 'ab', 'x'])"
         rows: [[["a", ";b"], ["a", "b"], ["", "c"], ["", "", "", ""]]]
+      - note: "Where one item starts with, ends with or holds another, the one found first cuts, and the earlier in the list where both are found at one place, however many overlap."
+        only: [neo4j, sql]
+        cypher: "RETURN split('xabx', ['abc', 'a', 'ab']), split('xabcx', ['abc', 'a', 'ab']), split('xabcx', ['ab', 'abc', 'a']), split('xabcx', ['b', 'abc']), split('xabcx', ['bc', 'abc']), split('xabcx', ['c', 'bc', 'b'])"
+        rows: [[["x", "bx"], ["x", "x"], ["x", "cx"], ["x", "x"], ["x", "x"], ["xa", "x"]]]
       - note: "A separator that a regular expression or JSON would read otherwise, and one past ASCII."
         only: [neo4j, sql]
         cypher: "RETURN split('a.b|c*d', ['.', '|', '*']), split('a\"b\\\\c', ['\"', '\\\\']), split('aébé😀c', ['é', '😀']), split('a\nb', ['n'])"

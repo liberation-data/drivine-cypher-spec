@@ -156,9 +156,9 @@ object SqliteFunctions {
      * `drivine_similarity` the module's, its arithmetic pinned, reading a packed embedding as well as a JSON one, and adds
      * `drivine_vector_pack`, which packs one for SQLite's vector side table (liberation-data/drivine-cypher-spec#834), and adds `drivine_key_text`,
      * which a map's text writes each key by, between backticks where it is no identifier, as Neo4j writes it, and
-     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966). 15 adds `drivine_split_list`,
+     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966). 16 adds `drivine_split_list`,
      * which `split()` by a list of separators calls, as Neo4j splits by each, where SQLite gave null
      * (liberation-data/drivine-cypher-spec#1007).
      */
-    const val HOST_VERSION = 15
+    const val HOST_VERSION = 16
 }

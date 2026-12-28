@@ -57,7 +57,7 @@ class SplitByListTest {
             store.register(SqliteFunctions.SPLIT, Split(), 2)
             spec.tests("sqlite", before = {}) { step -> steps++; rows(store.table(step.cypher, step.parameters)) }.forEach { it.executable.execute() }
         }
-        assertEquals(16, steps)
+        assertEquals(20, steps)
     }
 
     @Test
