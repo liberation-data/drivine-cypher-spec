@@ -698,14 +698,15 @@ class FragmentsTest {
         /**
          * What `fragments.yaml` pinned on Oracle before the functions of casing (#919, at 12392b2c^), for each case and each
          * form of its table whose terms now call them: a case's terms' digest, and a form's digests in its positions, or an
-         * order's ascending and descending. Compiled with `casingStored` false, each gives them still, but where a property is
-         * read as a text whose kind only the row tells, which since #1004 tests that kind: those are the terms with the test.
+         * order's ascending and descending. Compiled with `casingStored` false, each gives them still, but an order's or a
+         * value's of a property read as a text whose kind only the row tells, which since #1004 tests that kind: those are the
+         * terms with the test. A condition, a predicate, reads it with no test, as before (#453).
          */
         val CASING_WRITTEN_OUT = mapOf(
-            "A text equal to one, either in lower case" to listOf("1d0ce29bdeea375c"),
+            "A text equal to one, either in lower case" to listOf("216490805e2e7699"),
             "A lowered copy equal to a text in lower case past 4,000 bytes, which the index holds no key of: only the label's node, though a node of another label holds the same" to listOf("dde8d9e71bd8522b"),
-            "toLower(n.id) = toLower(\$u)" to listOf("c71a3c56170d5597", "af210c9489a4ea5d", "7d514c113dab3ae7", "3fd96da9eb68b722"),
-            "toUpper(n.id) = \$u" to listOf("0ca7e6fb867b4ed3", "46e10d7ecb33fdd9", "569536e4a0794465", "c160732180a2433f"),
+            "toLower(n.id) = toLower(\$u)" to listOf("d1f1603c547c2d42", "2b8ddb2e27d49916", "66a00e4754c49d16", "c2611bfd1351e159"),
+            "toUpper(n.id) = \$u" to listOf("e930b41d2daa943d", "8926137aab701ee3", "9a4aa4099c4cbbff", "b59e30e6737e6c69"),
             "toLower(n.id)" to listOf("2e41ce264ddf3368", "5ee56479f92f521e"),
         )
     }

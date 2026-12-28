@@ -31,6 +31,8 @@ class TextOfKindSqliteTest {
         node.isTextual -> node.asText()
         node.isBoolean -> node.booleanValue()
         node.isArray -> node.map { value(it) }
+        // SQLite's NaN, which its JSON holds as no number.
+        node.isObject && node.size() == 1 && node.has("\$numberDouble") -> node.get("\$numberDouble").asText().toDouble()
         else -> json.treeToValue(node, Any::class.java)
     }
 
@@ -71,7 +73,19 @@ class TextOfKindSqliteTest {
         }
         failures.forEach { (cypher, message) -> assertTrue(named.containsMatchIn(message), "$cypher: $message") }
         assertEquals(case.steps.count { it.runsOn("sqlite") && it.error != null }, failures.size)
-        assertEquals(66, failures.size)
+        assertEquals(69, failures.size)
+    }
+
+    @Test
+    fun `the generated cases of each text function's argument of each kind give their rows on SQLite`() {
+        // text-functions/gen.py's two cases, from Neo4j 2026.11.0's answers: a step for the SQL stores where they differ.
+        val generated = writes.cases.filter { it.name.startsWith("Each text function's argument of each kind") }
+        assertEquals(2, generated.size)
+        store().use { store ->
+            writes.copy(cases = generated).tests("sqlite", before = { store.rows("MATCH (n) DETACH DELETE n") }) { step ->
+                rows(store.table(step.cypher, step.parameters))
+            }.forEach { it.executable.execute() }
+        }
     }
 
     private val compilers = listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g"))
@@ -165,7 +179,7 @@ class TextOfKindSqliteTest {
         // Not a test around the function's call, which cost up to half again over 200,000 nodes, where the branch cost nothing.
         val branch = Regex("= '(?:string|text)' THEN .{1,60}? WHEN .{1,60}? <> 'null' THEN [A-Za-z_(]*'toUpper\\(\\) takes a text, not a '")
         compilers.forEach { compiler ->
-            for (cypher in listOf("MATCH (n:A) RETURN toUpper(n.name)", "MATCH (n:A) WHERE toUpper(n.name) = 'X' RETURN n")) {
+            for (cypher in listOf("MATCH (n:A) RETURN toUpper(n.name)", "MATCH (n:A) WITH toUpper(n.name) AS u WHERE u = 'X' RETURN u", "MATCH (n:A) RETURN n ORDER BY toUpper(n.name)")) {
                 assertTrue(branch.containsMatchIn(sql(compiler, cypher)), "${compiler::class.simpleName}: $cypher: ${sql(compiler, cypher)}")
             }
             // Oracle's REPLACE reads the lengths first, in its guard, and its other reads of them carry no test.
@@ -260,6 +274,55 @@ class TextOfKindSqliteTest {
                 assertTrue("left() takes an integer for its length, $kind, as in Neo4j." in failed, "$count: $failed")
             }
             assertEquals(listOf("[\"\",\"ab\"]"), store.rows("MATCH (n:P) WITH n, \$p AS x RETURN [left('abc', [n, 0.0/0.0][1]), left('abc', [n, 2.5][1])]", nan))
+        }
+    }
+
+    @Test
+    fun `within a predicate of a statement that only reads, a value of another kind is null, as before, where the same call returned fails`() {
+        // A WHERE's, a WITH's, an EXISTS { }'s, a comprehension's, a quantifier's and a pattern's properties: the reader as
+        // before #1004, with no test, as SQL orders a predicate's conditions as it likes (#453).
+        val predicates = listOf(
+            "MATCH (n:A) WHERE toUpper(n.v) = 'X' RETURN n", "MATCH (n:A) WITH n WHERE trim(n.v) IS NULL RETURN n",
+            "MATCH (n:A) WHERE EXISTS { MATCH (m:A) WHERE replace(m.v, 'a', m.w) IS NULL } RETURN n", "MATCH (n:A) RETURN [x IN n.l WHERE toLower(x) = 'a']",
+            "MATCH (n:A) RETURN any(x IN n.l WHERE size(x) > 1)", "MATCH (n:A) RETURN none(x IN n.l WHERE reverse(x) = 'a')", "MATCH (n:A) MATCH (m:A {v: toUpper(n.w)}) RETURN m",
+            "MATCH (n:A) WHERE left(n.v, 1) = 'a' AND substring(n.v, 1) = 'b' RETURN n",
+        )
+        compilers.forEach { compiler ->
+            predicates.forEach { cypher ->
+                val sql = sql(compiler, cypher)
+                assertTrue("takes a text" !in sql && "takes texts" !in sql, "${compiler::class.simpleName}: $cypher: $sql")
+            }
+            // The same calls in what the statement returns are tested.
+            val returned = sql(compiler, "MATCH (n:A) WHERE n.k = 1 RETURN toUpper(n.v), [x IN n.l | toLower(x)]")
+            assertTrue("toUpper() takes a text, not a" in returned && "toLower() takes a text, not a" in returned, "${compiler::class.simpleName}: $returned")
+        }
+        store().use { store ->
+            store.rows("CREATE (:P {name: 'abc', num: 1, flag: true, list: [1]})")
+            store.rows("MATCH (n:P) SET n.inf = \$inf", mapOf("inf" to Double.POSITIVE_INFINITY))
+            fun failure(cypher: String) = runCatching { store.rows(cypher) }.exceptionOrNull()?.message.orEmpty()
+            val calls = mapOf(
+                "toUpper(n.num)" to "toUpper() takes a text, not a number", "trim(n.list)" to "trim() takes a text, not a list",
+                "replace('abc', 'a', n.num)" to "replace() takes texts, not a number", "size(n.flag)" to "size() takes a text or a list, not a truth value",
+                "left('abc', n.inf)" to "left() takes a length from 0 to 2147483647", "round(1.5, n.flag)" to "round() takes a number for its precision, not a truth value",
+                "round(1.5, n.inf)" to "round() takes a precision from 0 to 2147483647",
+            )
+            calls.forEach { (call, failed) ->
+                assertEquals(listOf("\"abc\""), store.rows("MATCH (n:P) WHERE $call IS NULL RETURN n.name"), call)
+                assertEquals(listOf("\"abc\""), store.rows("MATCH (n:P) WITH n WHERE $call IS NULL RETURN n.name"), call)
+                assertEquals(listOf("true"), store.rows("MATCH (n:P) RETURN any(x IN [n] WHERE ${call.replace("n.", "x.")} IS NULL)"), call)
+                assertEquals(listOf("[1]"), store.rows("MATCH (n:P) RETURN [x IN [1] WHERE $call IS NULL]"), call)
+                assertEquals(listOf("true"), store.rows("MATCH (n:P) RETURN EXISTS { MATCH (m:P) WHERE ${call.replace("n.", "m.")} IS NULL }"), call)
+                assertEquals(emptyList(), store.rows("MATCH (n:P) MATCH (m:P {name: $call}) RETURN m.name"), call)
+                // Returned, ordered by, or a WITH's item a WHERE then reads, it fails, as in Neo4j.
+                for (cypher in listOf("MATCH (n:P) RETURN $call", "MATCH (n:P) RETURN n.name ORDER BY $call", "MATCH (n:P) WITH $call AS u WHERE u IS NULL RETURN u")) {
+                    assertTrue(failed in failure(cypher), "$cypher: ${failure(cypher)}")
+                }
+                // In a statement that writes, the WHERE fails it too, before it writes anything.
+                assertTrue(failure("MATCH (n:P) WHERE $call IS NULL SET n.w = 1").isNotEmpty(), "SET: $call")
+            }
+            // A NaN count reads as 0 in a predicate too.
+            assertEquals(listOf("\"abc\""), store.rows("MATCH (n:P) WHERE left('abc', [n, 0.0/0.0][1]) = '' RETURN n.name"))
+            assertEquals(listOf("[]"), store.rows("MATCH (n:P) RETURN collect(n.w)"))
         }
     }
 }

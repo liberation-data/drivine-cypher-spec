@@ -4929,7 +4929,7 @@ abstract class SqlCypherCompiler(
          * A pattern's properties: each key equal to its value. [labels] are its node's, where it is a node. A parameter's map is
          * refused, as Neo4j refuses it in a pattern it matches: only CREATE takes one, and CREATE makes its pattern elsewhere.
          */
-        private fun propertiesMatch(props: String, properties: Expression, scope: Map<String, Value>, labels: List<String> = emptyList()): String = when (properties) {
+        private fun propertiesMatch(props: String, properties: Expression, scope: Map<String, Value>, labels: List<String> = emptyList()): String = predicate { when (properties) {
             is Expression.MapLiteral -> properties.entries.joinToString(" AND ") { (key, value) ->
                 // A property holds no null, as a graph engine stores none in a list.
                 val compiled = expression(value, scope)
@@ -4946,7 +4946,7 @@ abstract class SqlCypherCompiler(
                     "MATCH (n) WHERE n.k = \$${properties.name}.k, or (n {k: \$${properties.name}.k}).",
             )
             else -> error("A pattern's properties are a map or a parameter, not $properties.")
-        }
+        } }
 
         // ----- A statement that writes -----
 
@@ -8240,7 +8240,7 @@ abstract class SqlCypherCompiler(
             conjoining = true
             conditions++
             return try {
-                conditionOf(where, scope) to comparedKeys
+                predicate { conditionOf(where, scope) } to comparedKeys
             } finally {
                 filtering = false
                 conjoining = false
@@ -8291,6 +8291,34 @@ abstract class SqlCypherCompiler(
          * and the statement fails before it uses a row that test holds for ([guard]), as Neo4j fails it.
          */
         private var checking = false
+
+        /**
+         * How many predicates the expression being compiled is within, one within another: a `WHERE`'s ([conditioned]), a
+         * `WITH … WHERE`'s, an `EXISTS { … }`'s or a `COUNT { … }`'s and a list or a pattern comprehension's among them, a
+         * quantifier's, and a pattern's properties. See [quiet].
+         */
+        private var predicates = 0
+
+        /** [body] compiled as a predicate a row or an item is kept by: see [predicates]. */
+        private fun <T> predicate(body: () -> T): T {
+            predicates++
+            try {
+                return body()
+            } finally {
+                predicates--
+            }
+        }
+
+        /**
+         * Whether a value of another kind, or an infinity, that a text function or `round()`'s precision reads where only the row
+         * tells its kind gives null here, as before liberation-data/drivine-cypher-spec#1004, rather than failing as the row reads
+         * it: within a predicate ([predicates]) of a statement that only reads. SQL orders a predicate's conditions as it likes, so
+         * a failure there could fail a row another condition, or Neo4j's own filter, excludes, and a statement that runs on Neo4j
+         * would fail (#453); Neo4j fails it there, a known difference. In what a read returns, a `RETURN`'s and a `WITH`'s items
+         * and an `ORDER BY`, which SQL works out only for the rows its filter keeps, and in a statement that writes, it fails, as
+         * in Neo4j (#1004). A NaN count reads as 0 in either, a value, not a failure.
+         */
+        private val quiet get() = !checking && predicates > 0
 
         /**
          * The tests of the kinds only the row tells that the expression being compiled reads, each a SQL truth value of the row
@@ -9202,13 +9230,13 @@ abstract class SqlCypherCompiler(
                     else if (filter && kind != Expression.Quantifier.Kind.SINGLE) {
                         // any() is true where an item's condition is true, and all() where each one's is: each is kept where its condition
                         // is true, as a WHERE keeps a row, so an IN in it is false where it is null. none() is true where each one's is false.
-                        val condition = expression.where?.let { if (kind == Expression.Quantifier.Kind.NONE) conditionOf(it, inner) else condition(it, inner) } ?: "TRUE"
+                        val condition = expression.where?.let { if (kind == Expression.Quantifier.Kind.NONE) predicate { conditionOf(it, inner) } else condition(it, inner) } ?: "TRUE"
                         when (kind) {
                             Expression.Quantifier.Kind.ANY -> exists(condition)
                             Expression.Quantifier.Kind.ALL -> "NOT ${exists("CASE WHEN $condition THEN 0 ELSE 1 END = 1")}"
                             else -> "NOT ${exists("CASE WHEN NOT ($condition) THEN 0 ELSE 1 END = 1")}"
                         }
-                    } else counted(expression.where?.let { conditionOf(it, inner) } ?: "TRUE")
+                    } else counted(expression.where?.let { predicate { conditionOf(it, inner) } } ?: "TRUE")
                     // Of a null list, null, as in Cypher, and its items are not read, where it may be one.
                     return if (present(expression.list)) value else "CASE WHEN NOT ($listNull) THEN $value END"
                 }
@@ -13465,7 +13493,7 @@ abstract class SqlCypherCompiler(
          * read where a name bound here isn't, and none on a store that doesn't ([bindsBesideTexts]).
          */
         private fun besideBound(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<Int> {
-            if (!bindsBesideTexts || kindErrors != null || arguments.size < 2) return emptyList()
+            if (!bindsBesideTexts || kindErrors != null || quiet || arguments.size < 2) return emptyList()
             val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty()
                 .filter { it < arguments.size && it < function.arguments.size && rowTested(function, it, arguments[it], function.arguments[it], scope) }
             return arguments.indices.filter { i ->
@@ -13502,11 +13530,15 @@ abstract class SqlCypherCompiler(
          * refusal: Neo4j fails it only as the row reads it.
          *
          * In a statement that writes, the test is gathered ([kindTested]) and the statement fails before it writes, as a
-         * conversion's is (#738); the reader is then the plain one. A test of a row reads it where SQL reads it, which may be
-         * before a condition Neo4j would drop the row by: `WHERE n.kind = 'str' AND toUpper(n.value) = 'X'` over values of
-         * mixed kinds may fail where Neo4j doesn't, as a count's test may (`countOf`, #738). Guarded by its own test,
-         * `CASE WHEN n.value STARTS WITH '' THEN toUpper(n.value) END`, it is read only where it is a text: `STARTS WITH` is null
-         * of any other kind, and `IS :: STRING` is not compiled.
+         * conversion's is (#738); the reader is then the plain one, and a row a condition joined by `AND` excludes fails
+         * nothing (#458). In one that only reads, the test is made in what it returns, its `RETURN`'s and `WITH`'s items and its
+         * `ORDER BY`, which SQL works out only for the rows its filter keeps, but not within a predicate ([quiet]): a `WHERE`, a
+         * comprehension's or a quantifier's, a pattern's properties. There the reader is the plain one, null of another kind, as
+         * before, where Neo4j fails, as SQL may read a value before a condition Neo4j would drop the row by, and
+         * `WHERE n.kind = 'str' AND toUpper(n.value) = 'X'` over values of mixed kinds would fail where Neo4j doesn't (#453).
+         * `WITH toUpper(n.value) AS u WHERE u = 'X'` fails, as Neo4j works the `WITH`'s item out for each row before its
+         * `WHERE`. Guarded by its own test, `CASE WHEN n.value STARTS WITH '' THEN toUpper(n.value) END`, it is read only where it
+         * is a text: `STARTS WITH` is null of any other kind, and `IS :: STRING` is not compiled.
          *
          * It fails only where none of the function's other [arguments], its counts too, is null, as Neo4j gives null beside a null
          * argument whatever the kinds of the others (`replace(n.missing, n.num, 'x')`, `left(n.num, n.missing)`, measured): those
@@ -13514,6 +13546,8 @@ abstract class SqlCypherCompiler(
          * on Oracle, those but a long one ([bindsBesideTexts]).
          */
         private fun textTaken(function: Expression.Function, index: Int, arguments: List<Value>, scope: Map<String, Value>): TextTaken? {
+            // Within a predicate of a statement that only reads, the reader as before #1004, which gives null ([quiet]).
+            if (quiet) return null
             val value = arguments[index]
             val written = function.arguments[index]
             if (!rowTested(function, index, value, written, scope)) return null
@@ -14228,13 +14262,15 @@ abstract class SqlCypherCompiler(
          * where the SQL stores gave null or failed; an infinity fails as past the range, by [outOfRange] and the infinity's name, as
          * Neo4j fails it (22003, "The numeric value Infinity is outside the required range"), where Oracle gave null
          * (liberation-data/drivine-cypher-spec#1004, measured). Where [reached] is given, an infinity fails only where it holds,
-         * and is null else, as `round()` reads its precision only where it rounds a number. Where the store holds neither, as the
-         * statement runs ([nanOf], [infiniteOf]), its number as before. Where [other] is given, a value neither a number nor null
+         * and is null else, as `round()` reads its precision only where it rounds a number; within a predicate of a statement that
+         * only reads, it is null, as before ([quiet]). Where the store holds neither, as the statement runs ([nanOf], [infiniteOf]),
+         * its number as before. Where [other] is given, a value neither a number nor null
          * fails by it. [stored] is whether [json] is a property read from the store ([stored]), which the store may hold neither in.
          * A store whose kinds a `CASE` names reads the kind once for all of these ([wholeByKind]), where each read it again.
          */
         private fun countWhole(json: String, outOfRange: String, reached: String? = null, other: String? = null, stored: Boolean = false): String {
-            fun failing(j: String) = failure(outOfRange, nonFiniteName(j)).let { if (reached == null) it else "CASE WHEN $reached THEN $it END" }
+            // Within a predicate of a statement that only reads, an infinity is null ([quiet]).
+            fun failing(j: String) = if (quiet) "NULL" else failure(outOfRange, nonFiniteName(j)).let { if (reached == null) it else "CASE WHEN $reached THEN $it END" }
             wholeByKind(json, ::failing, other, stored)?.let { return it }
             if (other != null) return shared(json) { (j) -> "CASE WHEN ${typeOf(j)} <> 'number' AND NOT (${isJsonNull(j)}) THEN $other ELSE ${countWhole(j, outOfRange, reached)} END" }
             if (nanOf(json) == null && infiniteOf(json) == null) return "${temporalSql.trunc}(${number(json)})"
@@ -14287,8 +14323,9 @@ abstract class SqlCypherCompiler(
                 // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
                 "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
             }
-            // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607).
-            if (checking) return rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
+            // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607); within a
+            // predicate of one that only reads, it is null, as before, and so is an infinity ([quiet]).
+            if (checking || quiet) return rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
             // In one that reads, it fails where a number is rounded, read once with the precision's number ([countWhole]), as Neo4j
             // 2026.11.0 fails `round(1.5, n.flag)` (22N38, "Invalid argument to the function round()"), where the SQL gave null
             // (liberation-data/drivine-cypher-spec#1004, measured).

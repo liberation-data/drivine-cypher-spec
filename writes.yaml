@@ -10145,7 +10145,7 @@ cases:
         rows: [null]
 
   - name: "A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity"
-    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. round()'s precision that is a truth value fails too. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
+    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. round()'s precision that is a truth value fails too. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each fails so in a statement that writes and in what a statement that only reads returns, its RETURN's and WITH's items and its ORDER BY; within a predicate of one that only reads, a WHERE's, a comprehension's or a quantifier's, or a pattern's properties, a value of another kind, round()'s precision of another kind and an infinity are null on the SQL stores, as before, where Neo4j fails, as SQL orders a predicate's conditions as it likes (#453): those steps are Neo4j's and the SQL stores' apart. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
     steps:
       - cypher: "CREATE (:CyWrite:P {name: 'abc', num: 1, flt: 1.5, flag: true, list: [1, 2], half: 2.5})"
       - note: "A text that is a number, a float, a truth value or a list as the row reads it fails (22N38, \"Invalid argument to the function trim()\")."
@@ -10523,3 +10523,84 @@ cases:
       - only: [neo4j, oracle, sqlite]
         cypher: "MATCH (n:P) RETURN substring('abc', 0, n.inf) AS r"
         error: true
+      - note: "Within a predicate of a statement that only reads, a value of another kind is null on the SQL stores, as before, where Neo4j fails: SQL orders a predicate's conditions as it likes, so a failure there could fail a row another condition excludes (#453). A WHERE, a WITH's WHERE, an EXISTS { }'s WHERE, a list comprehension's, a quantifier's and a pattern's properties."
+        only: [neo4j]
+        cypher: "MATCH (n:P) WHERE toUpper(n.num) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE toUpper(n.num) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WITH n WHERE trim(n.list) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n WHERE trim(n.list) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WHERE EXISTS { MATCH (m:P) WHERE replace('abc', 'a', m.num) IS NULL } RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE EXISTS { MATCH (m:P) WHERE replace('abc', 'a', m.num) IS NULL } RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) RETURN [x IN [n] WHERE size(x.flag) IS NULL | x.name] AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) RETURN [x IN [n] WHERE size(x.flag) IS NULL | x.name] AS r"
+        rows: [["abc"]]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) RETURN any(x IN [n] WHERE reverse(x.num) IS NULL) AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) RETURN any(x IN [n] WHERE reverse(x.num) IS NULL) AS r"
+        rows: [true]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) MATCH (m:P {name: left(n.num, 1)}) RETURN m.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) MATCH (m:P {name: left(n.num, 1)}) RETURN m.name AS r"
+        rows: []
+      - note: "So is round()'s precision of another kind, and a count or a precision that is an infinity."
+        only: [neo4j]
+        cypher: "MATCH (n:P) WHERE round(1.5, n.flag) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE round(1.5, n.flag) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE left('abc', [n, 1.0/0.0][1]) IS NULL AND round(1.5, [n, -1.0/0.0][1]) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WHERE left('abc', n.inf) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [oracle, sqlite]
+        cypher: "MATCH (n:P) WHERE left('abc', n.inf) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WHERE round(1.5, n.inf) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [oracle, sqlite]
+        cypher: "MATCH (n:P) WHERE round(1.5, n.inf) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - note: "A NaN count reads as 0 there too, a value, not a failure."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) WHERE left('abc', [n, 0.0/0.0][1]) = '' RETURN n.name AS r"
+        rows: ["abc"]
+      - note: "A row another condition excludes reads nothing that fails, whichever is written first, as on Neo4j."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) WHERE n.name = 'none' AND toUpper(n.num) = 'X' RETURN n.name AS r"
+        rows: []
+      - note: "What a statement that only reads returns fails, as on Neo4j: a WITH's item a WHERE then reads, as Neo4j works it out for each row before the WHERE, and an ORDER BY."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) WITH toUpper(n.num) AS u WHERE u IS NULL RETURN u AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN n.name AS r ORDER BY trim(n.num)"
+        error: true
+      - note: "A statement that writes fails by its WHERE too, before it writes anything."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) WHERE toUpper(n.num) IS NULL SET n.w = 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN n.w AS r"
+        rows: [null]
