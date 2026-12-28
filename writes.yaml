@@ -2570,6 +2570,11 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split('abc', ['']), split('abc', ['', 'b']), split(n.s, [',', ';']), split(n.s, []), split(n.s, ['a,b;c', ',']), split(n.s, [',', null])"
         rows: [[["a", "b", "c"], ["a", "c"], ["a", "b", "c"], ["a,b;c"], ["", ""], null]]
+      - note: "Bound to a parameter."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split(n.s, $ls), split(n.s, $blank), split(n.s, $empty)"
+        parameters: {ls: [",", ";"], blank: [""], empty: []}
+        rows: [[["a", "b", "c"], ["a", ",", "b", ";", "c"], ["a,b;c"]]]
       - note: "Where an item is empty, the others are taken out one after another, in the list's order, so taking one out breaks another's match or makes one; and what is left of the text may be nothing."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split('xab', ['', 'b', 'ab']), split('abcd', ['', 'b', 'ac']), split('xab', n.gone), split('aabb', ['', 'ab', 'ab'])"
