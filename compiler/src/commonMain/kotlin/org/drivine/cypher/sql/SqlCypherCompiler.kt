@@ -913,6 +913,16 @@ abstract class SqlCypherCompiler(
     /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all. */
     protected fun binds(vararg values: String) = sharing && values.any { it.length > SHARED_ABOVE || costly(it) }
 
+    /**
+     * Whether a function of texts binds a long argument its tested texts' tests read beside them ([TextTaken.present]) once,
+     * before its texts are read, so a nested one isn't written out again at each test (#1004). Not Oracle's, whose texts bind a
+     * property beside a long value themselves, read by its own path, where a property read beside a subquery binding the long
+     * value closed the session (#370): there a long argument isn't read by the others' tests at all, so a text of another
+     * kind beside one that is null as the row reads it, `replace(n.num, toLower(trim(n.missing)), 'x')`, fails where Neo4j
+     * gives null, rather than the long value being written out again in each test, inside the columns #370 binds.
+     */
+    protected open val bindsBesideTexts get() = true
+
     /** Whether values are bound here at all, as [binds] asks first: not where a subquery would take an aggregate from its group. */
     protected val bindsHere get() = sharing
 
@@ -1250,12 +1260,19 @@ abstract class SqlCypherCompiler(
      * another kind there, neither null nor a text, nor a list where [lists], as Neo4j 2026.11.0 fails it (22N38, "Invalid
      * argument to the function trim()"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#1004, measured):
      * `trim(n.num)`, `toUpper(n.list)`, `split('a,b', n.num)`. [function] is the function's name as the statement writes it, and
-     * [takes] what it takes, "a text", "texts" or "a text or a list", as its failure names them ([takenFailure]).
+     * [takes] what it takes, "a text", "texts" or "a text or a list", as its failure names them ([takenFailure]). [present], where
+     * given, is the test that none of the function's other arguments is null: Neo4j gives null where one is, of another kind
+     * beside it too (`replace(n.missing, n.num, 'x')`, `left(n.num, n.missing)`, measured).
      */
-    protected class TextTaken(val function: String, val takes: String, val lists: Boolean)
+    protected class TextTaken(val function: String, val takes: String, val lists: Boolean, val present: String? = null)
 
-    /** Whether [kind], the store's own SQL of a JSON value's kind, is one [taken] fails: neither `null` nor, where it takes a list, `array`. */
-    protected fun takenOther(taken: TextTaken, kind: String): String = if (taken.lists) "$kind NOT IN ('null', 'array')" else "$kind <> 'null'"
+    /**
+     * Whether [kind], the store's own SQL of a JSON value's kind, is one [taken] fails: neither `null` nor, where it takes a list,
+     * `array`; and where none of the function's other arguments is null ([TextTaken.present]). A text never reaches the branch
+     * this tests, so the other arguments are read again only where the row fails or reads another kind.
+     */
+    protected fun takenOther(taken: TextTaken, kind: String): String =
+        (if (taken.lists) "$kind NOT IN ('null', 'array')" else "$kind <> 'null'") + (taken.present?.let { " AND $it" } ?: "")
 
     /**
      * Whether the JSON [json] is of a kind [taken] fails, as one test that is never null, which a statement that writes gathers
@@ -13066,7 +13083,7 @@ abstract class SqlCypherCompiler(
                 "split" -> {
                     if (arguments.size != 2) throw CompilerException("split() takes a text and a separator.")
                     // An empty text is one empty text, as in Cypher; split by an empty separator, it isn't (#416).
-                    entityTexted(function, arguments, scope) { taken ->
+                    entityTexted(function, arguments, scope) { taken, arguments ->
                         Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
                             whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }, taken = taken) { (text, separator) -> split(text, separator) }, list = true, texts = true)
                     }
@@ -13075,7 +13092,7 @@ abstract class SqlCypherCompiler(
                 "reverse" -> (one() as? Value.Entities)?.let { list ->
                     val e = alias("e")
                     Value.Entities(shared(list.ids) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN (SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elements(x, e)}) END" }, list.relationships, flat = list.flat)
-                } ?: entityTexted(function, arguments, scope) { (taken) ->
+                } ?: entityTexted(function, arguments, scope) { (taken), _ ->
                     Value.Json(shared(comparable(json(one()))) { (x) ->
                         val e = alias("e")
                         val reversed = "(SELECT ${comparable(Value.Json(aggregateList(item(e), "${itemNo(e)} DESC"), ordered = true))} FROM ${elementsOf(one(), x, e)})"
@@ -13157,14 +13174,14 @@ abstract class SqlCypherCompiler(
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
                     else throw CompilerException("${function.name}() takes no argument.")
                 "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
-                "ltrim", "rtrim" -> entityTexted(function, arguments, scope) { taken -> Value.Json(madeText(comparable(json(one())), taken = taken) { (t) -> scalar("${name.uppercase()}($t)") }, text = true) }
+                "ltrim", "rtrim" -> entityTexted(function, arguments, scope) { taken, _ -> Value.Json(madeText(comparable(json(one())), taken = taken) { (t) -> scalar("${name.uppercase()}($t)") }, text = true) }
                 // A text, which a function of texts takes with no test of its kind (#1004).
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid()), text = true) else throw CompilerException("randomUUID() takes no argument.")
                 "rand" -> if (arguments.isEmpty()) Value.Json(scalar(random())) else throw CompilerException("rand() takes no argument.")
                 // A position is counted from 0, as Cypher counts it, and SQL from 1.
                 "substring" -> {
                     if (arguments.size !in 2..3) throw CompilerException("substring() takes a text, a start and a length.")
-                    entityTexted(function, arguments, scope) { taken ->
+                    entityTexted(function, arguments, scope) { taken, arguments ->
                         Value.Json(madeText(comparable(json(arguments[0])), counts = { length ->
                             listOfNotNull(countOf(function, 1, "start", arguments, length, scope), if (arguments.size == 3) countOf(function, 2, "length", arguments, length, scope) else null)
                         }, taken = taken) { read ->
@@ -13179,7 +13196,7 @@ abstract class SqlCypherCompiler(
                 }
                 "left", "right" -> {
                     if (arguments.size != 2) throw CompilerException("${function.name}() takes a text and a length.")
-                    entityTexted(function, arguments, scope) { taken ->
+                    entityTexted(function, arguments, scope) { taken, arguments ->
                         Value.Json(madeText(comparable(json(arguments[0])), counts = { listOf(countOf(function, 1, "length", arguments, it, scope)) }, taken = taken) { read ->
                             scalar(shared(read.single()) { (text) ->
                                 val count = countOf(function, 1, "length", arguments, text, scope)
@@ -13194,7 +13211,7 @@ abstract class SqlCypherCompiler(
                     val (searchBytes, replacementBytes) = function.arguments.drop(1).map { (given(it) as? String)?.let(org.drivine.cypher.text.JavaText::utf8)?.size }
                     // The empty text given is not read where [spaced] is all that is written.
                     if (searchBytes == 0) function.arguments[1].let { (it as? Expression.Property)?.subject ?: it }.let { if (it is Expression.Parameter) parameters.mayLeaveUnread(it.name) }
-                    entityTexted(function, arguments, scope) { taken ->
+                    entityTexted(function, arguments, scope) { taken, arguments ->
                         Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), guarded = true,
                             whereSecondEmpty = { texts: List<String> -> spaced(texts[0], texts[2]) }.takeUnless { (searchBytes ?: 0) > 0 }, taken = taken) { (text, search, replacement) ->
                             replaced(text, search, replacement, searchBytes, replacementBytes)
@@ -13415,10 +13432,36 @@ abstract class SqlCypherCompiler(
         /**
          * [entityTexted] of what [made] makes of the readers of [function]'s arguments ([textsTaken]): each argument it takes as a
          * text whose kind only the row tells is read with the test of its kind ([text]), and a node or a relationship among them
-         * fails first, so it is named as one (liberation-data/drivine-cypher-spec#932, #1004).
+         * fails first, so it is named as one (liberation-data/drivine-cypher-spec#932, #1004). [made] is given the arguments to
+         * read, each long one a tested text's test reads too ([TextTaken.present]) bound once ([shared]), so a function of texts
+         * nested in another isn't written out again at each test of its siblings, three times at each level of a `replace()`.
          */
-        private fun entityTexted(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, made: (List<TextTaken?>) -> Value): Value =
-            entityTexted(function, arguments, made(textsTaken(function, arguments, scope)))
+        private fun entityTexted(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, made: (List<TextTaken?>, List<Value>) -> Value): Value {
+            val bound = besideBound(function, arguments, scope)
+            if (bound.isEmpty()) return entityTexted(function, arguments, made(textsTaken(function, arguments, scope), arguments))
+            var read: Value? = null
+            val sql = shared(*bound.map { comparable(arguments[it] as Value.Json) }.toTypedArray()) { names ->
+                val named = arguments.mapIndexed { i, argument -> bound.indexOf(i).takeIf { it >= 0 }?.let { (argument as Value.Json).copy(sql = names[it], ordered = false) } ?: argument }
+                val value = made(textsTaken(function, named, scope), named).also { read = it }
+                (value as? Value.Json)?.sql ?: throw IllegalStateException("${function.name}() of texts made no JSON.")
+            }
+            return entityTexted(function, arguments, (read as Value.Json).copy(sql = sql))
+        }
+
+        /**
+         * The places of [function]'s [arguments] [entityTexted] binds before they are read: in a statement that only reads, where
+         * a text beside them is tested ([rowTested]), so its test reads them too ([TextTaken.present]), each that may be null and
+         * is long enough that [shared] would bind it. None in a statement that writes, whose test is gathered ([kindTested]) and
+         * read where a name bound here isn't, and none on a store that doesn't ([bindsBesideTexts]).
+         */
+        private fun besideBound(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<Int> {
+            if (!bindsBesideTexts || kindErrors != null || arguments.size < 2) return emptyList()
+            val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty()
+                .filter { it < arguments.size && it < function.arguments.size && rowTested(function, it, arguments[it], function.arguments[it], scope) }
+            return arguments.indices.filter { i ->
+                i < function.arguments.size && tested.any { it != i } && !present(function.arguments[i]) && longArgument(arguments[i])
+            }
+        }
 
         /** What [function], a function of texts ([TEXT_TAKEN]), takes, as its failures name it: "a text", "texts" or "a text or a list". */
         private fun takesOf(function: Expression.Function): String = when (val name = function.name.lowercase()) {
@@ -13433,7 +13476,7 @@ abstract class SqlCypherCompiler(
          */
         private fun textsTaken(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<TextTaken?> {
             val places = TEXT_TAKEN[function.name.lowercase()].orEmpty()
-            return arguments.indices.map { i -> if (i in places && i < function.arguments.size) textTaken(function, i, arguments[i], function.arguments[i], scope) else null }
+            return arguments.indices.map { i -> if (i in places && i < function.arguments.size) textTaken(function, i, arguments, scope) else null }
         }
 
         /**
@@ -13454,22 +13497,44 @@ abstract class SqlCypherCompiler(
          * mixed kinds may fail where Neo4j doesn't, as a count's test may (`countOf`, #738). Guarded by its own test,
          * `CASE WHEN n.value STARTS WITH '' THEN toUpper(n.value) END`, it is read only where it is a text: `STARTS WITH` is null
          * of any other kind, and `IS :: STRING` is not compiled.
+         *
+         * It fails only where none of the function's other [arguments], its counts too, is null, as Neo4j gives null beside a null
+         * argument whatever the kinds of the others (`replace(n.missing, n.num, 'x')`, `left(n.num, n.missing)`, measured): those
+         * the statement may give as null are tested in the test's branch alone ([TextTaken.present]), which a text never reaches;
+         * on Oracle, those but a long one ([bindsBesideTexts]).
          */
-        private fun textTaken(function: Expression.Function, index: Int, value: Value, written: Expression, scope: Map<String, Value>): TextTaken? {
-            val name = function.name.lowercase()
-            val lists = name in LISTS_TAKEN || name == "split" && index == 1
-            if (value !is Value.Json || textKnown(value, written, scope)) return null
-            if (lists && (isList(value) || (givenKind(written, scope) ?: typedKind(written, scope)) == Value.Known.LIST)) return null
-            // A map written, which `reverse()` alone takes as the statement is planned (the others refuse it), fails as the row reads it.
-            val other = value.known != null && value.known != Value.Known.TEXT && !(lists && value.known == Value.Known.LIST)
-            if (!other && !rowKindTold(value, written, scope) { it.isTextual || lists && it.isArray }) return null
+        private fun textTaken(function: Expression.Function, index: Int, arguments: List<Value>, scope: Map<String, Value>): TextTaken? {
+            val value = arguments[index]
+            val written = function.arguments[index]
+            if (!rowTested(function, index, value, written, scope)) return null
+            val lists = takesList(function, index)
             val x = comparable(carried(value))
-            val taken = TextTaken(function.name, takesOf(function), lists)
+            val othersPresent = arguments.indices
+                .filter { it != index && it < function.arguments.size && !present(function.arguments[it]) && (bindsBesideTexts || !longArgument(arguments[it])) }
+                .joinToString(" AND ") { "NOT ${isNull(arguments[it])}" }.ifEmpty { null }
+            val taken = TextTaken(function.name, takesOf(function), lists, othersPresent)
             var read = false
             // A node or a relationship fails by name as the row reads it ([entityTexted]), in a statement that writes too.
             val test = takenWrong(taken, x).let { if (mayBeToken(value)) truly("$it AND NOT ${isEntityToken(x)}") else it }
+                .let { wrong -> othersPresent?.let { "($wrong AND $it)" } ?: wrong }
             afterAggregate(listOf(written)) { kindTested(test, "") { read = true; "" } }
             return taken.takeIf { read }
+        }
+
+        /** Whether [value] is long enough that [shared] would bind it: see [bindsBesideTexts]. */
+        private fun longArgument(value: Value): Boolean = (value as? Value.Json)?.let { binds(comparable(it)) } == true
+
+        /** Whether [function] takes a list at its argument [index] too: `size()`'s, `reverse()`'s and `split()`'s separator. */
+        private fun takesList(function: Expression.Function, index: Int): Boolean = function.name.lowercase().let { it in LISTS_TAKEN || it == "split" && index == 1 }
+
+        /** Whether [textTaken] tests [value], written [written], [function]'s argument [index], as the row reads it: see there. */
+        private fun rowTested(function: Expression.Function, index: Int, value: Value, written: Expression, scope: Map<String, Value>): Boolean {
+            val lists = takesList(function, index)
+            if (value !is Value.Json || textKnown(value, written, scope)) return false
+            if (lists && (isList(value) || (givenKind(written, scope) ?: typedKind(written, scope)) == Value.Known.LIST)) return false
+            // A map written, which `reverse()` alone takes as the statement is planned (the others refuse it), fails as the row reads it.
+            val other = value.known != null && value.known != Value.Known.TEXT && !(lists && value.known == Value.Known.LIST)
+            return other || rowKindTold(value, written, scope) { it.isTextual || lists && it.isArray }
         }
 
         /**

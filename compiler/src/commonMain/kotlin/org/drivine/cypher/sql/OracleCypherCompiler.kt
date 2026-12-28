@@ -2687,6 +2687,9 @@ class OracleCypherCompiler(
      */
     override val knownListsAlone get() = true
 
+    /** Not bound before [texts] reads them, which binds a property beside a long value itself (#370): see [bindsBesideTexts]. */
+    override val bindsBesideTexts get() = false
+
     /** Two lists put together, or null where either is null: [add]'s lists' branch alone. See [knownListsAlone]. */
     override fun listSum(a: String, b: String) = direct(direct(
         "CASE WHEN ${kind(a)} = 'array' AND ${kind(b)} = 'array' THEN JSON_QUERY(JSON_ARRAY($a, $b RETURNING JSON), '\$[*][*]' RETURNING JSON WITH ARRAY WRAPPER) END", a), b)

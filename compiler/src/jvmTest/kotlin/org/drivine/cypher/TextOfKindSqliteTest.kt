@@ -104,6 +104,36 @@ class TextOfKindSqliteTest {
     }
 
     @Test
+    fun `a value of another kind beside a null argument is null, as Neo4j gives it, in a read and in a write`() {
+        val beside = listOf(
+            "replace(n.missing, n.num, 'x')", "replace(n.missing, 'a', n.num)", "replace('abc', n.missing, n.num)", "replace('abc', n.num, n.missing)",
+            "replace(n.num, n.missing, 'x')", "replace(n.num, 'a', n.missing)", "replace(n.name, n.missing, n.num)", "split(n.missing, n.num)",
+            "split(n.num, n.missing)", "split(n.name, n.missing)", "left(n.missing, n.name)", "left(n.num, n.missing)", "substring(n.missing, n.name)",
+            "substring(n.num, n.missing)", "right(n.num, n.missing)", "substring(n.num, 0, n.missing)", "split(n.num, [n.missing][0])",
+            "replace(replace(n.missing, 'a', 'b'), n.num, 'x')", "replace(n.num, replace(n.name, 'a', 'b'), replace(n.missing, 'a', 'b'))",
+        )
+        store().use { store ->
+            store.rows("CREATE (:P {name: 'abc', num: 1})")
+            beside.forEach { call -> assertEquals(listOf("null"), store.rows("MATCH (n:P) RETURN $call"), call) }
+            beside.forEach { call -> assertEquals(listOf("null"), store.rows("MATCH (n:P) SET n.w = $call RETURN n.w"), "SET: $call") }
+            // Beside a value that is not null, it fails as before.
+            assertTrue(runCatching { store.rows("MATCH (n:P) RETURN replace(n.name, n.name, n.num)") }.exceptionOrNull()?.message.orEmpty().contains("replace() takes texts, not a number"))
+            assertTrue(runCatching { store.rows("MATCH (n:P) RETURN replace(replace(n.name, 'a', 'b'), n.num, 'x')") }.exceptionOrNull()?.message.orEmpty().contains("replace() takes texts, not a number"))
+            assertEquals(listOf(listOf("[\"abc\",null,1]")), store.table("MATCH (n:P) RETURN n.name, replace(n.num, replace(n.name, 'a', 'b'), replace(n.missing, 'a', 'b')), count(*)"))
+            assertTrue(runCatching { store.rows("MATCH (n:P) RETURN left(n.num, n.num)") }.exceptionOrNull()?.message.orEmpty().contains("left() takes a text, not a number"))
+        }
+        // The test of a text reads its siblings again, but a long one, a replace() nested, is bound once: n.a is read as often
+        // nested three deep as alone, where each level wrote it out three times again. Not on Oracle, whose texts bind a property
+        // beside a long value themselves (#370).
+        val readOfA = Regex("""-> 'a'\)|\$\."a"""")
+        listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g")).forEach { compiler ->
+            val alone = readOfA.findAll(sql(compiler, "MATCH (n:A) RETURN replace(n.a, n.b, n.c)")).count()
+            val nested = readOfA.findAll(sql(compiler, "MATCH (n:A) RETURN replace(replace(replace(n.a, n.b, n.c), n.d, n.e), n.f, n.g)")).count()
+            assertEquals(alone, nested, "${compiler::class.simpleName}")
+        }
+    }
+
+    @Test
     fun `a value the statement knows is a text, or a list where one is taken, is read with no test`() {
         val untested = listOf(
             "MATCH (n:A) RETURN trim(toString(n.v))", "MATCH (n:A) RETURN toUpper(trim(toString(n.v)))", "MATCH (n:A) RETURN trim(randomUUID())",

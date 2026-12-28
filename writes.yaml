@@ -10145,7 +10145,7 @@ cases:
         rows: [null]
 
   - name: "A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity"
-    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
+    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
     steps:
       - cypher: "CREATE (:CyWrite:P {name: 'abc', num: 1, flt: 1.5, flag: true, list: [1, 2], half: 2.5})"
       - note: "A text that is a number, a float, a truth value or a list as the row reads it fails (22N38, \"Invalid argument to the function trim()\")."
@@ -10341,6 +10341,53 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) RETURN [trim(n.missing), ltrim(n.missing), rtrim(n.missing), toUpper(n.missing), toLower(n.missing), substring(n.missing, 1), left(n.missing, 1), right(n.missing, 1), replace(n.missing, 'a', 'b'), split(n.missing, ','), reverse(n.missing), size(n.missing)] AS r"
         rows: [[null, null, null, null, null, null, null, null, null, null, null, null]]
+      - note: "A value of another kind beside a missing value, at any other argument, a count too, is null: the function fails only where none of its arguments is null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.missing, n.num, 'x') AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.missing, 'a', n.num) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace('abc', n.missing, n.num) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace('abc', n.num, n.missing) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.num, n.missing, 'x') AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.num, 'a', n.missing) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN replace(n.name, n.missing, n.num) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.missing, n.num) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.num, n.missing) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN split(n.name, n.missing) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left(n.missing, n.name) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN left(n.num, n.missing) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.missing, n.name) AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.num, n.missing) AS r"
+        rows: [null]
+      - note: "In a statement that writes too, which writes nothing there."
+        only: [sql]
+        cypher: "MATCH (n:P) SET n.w = replace(n.missing, n.num, 'x'), n.w2 = left(n.num, n.missing) RETURN [n.w, n.w2] AS r"
+        rows: [[null, null]]
       - note: "A text is read as before."
         only: [sql]
         cypher: "MATCH (n:P) RETURN [toUpper(n.name), trim(n.name + 'x'), substring(n.name, 1), replace(n.name, 'b', 'x'), split(n.name, 'b'), reverse(n.name), size(n.name)] AS r"
