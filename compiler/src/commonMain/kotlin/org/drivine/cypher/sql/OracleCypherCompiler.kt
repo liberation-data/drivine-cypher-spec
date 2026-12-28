@@ -3795,7 +3795,7 @@ class OracleCypherCompiler(
             "MEASURES ($itemMarked s, ${charactersMarked("TO_CHAR(${unquoted(w)})")} t) " +
             "RULES (t[ANY] ORDER BY k = REPLACE(CASE WHEN CV(k) = 1 THEN t[CV(k)] ELSE t[CV(k) - 1] END, s[CV(k)]))) $e " +
             "ORDER BY $e.k DESC FETCH FIRST 1 ROW ONLY)"
-        val tooLong = "TO_CLOB(TO_CHAR(${failure("split() by a list of the empty text and two other texts takes a text of at most ${SPLIT_TAKEN_OUT - 2} bytes as JSON writes it in ASCII on Oracle, not", "DBMS_LOB.GETLENGTH($w) - 2")}))"
+        val tooLong = "TO_CLOB(TO_CHAR(${failure("split() by a list of the empty text and two or more other texts takes a text of at most ${SPLIT_TAKEN_OUT - 2} bytes as JSON writes it in ASCII on Oracle, not", "DBMS_LOB.GETLENGTH($w) - 2")}))"
         val left = "CASE WHEN $others <= 1 THEN REPLACE(${charactersMarked(unquoted(w))}, $other) " +
             "WHEN DBMS_LOB.GETLENGTH($w) <= $SPLIT_TAKEN_OUT THEN $inTurn ELSE $tooLong END"
         val escaped = """REGEXP_REPLACE(${unquoted(itemWritten(c))}, '([.^${'$'}*+?(){}|]|\\|\[|\])', '\\\1')"""
@@ -4408,7 +4408,7 @@ class OracleCypherCompiler(
 
         /**
          * The most bytes of a text as JSON writes it in ASCII, its quotes too, that `split()` by a list of the empty text and
-         * two other texts takes on Oracle: marked, each byte made at most three, it is a `VARCHAR2` (#1007).
+         * two or more other texts takes on Oracle: marked, each byte made at most three, it is a `VARCHAR2` (#1007).
          */
         const val SPLIT_TAKEN_OUT = (SHORT_TEXT - 1) / 3 + 2
 

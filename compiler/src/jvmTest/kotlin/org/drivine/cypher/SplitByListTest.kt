@@ -87,7 +87,7 @@ class SplitByListTest {
         val sql = OracleCypherCompiler("g").compile("MATCH (n:P) RETURN split(n.s, n.ls)").sql
         // Each item taken out of what the one before left, in a MODEL, as Neo4j takes them out (#1007).
         assertTrue("MODEL DIMENSION BY (" in sql, sql)
-        assertTrue("split() by a list of the empty text and two other texts takes a text of at most 1333 bytes as JSON writes it in ASCII on Oracle, not " in sql, sql)
+        assertTrue("split() by a list of the empty text and two or more other texts takes a text of at most 1333 bytes as JSON writes it in ASCII on Oracle, not " in sql, sql)
     }
 
     @Test
