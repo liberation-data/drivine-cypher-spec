@@ -3769,14 +3769,35 @@ class OracleCypherCompiler(
      * Made of the text as [writtenOf] writes it, in ASCII, as [characters] is: each character as JSON writes it, or a separator
      * as JSON writes it where one is found there, the items tried in their order before a character, so the one found is the
      * earliest in the list at its place, as in Neo4j, each marked off between `CHR(1)` and `CHR(2)`, which JSON writes in ASCII
-     * only as escapes; then each separator so marked made the end of one string and the start of the next. Where an item is
-     * empty, each separator so marked is taken out, and each character left made a string of its own: the others are taken out
-     * at once, where Neo4j takes them out one after another, so a text where taking one out makes or breaks another's differs
-     * (#1007). Oracle's regular expression is 512 bytes at most (ORA-12733), so the separators' are about 450 at most.
+     * only as escapes; then each separator so marked made the end of one string and the start of the next. Oracle's regular
+     * expression is 512 bytes at most (ORA-12733), so the separators' are about 450 at most there (#1007).
+     *
+     * Where an item is empty, the text's characters are marked alone, and each other item, its characters marked so, is taken
+     * out by `REPLACE`, a match being of whole characters, as no character's mark is in another's; then each character left is
+     * made a string of its own. No regular expression is made of the items there, so the 512 bytes don't bound them. Neo4j
+     * takes the items out one after another, so where one taking out makes or breaks another's match (`'xab'` by
+     * `['', 'b', 'ab']` is `["x", "a"]`), each is taken out of what the one before left, in the list's order, in a `MODEL` of
+     * a row for each item, as a recursive `WITH` reads no column of the row it is in. A `MODEL` takes no CLOB (ORA-22849),
+     * so its texts are `VARCHAR2`s, and a text past [SPLIT_TAKEN_OUT] bytes as JSON writes it, marked past 4,000, fails the
+     * statement there, by name: where there is one other text, it is taken out of the CLOB at once.
      */
     override fun splitByTexts(text: String, separators: String, name: String) = shared(writtenOf(text), separators) { (w, l) ->
         val (a, b, c) = Triple("${name}a", "${name}b", "${name}c")
+        val (d, e) = "${name}d" to "${name}e"
         fun itemWritten(x: String) = "JSON_SERIALIZE(${item(x)} RETURNING VARCHAR2(4000) ASCII)"
+        fun charactersMarked(x: String) = """REGEXP_REPLACE($x, '(\\u[Dd][89ABab]..\\u....|\\u....|\\.|.)', CHR(1) || '\1' || CHR(2))"""
+        val (f, g) = "${name}f" to "${name}g"
+        val others = "(SELECT COUNT(*) FROM ${elements(l, f)} WHERE ${itemWritten(f)} <> '\"\"')"
+        val other = "(SELECT ${charactersMarked("TO_CLOB(${unquoted(itemWritten(g))})")} FROM ${elements(l, g)} WHERE ${itemWritten(g)} <> '\"\"' FETCH FIRST 1 ROW ONLY)"
+        // An item longer than the text is in no text, so it is taken out as none.
+        val itemMarked = "CASE WHEN LENGTHB(${itemWritten(d)}) <= $SPLIT_TAKEN_OUT THEN ${charactersMarked(unquoted(itemWritten(d)))} END"
+        val inTurn = "(SELECT TO_CLOB($e.t) FROM (SELECT k, t FROM ${elements(l, d)} MODEL DIMENSION BY (${itemNo(d)} k) " +
+            "MEASURES ($itemMarked s, ${charactersMarked("TO_CHAR(${unquoted(w)})")} t) " +
+            "RULES (t[ANY] ORDER BY k = REPLACE(CASE WHEN CV(k) = 1 THEN t[CV(k)] ELSE t[CV(k) - 1] END, s[CV(k)]))) $e " +
+            "ORDER BY $e.k DESC FETCH FIRST 1 ROW ONLY)"
+        val tooLong = "TO_CLOB(TO_CHAR(${failure("split() by a list of the empty text and two other texts takes a text of at most ${SPLIT_TAKEN_OUT - 2} bytes as JSON writes it in ASCII on Oracle, not", "DBMS_LOB.GETLENGTH($w) - 2")}))"
+        val left = "CASE WHEN $others <= 1 THEN REPLACE(${charactersMarked(unquoted(w))}, $other) " +
+            "WHEN DBMS_LOB.GETLENGTH($w) <= $SPLIT_TAKEN_OUT THEN $inTurn ELSE $tooLong END"
         val escaped = """REGEXP_REPLACE(${unquoted(itemWritten(c))}, '([.^${'$'}*+?(){}|]|\\|\[|\])', '\\\1')"""
         val pattern = "(SELECT LISTAGG($escaped, '|') WITHIN GROUP (ORDER BY ${itemNo(c)}) FROM ${elements(l, c)} WHERE ${itemWritten(c)} <> '\"\"')"
         shared(pattern) { (p) ->
@@ -3784,13 +3805,13 @@ class OracleCypherCompiler(
             val found = "CHR(1) || '(' || $p || ')' || CHR(2)"
             fun unmarked(x: String) = "REPLACE(REPLACE($x, CHR(1)), CHR(2))"
             val cut = "JSON('[\"' || ${unmarked("REGEXP_REPLACE($marked, $found, '\",\"')")} || '\"]')"
-            val takenOut = shared("REGEXP_REPLACE($marked, $found, '')") { (x) ->
+            val takenOut = shared(left) { (x) ->
                 "CASE WHEN NVL(DBMS_LOB.GETLENGTH($x), 0) = 0 THEN JSON('[]') ELSE JSON('[\"' || ${unmarked("REPLACE($x, CHR(2) || CHR(1), '\",\"')")} || '\"]') END"
             }
             val text = predicateQuery("SELECT 1 FROM ${elements(l, a)} WHERE DBMS_LOB.COMPARE($w, TO_CLOB(${itemWritten(a)})) = 0")
             val empty = predicateQuery("SELECT 1 FROM ${elements(l, b)} WHERE ${itemWritten(b)} = '\"\"'")
             "CASE WHEN EXISTS ($text) THEN ${literalJson(listOf("", ""))} " +
-                "WHEN EXISTS ($empty) THEN CASE WHEN $p IS NULL THEN ${characters(w)} ELSE $takenOut END " +
+                "WHEN EXISTS ($empty) THEN $takenOut " +
                 "WHEN $p IS NULL THEN JSON('[' || $w || ']') ELSE $cut END"
         }
     }
@@ -4384,6 +4405,12 @@ class OracleCypherCompiler(
 
         /** The most bytes a `VARCHAR2` holds in SQL, as a database is made by default (`MAX_STRING_SIZE = STANDARD`). */
         const val SHORT_TEXT = 4000
+
+        /**
+         * The most bytes of a text as JSON writes it in ASCII, its quotes too, that `split()` by a list of the empty text and
+         * two other texts takes on Oracle: marked, each byte made at most three, it is a `VARCHAR2` (#1007).
+         */
+        const val SPLIT_TAKEN_OUT = (SHORT_TEXT - 1) / 3 + 2
 
         /**
          * [text] as SQL text: one string literal where it is written in at most [SHORT_TEXT] bytes, its quotes doubled, as Oracle

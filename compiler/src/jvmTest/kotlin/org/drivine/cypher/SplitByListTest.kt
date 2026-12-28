@@ -57,7 +57,7 @@ class SplitByListTest {
             store.register(SqliteFunctions.SPLIT, Split(), 2)
             spec.tests("sqlite", before = {}) { step -> steps++; rows(store.table(step.cypher, step.parameters)) }.forEach { it.executable.execute() }
         }
-        assertEquals(12, steps)
+        assertEquals(16, steps)
     }
 
     @Test
@@ -80,6 +80,14 @@ class SplitByListTest {
                 assertTrue(list in it && text in it, it)
             }
         }
+    }
+
+    @Test
+    fun `Oracle takes the items out one after another where one is empty, and fails a text too long for that by name`() {
+        val sql = OracleCypherCompiler("g").compile("MATCH (n:P) RETURN split(n.s, n.ls)").sql
+        // Each item taken out of what the one before left, in a MODEL, as Neo4j takes them out (#1007).
+        assertTrue("MODEL DIMENSION BY (" in sql, sql)
+        assertTrue("split() by a list of the empty text and two other texts takes a text of at most 1333 bytes as JSON writes it in ASCII on Oracle, not " in sql, sql)
     }
 
     @Test

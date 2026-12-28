@@ -2550,7 +2550,7 @@ cases:
     description: "split() by a list of texts cuts the text at each of them, as Neo4j 2026.11.0 splits by a list, whether the statement writes the list, reads it from the row or the row tells only as it runs whether the separator is a text or a list; the SQL stores gave null (liberation-data/drivine-cypher-spec#1007). Where two are found at one place, the earlier in the list cuts there; an item that is the text makes two empty texts, and an empty item cuts at each character, the others taken out first. A null item makes null, and an empty list cuts nowhere."
     steps:
       - only: [neo4j, sql]
-        cypher: "CREATE (:CyWrite {id: 1, s: 'a,b;c', ls: [',', ';'], one: [','], empty: [], blank: [''], long: [',;'], dup: [',', ','], sep: ','})"
+        cypher: "CREATE (:CyWrite {id: 1, s: 'a,b;c', ls: [',', ';'], one: [','], empty: [], blank: [''], long: [',;'], dup: [',', ','], sep: ',', gone: ['', 'b', 'ab']})"
       - note: "Read from the row, as Neo4j 2026.11.0 gives each."
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split(n.s, n.ls), split(n.s, n.one), split(n.s, n.empty), split(n.s, n.blank), split(n.s, n.long), split(n.s, n.dup)"
@@ -2570,6 +2570,25 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) RETURN split('abc', ['']), split('abc', ['', 'b']), split(n.s, [',', ';']), split(n.s, []), split(n.s, ['a,b;c', ',']), split(n.s, [',', null])"
         rows: [[["a", "b", "c"], ["a", "c"], ["a", "b", "c"], ["a,b;c"], ["", ""], null]]
+      - note: "Where an item is empty, the others are taken out one after another, in the list's order, so taking one out breaks another's match or makes one; and what is left of the text may be nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split('xab', ['', 'b', 'ab']), split('abcd', ['', 'b', 'ac']), split('xab', n.gone), split('aabb', ['', 'ab', 'ab'])"
+        rows: [[["x", "a"], ["d"], ["x", "a"], []]]
+      - note: "Where an item is empty, the others make no regular expression, so a list longer than Oracle's 512 bytes of one splits too."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split(n.s, [''] + [x IN range(1, 200) | 'zz' + toString(x)] + [','])"
+        rows: [["a", "b", ";", "c"]]
+      - note: "A long text, where an item is empty: by one other text, or by two of a text of at most 1,333 bytes as JSON writes it in ASCII."
+        only: [neo4j, sql]
+        cypher: "WITH reduce(s = '', i IN range(1, 3000) | s + 'ab') AS t, reduce(s = '', i IN range(1, 666) | s + 'ab') AS u RETURN size(split(t, ['', 'b'])), size(split(t, ['', 'ab'])), size(split(u, ['', 'b', 'ab'])), size(split(u, ['', 'ab', 'b']))"
+        rows: [[3000, 0, 666, 0]]
+      - note: "Oracle takes the items out one after another in a VARCHAR2, so a longer text, by the empty text and two others, fails there by name; the other stores split it."
+        only: [neo4j, postgres, sqlite]
+        cypher: "WITH reduce(s = '', i IN range(1, 667) | s + 'ab') AS t RETURN size(split(t, ['', 'b', 'ab']))"
+        rows: [667]
+      - only: [oracle]
+        cypher: "WITH reduce(s = '', i IN range(1, 667) | s + 'ab') AS t RETURN size(split(t, ['', 'b', 'ab']))"
+        error: true
       - note: "Where two are found at one place, the earlier in the list cuts there; else the one found first."
         only: [neo4j, sql]
         cypher: "RETURN split('a,;b', [',', ',;']), split('a,;b', [',;', ',']), split('abc', ['bc', 'ab']), split('xabx', ['b', 'ab', 'x'])"
@@ -2580,8 +2599,8 @@ cases:
         rows: [[["a", "b", "c", "d"], ["a", "b", "c"], ["a", "b", "", "c"], ["a\nb"]]]
       - note: "Through a WITH and an UNWIND."
         only: [neo4j, sql]
-        cypher: "MATCH (n:CyWrite) WITH n.s AS s, n.ls AS ls RETURN split(s, ls)"
-        rows: [["a", "b", "c"]]
+        cypher: "MATCH (n:CyWrite) WITH n.s AS s, n.ls AS ls, n.empty AS e, n.blank AS b, [n, [null]][1] AS z RETURN split(s, ls), split(s, e), split(s, b), split(s, z), split(s, [null])"
+        rows: [[["a", "b", "c"], ["a,b;c"], ["a", ",", "b", ";", "c"], null, null]]
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) UNWIND [n.ls, n.one, n.sep, n.blank, n.empty] AS sep RETURN split(n.s, sep)"
         rows: [["a", "b", "c"], ["a", "b;c"], ["a", "b;c"], ["a", ",", "b", ";", "c"], ["a,b;c"]]
