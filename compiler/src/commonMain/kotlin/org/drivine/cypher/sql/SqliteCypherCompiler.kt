@@ -210,7 +210,17 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
 
     override fun nullIfJsonNull(json: String) = "NULLIF($json, 'null')"
 
-    override fun number(json: String) = shared(json) { (x) -> "CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '$' END" }
+    /**
+     * Where a function of numbers takes [json] at an argument whose kind only the row tells ([taken]), a value of another kind
+     * fails (#1010): NaN, which SQLite's JSON holds as an object ([isNaN]) where the statement is given or works one out, is a number.
+     */
+    override fun number(json: String, taken: NumberTaken?) = shared(json) { (x) ->
+        val other = taken?.let {
+            val nan = if (nonFinite) " AND NOT COALESCE(${isNaN(x)}, FALSE)" else ""
+            "WHEN ${numberOther(it, "json_type($x)")}$nan THEN ${numberFailure(it, x)} "
+        } ?: ""
+        "CASE WHEN json_type($x) IN ('integer', 'real') THEN $x ->> '$' ${other}END"
+    }
 
     /**
      * Where the statement is given or works out NaN ([nonFinite]), NaN is a number too, as [sum] gives it, which SQLite's JSON holds

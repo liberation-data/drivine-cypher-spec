@@ -93,11 +93,13 @@ class PostgresCypherCompiler(
     override fun nullIfJsonNull(json: String) = "NULLIF($json, 'null'::jsonb)"
 
     /** Where the statement is given NaN or an infinity, a number past any double's is `numeric`'s NaN or infinity: see the class. */
-    override fun number(json: String) = shared(json) { (x) ->
+    override fun number(json: String, taken: NumberTaken?) = shared(json) { (x) ->
         val read = "CAST($x #>> '{}' AS numeric)"
-        if (!nonFinite) "CASE WHEN jsonb_typeof($x) = 'number' THEN $read END"
+        // A value of another kind fails, where a function of numbers takes it and only the row tells its kind (#1010).
+        val other = taken?.let { "WHEN ${numberOther(it, "jsonb_typeof($x)")} THEN CAST(${numberFailure(it, x)} AS numeric) " } ?: ""
+        if (!nonFinite) "CASE WHEN jsonb_typeof($x) = 'number' THEN $read ${other}END"
         else "CASE WHEN jsonb_typeof($x) = 'number' THEN CASE WHEN $x = $NOT_A_NUMBER_JSON THEN 'NaN'::numeric " +
-            "WHEN $x >= '$INFINITE'::jsonb THEN 'Infinity'::numeric WHEN $x <= '-$INFINITE'::jsonb THEN '-Infinity'::numeric ELSE $read END END"
+            "WHEN $x >= '$INFINITE'::jsonb THEN 'Infinity'::numeric WHEN $x <= '-$INFINITE'::jsonb THEN '-Infinity'::numeric ELSE $read END ${other}END"
     }
 
     /** By its JSON type alone: NaN and the infinities, as a statement given one writes them, are JSON numbers too ([number]). */

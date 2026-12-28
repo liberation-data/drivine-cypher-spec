@@ -1,0 +1,3506 @@
+{
+"abs/1/0/text/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/text/where": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/int/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/float/ret": {
+"rows": [
+[
+1.5
+]
+]
+},
+"abs/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/bool/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/bool/where": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/list/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/list/where": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/textlist/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/textlist/where": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"abs/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"abs/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/ninf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"abs/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"abs/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"abs/1/0/map/ret": {
+"fail": "Type mismatch: expected Float or Integer but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN abs(m) AS r\"\n                     "
+},
+"abs/1/0/map/where": {
+"fail": "Type mismatch: expected Float or Integer but was Map (line 1, column 43 (offset: 42))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE abs(m) IS NOT NULL RETURN count(*) "
+},
+"abs/1/0/c_int/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/c_text/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/c_text/where": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/c_bool/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/c_bool/where": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"abs/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"abs/1/0/c_list/ret": {
+"fail": "abs() requires numbers"
+},
+"abs/1/0/c_list/where": {
+"fail": "abs() requires numbers"
+},
+"sign/1/0/text/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/text/where": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/int/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/float/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/bool/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/bool/where": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/list/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/list/where": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/textlist/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/textlist/where": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/nan/ret": {
+"rows": [
+[
+0
+]
+]
+},
+"sign/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/inf/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/ninf/ret": {
+"rows": [
+[
+-1
+]
+]
+},
+"sign/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"sign/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"sign/1/0/map/ret": {
+"fail": "Type mismatch: expected Float or Integer but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN sign(m) AS r\"\n                    "
+},
+"sign/1/0/map/where": {
+"fail": "Type mismatch: expected Float or Integer but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE sign(m) IS NOT NULL RETURN count(*)"
+},
+"sign/1/0/c_int/ret": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/c_text/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/c_text/where": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/c_bool/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/c_bool/where": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/c_nan/ret": {
+"rows": [
+[
+0
+]
+]
+},
+"sign/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sign/1/0/c_list/ret": {
+"fail": "sign() requires numbers"
+},
+"sign/1/0/c_list/where": {
+"fail": "sign() requires numbers"
+},
+"round/1/0/text/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/text/where": {
+"fail": "round() requires numbers"
+},
+"round/1/0/int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/float/ret": {
+"rows": [
+[
+2.0
+]
+]
+},
+"round/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/bool/where": {
+"fail": "round() requires numbers"
+},
+"round/1/0/list/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/list/where": {
+"fail": "round() requires numbers"
+},
+"round/1/0/textlist/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/textlist/where": {
+"fail": "round() requires numbers"
+},
+"round/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"round/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"round/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"round/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"round/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"round/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN round(m) AS r\"\n                              "
+},
+"round/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE round(m) IS NOT NULL RETURN count(*) AS r\"\n   "
+},
+"round/1/0/c_int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/c_text/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/c_text/where": {
+"fail": "round() requires numbers"
+},
+"round/1/0/c_bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/c_bool/where": {
+"fail": "round() requires numbers"
+},
+"round/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"round/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/1/0/c_list/ret": {
+"fail": "round() requires numbers"
+},
+"round/1/0/c_list/where": {
+"fail": "round() requires numbers"
+},
+"ceil/1/0/text/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/text/where": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"ceil/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/float/ret": {
+"rows": [
+[
+2.0
+]
+]
+},
+"ceil/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/bool/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/bool/where": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/list/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/list/where": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/textlist/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/textlist/where": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"ceil/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"ceil/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"ceil/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"ceil/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"ceil/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN ceil(m) AS r\"\n                               "
+},
+"ceil/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE ceil(m) IS NOT NULL RETURN count(*) AS r\"\n    "
+},
+"ceil/1/0/c_int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"ceil/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/c_text/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/c_text/where": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/c_bool/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/c_bool/where": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"ceil/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"ceil/1/0/c_list/ret": {
+"fail": "ceil() requires numbers"
+},
+"ceil/1/0/c_list/where": {
+"fail": "ceil() requires numbers"
+},
+"floor/1/0/text/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/text/where": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"floor/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/float/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"floor/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/bool/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/bool/where": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/list/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/list/where": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/textlist/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/textlist/where": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"floor/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"floor/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"floor/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"floor/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"floor/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN floor(m) AS r\"\n                              "
+},
+"floor/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE floor(m) IS NOT NULL RETURN count(*) AS r\"\n   "
+},
+"floor/1/0/c_int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"floor/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/c_text/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/c_text/where": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/c_bool/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/c_bool/where": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"floor/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"floor/1/0/c_list/ret": {
+"fail": "floor() requires numbers"
+},
+"floor/1/0/c_list/where": {
+"fail": "floor() requires numbers"
+},
+"sqrt/1/0/text/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/text/where": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"sqrt/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/float/ret": {
+"rows": [
+[
+1.224744871391589
+]
+]
+},
+"sqrt/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/bool/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/bool/where": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/list/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/list/where": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/textlist/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/textlist/where": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sqrt/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"sqrt/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sqrt/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"sqrt/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"sqrt/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN sqrt(m) AS r\"\n                               "
+},
+"sqrt/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE sqrt(m) IS NOT NULL RETURN count(*) AS r\"\n    "
+},
+"sqrt/1/0/c_int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"sqrt/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/c_text/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/c_text/where": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/c_bool/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/c_bool/where": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sqrt/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sqrt/1/0/c_list/ret": {
+"fail": "sqrt() requires numbers"
+},
+"sqrt/1/0/c_list/where": {
+"fail": "sqrt() requires numbers"
+},
+"exp/1/0/text/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/text/where": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/int/ret": {
+"rows": [
+[
+2.7182818284590455
+]
+]
+},
+"exp/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/float/ret": {
+"rows": [
+[
+4.4816890703380645
+]
+]
+},
+"exp/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/bool/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/bool/where": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/list/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/list/where": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/textlist/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/textlist/where": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"exp/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"exp/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/ninf/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"exp/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"exp/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"exp/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN exp(m) AS r\"\n                                "
+},
+"exp/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 43 (offset: 42))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE exp(m) IS NOT NULL RETURN count(*) AS r\"\n     "
+},
+"exp/1/0/c_int/ret": {
+"rows": [
+[
+2.7182818284590455
+]
+]
+},
+"exp/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/c_text/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/c_text/where": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/c_bool/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/c_bool/where": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"exp/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"exp/1/0/c_list/ret": {
+"fail": "exp() requires numbers"
+},
+"exp/1/0/c_list/where": {
+"fail": "exp() requires numbers"
+},
+"log/1/0/text/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/text/where": {
+"fail": "log() requires numbers"
+},
+"log/1/0/int/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"log/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/float/ret": {
+"rows": [
+[
+0.4054651081081644
+]
+]
+},
+"log/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/bool/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/bool/where": {
+"fail": "log() requires numbers"
+},
+"log/1/0/list/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/list/where": {
+"fail": "log() requires numbers"
+},
+"log/1/0/textlist/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/textlist/where": {
+"fail": "log() requires numbers"
+},
+"log/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"log/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"log/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"log/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"log/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"log/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN log(m) AS r\"\n                                "
+},
+"log/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 43 (offset: 42))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE log(m) IS NOT NULL RETURN count(*) AS r\"\n     "
+},
+"log/1/0/c_int/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"log/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/c_text/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/c_text/where": {
+"fail": "log() requires numbers"
+},
+"log/1/0/c_bool/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/c_bool/where": {
+"fail": "log() requires numbers"
+},
+"log/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"log/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log/1/0/c_list/ret": {
+"fail": "log() requires numbers"
+},
+"log/1/0/c_list/where": {
+"fail": "log() requires numbers"
+},
+"log10/1/0/text/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/text/where": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/int/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"log10/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/float/ret": {
+"rows": [
+[
+0.17609125905568124
+]
+]
+},
+"log10/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/bool/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/bool/where": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/list/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/list/where": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/textlist/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/textlist/where": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"log10/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"log10/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"log10/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"log10/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"log10/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN log10(m) AS r\"\n                              "
+},
+"log10/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE log10(m) IS NOT NULL RETURN count(*) AS r\"\n   "
+},
+"log10/1/0/c_int/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"log10/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/c_text/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/c_text/where": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/c_bool/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/c_bool/where": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"log10/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"log10/1/0/c_list/ret": {
+"fail": "log10() requires numbers"
+},
+"log10/1/0/c_list/where": {
+"fail": "log10() requires numbers"
+},
+"sin/1/0/text/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/text/where": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/int/ret": {
+"rows": [
+[
+0.8414709848078965
+]
+]
+},
+"sin/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/float/ret": {
+"rows": [
+[
+0.9974949866040543
+]
+]
+},
+"sin/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/bool/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/bool/where": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/list/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/list/where": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/textlist/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/textlist/where": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sin/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/inf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sin/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sin/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"sin/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"sin/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN sin(m) AS r\"\n                                "
+},
+"sin/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 43 (offset: 42))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE sin(m) IS NOT NULL RETURN count(*) AS r\"\n     "
+},
+"sin/1/0/c_int/ret": {
+"rows": [
+[
+0.8414709848078965
+]
+]
+},
+"sin/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/c_text/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/c_text/where": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/c_bool/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/c_bool/where": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"sin/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"sin/1/0/c_list/ret": {
+"fail": "sin() requires numbers"
+},
+"sin/1/0/c_list/where": {
+"fail": "sin() requires numbers"
+},
+"cos/1/0/text/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/text/where": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/int/ret": {
+"rows": [
+[
+0.5403023058681398
+]
+]
+},
+"cos/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/float/ret": {
+"rows": [
+[
+0.0707372016677029
+]
+]
+},
+"cos/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/bool/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/bool/where": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/list/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/list/where": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/textlist/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/textlist/where": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"cos/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/inf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"cos/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"cos/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"cos/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"cos/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN cos(m) AS r\"\n                                "
+},
+"cos/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 43 (offset: 42))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE cos(m) IS NOT NULL RETURN count(*) AS r\"\n     "
+},
+"cos/1/0/c_int/ret": {
+"rows": [
+[
+0.5403023058681398
+]
+]
+},
+"cos/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/c_text/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/c_text/where": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/c_bool/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/c_bool/where": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"cos/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"cos/1/0/c_list/ret": {
+"fail": "cos() requires numbers"
+},
+"cos/1/0/c_list/where": {
+"fail": "cos() requires numbers"
+},
+"tan/1/0/text/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/text/where": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/int/ret": {
+"rows": [
+[
+1.5574077246549023
+]
+]
+},
+"tan/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/float/ret": {
+"rows": [
+[
+14.101419947171719
+]
+]
+},
+"tan/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/bool/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/bool/where": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/list/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/list/where": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/textlist/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/textlist/where": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"tan/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/inf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"tan/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"tan/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"tan/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"tan/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN tan(m) AS r\"\n                                "
+},
+"tan/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 43 (offset: 42))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE tan(m) IS NOT NULL RETURN count(*) AS r\"\n     "
+},
+"tan/1/0/c_int/ret": {
+"rows": [
+[
+1.5574077246549023
+]
+]
+},
+"tan/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/c_text/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/c_text/where": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/c_bool/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/c_bool/where": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"tan/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"tan/1/0/c_list/ret": {
+"fail": "tan() requires numbers"
+},
+"tan/1/0/c_list/where": {
+"fail": "tan() requires numbers"
+},
+"asin/1/0/text/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/text/where": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/int/ret": {
+"rows": [
+[
+1.5707963267948966
+]
+]
+},
+"asin/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/float/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"asin/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/bool/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/bool/where": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/list/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/list/where": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/textlist/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/textlist/where": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"asin/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/inf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"asin/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"asin/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"asin/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"asin/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN asin(m) AS r\"\n                               "
+},
+"asin/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE asin(m) IS NOT NULL RETURN count(*) AS r\"\n    "
+},
+"asin/1/0/c_int/ret": {
+"rows": [
+[
+1.5707963267948966
+]
+]
+},
+"asin/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/c_text/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/c_text/where": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/c_bool/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/c_bool/where": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"asin/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"asin/1/0/c_list/ret": {
+"fail": "asin() requires numbers"
+},
+"asin/1/0/c_list/where": {
+"fail": "asin() requires numbers"
+},
+"acos/1/0/text/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/text/where": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/int/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"acos/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/float/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"acos/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/bool/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/bool/where": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/list/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/list/where": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/textlist/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/textlist/where": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"acos/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/inf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"acos/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/ninf/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"acos/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"acos/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"acos/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN acos(m) AS r\"\n                               "
+},
+"acos/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE acos(m) IS NOT NULL RETURN count(*) AS r\"\n    "
+},
+"acos/1/0/c_int/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"acos/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/c_text/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/c_text/where": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/c_bool/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/c_bool/where": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"acos/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"acos/1/0/c_list/ret": {
+"fail": "acos() requires numbers"
+},
+"acos/1/0/c_list/where": {
+"fail": "acos() requires numbers"
+},
+"atan/1/0/text/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/text/where": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/int/ret": {
+"rows": [
+[
+0.7853981633974483
+]
+]
+},
+"atan/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/float/ret": {
+"rows": [
+[
+0.982793723247329
+]
+]
+},
+"atan/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/bool/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/bool/where": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/list/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/list/where": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/textlist/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/textlist/where": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"atan/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/inf/ret": {
+"rows": [
+[
+1.5707963267948966
+]
+]
+},
+"atan/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/ninf/ret": {
+"rows": [
+[
+-1.5707963267948966
+]
+]
+},
+"atan/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"atan/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"atan/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN atan(m) AS r\"\n                               "
+},
+"atan/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 44 (offset: 43))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE atan(m) IS NOT NULL RETURN count(*) AS r\"\n    "
+},
+"atan/1/0/c_int/ret": {
+"rows": [
+[
+0.7853981633974483
+]
+]
+},
+"atan/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/c_text/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/c_text/where": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/c_bool/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/c_bool/where": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"atan/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan/1/0/c_list/ret": {
+"fail": "atan() requires numbers"
+},
+"atan/1/0/c_list/where": {
+"fail": "atan() requires numbers"
+},
+"degrees/1/0/text/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/text/where": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/int/ret": {
+"rows": [
+[
+57.29577951308232
+]
+]
+},
+"degrees/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/float/ret": {
+"rows": [
+[
+85.94366926962348
+]
+]
+},
+"degrees/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/bool/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/bool/where": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/list/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/list/where": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/textlist/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/textlist/where": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"degrees/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"degrees/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"degrees/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"degrees/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"degrees/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 48 (offset: 47))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN degrees(m) AS r\"\n                            "
+},
+"degrees/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 47 (offset: 46))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE degrees(m) IS NOT NULL RETURN count(*) AS r\"\n "
+},
+"degrees/1/0/c_int/ret": {
+"rows": [
+[
+57.29577951308232
+]
+]
+},
+"degrees/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/c_text/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/c_text/where": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/c_bool/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/c_bool/where": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"degrees/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"degrees/1/0/c_list/ret": {
+"fail": "degrees() requires numbers"
+},
+"degrees/1/0/c_list/where": {
+"fail": "degrees() requires numbers"
+},
+"radians/1/0/text/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/text/where": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/int/ret": {
+"rows": [
+[
+0.017453292519943295
+]
+]
+},
+"radians/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/float/ret": {
+"rows": [
+[
+0.026179938779914945
+]
+]
+},
+"radians/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/bool/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/bool/where": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/list/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/list/where": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/textlist/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/textlist/where": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"radians/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"radians/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"radians/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"radians/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"radians/1/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 48 (offset: 47))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN radians(m) AS r\"\n                            "
+},
+"radians/1/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 47 (offset: 46))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE radians(m) IS NOT NULL RETURN count(*) AS r\"\n "
+},
+"radians/1/0/c_int/ret": {
+"rows": [
+[
+0.017453292519943295
+]
+]
+},
+"radians/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/c_text/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/c_text/where": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/c_bool/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/c_bool/where": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"radians/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"radians/1/0/c_list/ret": {
+"fail": "radians() requires numbers"
+},
+"radians/1/0/c_list/where": {
+"fail": "radians() requires numbers"
+},
+"isNaN/1/0/text/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/text/where": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/int/ret": {
+"rows": [
+[
+false
+]
+]
+},
+"isNaN/1/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/float/ret": {
+"rows": [
+[
+false
+]
+]
+},
+"isNaN/1/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/bool/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/bool/where": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/list/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/list/where": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/textlist/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/textlist/where": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/nan/ret": {
+"rows": [
+[
+true
+]
+]
+},
+"isNaN/1/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/inf/ret": {
+"rows": [
+[
+false
+]
+]
+},
+"isNaN/1/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/ninf/ret": {
+"rows": [
+[
+false
+]
+]
+},
+"isNaN/1/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"isNaN/1/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"isNaN/1/0/map/ret": {
+"fail": "Type mismatch: expected Float or Integer but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN isNaN(m) AS r\"\n                   "
+},
+"isNaN/1/0/map/where": {
+"fail": "Type mismatch: expected Float or Integer but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE isNaN(m) IS NOT NULL RETURN count(*"
+},
+"isNaN/1/0/c_int/ret": {
+"rows": [
+[
+false
+]
+]
+},
+"isNaN/1/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/c_text/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/c_text/where": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/c_bool/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/c_bool/where": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/c_nan/ret": {
+"rows": [
+[
+true
+]
+]
+},
+"isNaN/1/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"isNaN/1/0/c_list/ret": {
+"fail": "isNaN() requires numbers"
+},
+"isNaN/1/0/c_list/where": {
+"fail": "isNaN() requires numbers"
+},
+"round/3/0/text/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/text/where": {
+"fail": "round() requires numbers"
+},
+"round/3/0/int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/3/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/float/ret": {
+"rows": [
+[
+1.5
+]
+]
+},
+"round/3/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/bool/where": {
+"fail": "round() requires numbers"
+},
+"round/3/0/list/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/list/where": {
+"fail": "round() requires numbers"
+},
+"round/3/0/textlist/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/textlist/where": {
+"fail": "round() requires numbers"
+},
+"round/3/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"round/3/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/inf/ret": {
+"rows": [
+[
+"Infinity"
+]
+]
+},
+"round/3/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/ninf/ret": {
+"rows": [
+[
+"-Infinity"
+]
+]
+},
+"round/3/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"round/3/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"round/3/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN round(m, 1, 'HALF_UP') AS r\"\n                "
+},
+"round/3/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE round(m, 1, 'HALF_UP') IS NOT NULL RETURN coun"
+},
+"round/3/0/c_int/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/3/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/c_text/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/c_text/where": {
+"fail": "round() requires numbers"
+},
+"round/3/0/c_bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/c_bool/where": {
+"fail": "round() requires numbers"
+},
+"round/3/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"round/3/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/0/c_list/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/0/c_list/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/text/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/text/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/int/ret": {
+"rows": [
+[
+0.5
+]
+]
+},
+"round/3/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/1/float/ret": {
+"rows": [
+[
+0.5
+]
+]
+},
+"round/3/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/1/bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/bool/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/list/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/list/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/textlist/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/textlist/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/nan/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/3/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/1/inf/ret": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: 9223372036854775807"
+},
+"round/3/1/inf/where": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: 9223372036854775807"
+},
+"round/3/1/ninf/ret": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: -9223372036854775808"
+},
+"round/3/1/ninf/where": {
+"fail": "Invalid input for precision value in function 'round()': Expected an integer between -2147483648 and 2147483647, but got: -9223372036854775808"
+},
+"round/3/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"round/3/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"round/3/1/map/ret": {
+"fail": "Type mismatch: expected Float, Integer or Number but was Map (line 1, column 51 (offset: 50))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN round(0.5, m, 'HALF_UP') A"
+},
+"round/3/1/map/where": {
+"fail": "Type mismatch: expected Float, Integer or Number but was Map (line 1, column 50 (offset: 49))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE round(0.5, m, 'HALF_UP') IS"
+},
+"round/3/1/c_int/ret": {
+"rows": [
+[
+0.5
+]
+]
+},
+"round/3/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/1/c_text/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/c_text/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/c_bool/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/c_bool/where": {
+"fail": "round() requires numbers"
+},
+"round/3/1/c_nan/ret": {
+"rows": [
+[
+1.0
+]
+]
+},
+"round/3/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"round/3/1/c_list/ret": {
+"fail": "round() requires numbers"
+},
+"round/3/1/c_list/where": {
+"fail": "round() requires numbers"
+},
+"atan2/2/0/text/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/text/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/int/ret": {
+"rows": [
+[
+0.7853981633974483
+]
+]
+},
+"atan2/2/0/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/float/ret": {
+"rows": [
+[
+0.982793723247329
+]
+]
+},
+"atan2/2/0/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/bool/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/bool/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/list/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/list/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/textlist/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/textlist/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"atan2/2/0/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/inf/ret": {
+"rows": [
+[
+1.5707963267948966
+]
+]
+},
+"atan2/2/0/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/ninf/ret": {
+"rows": [
+[
+-1.5707963267948966
+]
+]
+},
+"atan2/2/0/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"atan2/2/0/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"atan2/2/0/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 46 (offset: 45))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN atan2(m, 1) AS r\"\n                           "
+},
+"atan2/2/0/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 45 (offset: 44))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE atan2(m, 1) IS NOT NULL RETURN count(*) AS r\"\n"
+},
+"atan2/2/0/c_int/ret": {
+"rows": [
+[
+0.7853981633974483
+]
+]
+},
+"atan2/2/0/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/c_text/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/c_text/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/c_bool/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/c_bool/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"atan2/2/0/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/0/c_list/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/0/c_list/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/text/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/text/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/int/ret": {
+"rows": [
+[
+0.4636476090008061
+]
+]
+},
+"atan2/2/1/int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/float/ret": {
+"rows": [
+[
+0.3217505543966422
+]
+]
+},
+"atan2/2/1/float/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/bool/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/bool/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/list/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/list/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/textlist/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/textlist/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"atan2/2/1/nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/inf/ret": {
+"rows": [
+[
+0.0
+]
+]
+},
+"atan2/2/1/inf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/ninf/ret": {
+"rows": [
+[
+3.141592653589793
+]
+]
+},
+"atan2/2/1/ninf/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/null/ret": {
+"rows": [
+[
+null
+]
+]
+},
+"atan2/2/1/null/where": {
+"rows": [
+[
+0
+]
+]
+},
+"atan2/2/1/map/ret": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 51 (offset: 50))\n\"MATCH (n:P) WITH n, {k: 1} AS m RETURN atan2(0.5, m) AS r\"\n                         "
+},
+"atan2/2/1/map/where": {
+"fail": "Type mismatch: expected Float but was Map (line 1, column 50 (offset: 49))\n\"MATCH (n:P) WITH n, {k: 1} AS m WHERE atan2(0.5, m) IS NOT NULL RETURN count(*) AS r"
+},
+"atan2/2/1/c_int/ret": {
+"rows": [
+[
+0.4636476090008061
+]
+]
+},
+"atan2/2/1/c_int/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/c_text/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/c_text/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/c_bool/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/c_bool/where": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/c_nan/ret": {
+"rows": [
+[
+"NaN"
+]
+]
+},
+"atan2/2/1/c_nan/where": {
+"rows": [
+[
+1
+]
+]
+},
+"atan2/2/1/c_list/ret": {
+"fail": "atan2() requires numbers"
+},
+"atan2/2/1/c_list/where": {
+"fail": "atan2() requires numbers"
+}
+}

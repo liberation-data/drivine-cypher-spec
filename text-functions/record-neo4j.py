@@ -17,12 +17,19 @@ import time
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location("gen", os.path.join(HERE, "gen.py"))
-gen = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gen)
 
 
-def main():
+def generator(directory):
+    """The gen.py of [directory], text-functions or number-functions (#1010), whose statements are recorded."""
+    spec = importlib.util.spec_from_file_location("gen", os.path.join(directory, "gen.py"))
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    return gen
+
+
+def main(directory=HERE):
+    """Records the answers of the statements [directory]'s gen.py makes, into its neo4j-answers.json."""
+    gen = generator(directory)
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", default="neo4j:2026.11.0")
     image = parser.parse_args().image
@@ -53,7 +60,7 @@ def main():
                 answers[id] = {"fail": result["errors"][0]["message"][:160]}
             else:
                 answers[id] = {"rows": [r["row"] for r in result["results"][0]["data"]]}
-        json.dump(answers, open(os.path.join(HERE, "neo4j-answers.json"), "w"), indent=0)
+        json.dump(answers, open(os.path.join(directory, "neo4j-answers.json"), "w"), indent=0)
         print(f"recorded {len(answers)} answers on {image}")
     finally:
         subprocess.run(["docker", "rm", "-f", container], stdout=subprocess.DEVNULL)

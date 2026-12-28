@@ -907,7 +907,10 @@ abstract class SqlCypherCompiler(
             temporalSql.named(value, List(columns) { "probed.v${i + 1}" })
         })).joinToString(" ")
         sharedBindings++
-        return bound(*values, body = body)
+        // A function of numbers' argument read with its test is read so by the name it is bound by too ([numbersTaken]).
+        val taken = values.indices.mapNotNull { i -> numbersTaken[values[i]]?.let { i to it } }
+        if (taken.isEmpty()) return bound(*values, body = body)
+        return bound(*values) { names -> numbersTakenIn(taken.associate { (i, it) -> names[i] to it }) { body(names) } }
     }
 
     /** Whether [shared] binds [values]: where one is long or [costly], and values are bound here at all. */
@@ -1237,8 +1240,63 @@ abstract class SqlCypherCompiler(
     /** The JSON [json], or null where it is JSON's null. */
     protected abstract fun nullIfJsonNull(json: String): String
 
-    /** The JSON [json] as a number, where it is one. */
-    protected abstract fun number(json: String): String
+    /**
+     * The JSON [json] as a number, where it is one; where a function of numbers takes [json] at an argument whose kind only the
+     * row tells ([numberTaken]), failing where it is of another kind ([number] of two arguments).
+     */
+    protected fun number(json: String): String = number(json, numberTaken(json))
+
+    /**
+     * The JSON [json] as a number, where it is one, as [number] reads it; where [taken] is given, the reader of an argument a
+     * function of numbers takes, which fails where [json] is of another kind, neither a number nor null ([numberOther]), by
+     * [numberFailure] (liberation-data/drivine-cypher-spec#1010), as a text function's reader fails (#1004). The test is one more
+     * branch after the reader's own test of a number, so a number never reaches it and a null fails nothing.
+     */
+    protected abstract fun number(json: String, taken: NumberTaken?): String
+
+    /**
+     * What a function of numbers takes at an argument whose kind only the row tells, which fails a row where it reads a value of
+     * another kind there, a text, a truth value, a list, a map or a temporal value, as Neo4j 2026.11.0 fails it (22N38, "abs()
+     * requires numbers"), where the SQL stores gave null in a statement that only reads (liberation-data/drivine-cypher-spec#1010,
+     * measured): `abs(n.name)`, `atan2(1, n.flag)`. [function] is the function's name as the statement writes it, and [takes] what
+     * it takes, "a number" or "numbers", as its failure names them ([numberFailure]). [present], where given, is the test that
+     * none of the function's other arguments is null: Neo4j gives null where one is (`round(n.name, n.missing)`).
+     */
+    protected class NumberTaken(val function: String, val takes: String, val present: String? = null)
+
+    /**
+     * The arguments of the function of numbers being compiled whose kind only the row tells, by their JSON's SQL, and the
+     * names [sharedBound] binds them by: [number] reads each with its test ([NumberTaken]). Empty but while such a function's
+     * SQL is written.
+     */
+    private val numbersTaken = mutableMapOf<String, NumberTaken>()
+
+    /** What [number] reads the JSON [json] as: see [numbersTaken]. */
+    protected fun numberTaken(json: String): NumberTaken? = numbersTaken[json]
+
+    /** [body], with [number] reading each of [taken]'s JSON with its test: see [numbersTaken]. */
+    protected fun <T> numbersTakenIn(taken: Map<String, NumberTaken>, body: () -> T): T {
+        val before = taken.keys.associateWith { numbersTaken[it] }
+        numbersTaken += taken
+        try {
+            return body()
+        } finally {
+            before.forEach { (json, was) -> if (was == null) numbersTaken.remove(json) else numbersTaken[json] = was }
+        }
+    }
+
+    /**
+     * Whether [kind], the store's own SQL of a JSON value's kind, is one [taken] fails: not `null`, and where none of the
+     * function's other arguments is null ([NumberTaken.present]). A number never reaches the branch this tests.
+     */
+    protected fun numberOther(taken: NumberTaken, kind: String): String = "$kind <> 'null'" + (taken.present?.let { " AND $it" } ?: "")
+
+    /**
+     * The failure of [taken] where the JSON [json] is of a kind it doesn't take, a whole number as [failure] is, named as
+     * [takenFailure] names a text function's: "abs() takes a number, not a text, as in Neo4j."
+     */
+    protected fun numberFailure(taken: NumberTaken, json: String): String =
+        failureOf("${taken.function}() takes ${taken.takes}, not a", "${kindNoun(json)} || ${literal(", as in Neo4j.")}", json)
 
     /** Whether the JSON [json] is a whole number. */
     protected abstract fun integral(json: String): String
@@ -8310,8 +8368,8 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Whether a value of another kind, or an infinity, that a text function, its count or `round()`'s precision reads where
-         * only the row tells its kind gives null here, as before liberation-data/drivine-cypher-spec#1004 and #997, rather than
+         * Whether a value of another kind, or an infinity, that a text function, its count, `round()`'s precision or a function of
+         * numbers (#1010) reads where only the row tells its kind gives null here, as before liberation-data/drivine-cypher-spec#1004 and #997, rather than
          * failing as the row reads it: within a predicate ([predicates]) of a statement that only reads. SQL orders a predicate's conditions as it likes, so
          * a failure there could fail a row another condition, or Neo4j's own filter, excludes, and a statement that runs on Neo4j
          * would fail (#453); Neo4j fails it there, a known difference. In what a read returns, a `RETURN`'s and a `WITH`'s items
@@ -8538,18 +8596,53 @@ abstract class SqlCypherCompiler(
          * tested: in a statement that writes, tested that none whose kind only the row tells is a text, a list, a map, a truth
          * value or a temporal value while none is null, as Neo4j fails it as it runs, where a SQL store gave null, and a SET
          * removed the property or a WHERE that asked for null deleted the node (liberation-data/drivine-cypher-spec#607). A
-         * temporal value the statement makes or a parameter gives is tested too, as none of them takes one. Where the statement
-         * only reads, [made] as it was (#453).
+         * temporal value the statement makes or a parameter gives is tested too, as none of them takes one. In a statement that
+         * only reads, each such argument is read with its test ([numbersTaken]), in what it returns, and not within a predicate
+         * ([quiet]): see [numbersTaken].
          */
         private fun numericTested(
-            function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, made: Value.Json,
-            tested: List<Int> = arguments.indices.toList(),
+            function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>,
+            tested: List<Int> = arguments.indices.toList(), made: () -> Value.Json,
         ): Value.Json {
-            if (!checking) return made
+            if (!checking) return numbersTakenIn(numbersTaken(function, arguments, scope, tested)) { made() }
+            val made = made()
             val sides = tested.filter { it < arguments.size && it < function.arguments.size }
                 .map { Triple(arguments[it], function.arguments[it], comparable(json(arguments[it]))) }
             if (sides.isEmpty()) return made
             return made.copy(sql = numbersTested("${function.name}()", sides, scope, made.sql, message = NUMERIC_FUNCTION_OF_KIND))
+        }
+
+        /**
+         * What [number] reads each of [function]'s [arguments] at [tested] as, by its JSON's SQL, in a statement that only reads:
+         * a [NumberTaken] where only the row tells its kind, so its reader fails as the row reads a text, a truth value, a list,
+         * a map or a temporal value, as Neo4j 2026.11.0 fails each function of numbers (22N38, "abs() requires numbers"), where
+         * the SQL stores gave null (liberation-data/drivine-cypher-spec#1010, measured). It is one more branch of the store's
+         * reader of a number after its test of a number, so a number never reaches it, as a text function's text is read (#1004).
+         * It fails so in what the statement returns, its `RETURN`'s and `WITH`'s items and its `ORDER BY`, which SQL works out
+         * only for the rows its filter keeps; within a predicate ([quiet]) the reader is the plain one, null of another kind, as
+         * before, where Neo4j fails, as SQL orders a predicate's conditions as it likes (#453). A value the statement makes a
+         * number ([numberMade]), or whose kind is otherwise known as it compiles ([rowKindTold]), is read with no test; one of
+         * another kind known so is refused before (#607). It fails only where none of the function's other arguments is null, as
+         * Neo4j gives null beside one ([NumberTaken.present]). `round()`'s precision is read as its own (#1004, [rounded]).
+         */
+        private fun numbersTaken(
+            function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, tested: List<Int>,
+            read: (Int) -> String = { comparable(json(arguments[it])) },
+        ): Map<String, NumberTaken> {
+            if (quiet) return emptyMap()
+            val places = tested.filter { it < arguments.size && it < function.arguments.size }
+            // round()'s precision is read as its own, by [rounded] (#1004).
+            val numbers = places.filter { i -> !(function.name.equals("round", ignoreCase = true) && i == 1) }.filter { i ->
+                val value = arguments[i]
+                val written = function.arguments[i]
+                value is Value.Json && (rowKindTold(value, written, scope) { it.isNumber } || value.temporal != null) && !numberMade(value, written, scope, temporals = false)
+            }
+            if (numbers.isEmpty()) return emptyMap()
+            val takes = if (function.name.equals("atan2", ignoreCase = true)) "numbers" else "a number"
+            return numbers.associate { i ->
+                val present = places.filter { it != i && !present(function.arguments[it]) && !givenNumber(function.arguments[it]) }.joinToString(" AND ") { "NOT ${isNull(arguments[it])}" }.ifEmpty { null }
+                read(i) to NumberTaken(function.name, takes, present)
+            }
         }
 
         /**
@@ -13175,9 +13268,13 @@ abstract class SqlCypherCompiler(
                         throw CompilerException("isNaN() takes a number, not ${kind.noun}, as in Neo4j.")
                     }
                     // In a statement that writes, a value only the row tells is of another kind fails it, as abs() and the rest do (#607).
-                    numericTested(function, arguments, scope, Value.Json(shared(comparable(json(one()))) { (x) ->
-                        boolJson("CASE WHEN ${typeOf(x)} = 'number' THEN ${nanOf(x) ?: "1 = 0"} END")
-                    }))
+                    numericTested(function, arguments, scope) {
+                        Value.Json(shared(comparable(json(one()))) { (x) ->
+                            // Of another kind, where only the row tells it, it fails in what a read returns, as abs() and the rest do (#1010).
+                            val other = numberTaken(x)?.let { "WHEN ${numberOther(it, typeOf(x))} THEN ${numberFailure(it, x)} = 0 " } ?: ""
+                            boolJson("CASE WHEN ${typeOf(x)} = 'number' THEN ${nanOf(x) ?: "1 = 0"} ${other}END")
+                        })
+                    }
                 }
                 "isempty" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val size = function("size", x)!!
@@ -13186,7 +13283,7 @@ abstract class SqlCypherCompiler(
                 // A float, as Cypher gives these; round as Java rounds, half up.
                 // The precision is read as a whole number toward zero, as Neo4j reads it: 1.7 places is 1.
                 // In a statement that writes, a value only the row tells is no number fails these, as in Neo4j (drivine-cypher-spec#607).
-                "round" -> numericTested(function, arguments, scope, (arguments.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
+                "round" -> numericTested(function, arguments, scope, ROUND_TESTED) { (arguments.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
                     when (arguments.size) {
                         3 -> roundingMode(function.arguments[2])?.let { mode ->
                             Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1], stored = stored(function.arguments[1], scope)) { n, p -> roundTo(n, p, mode) })))
@@ -13196,22 +13293,22 @@ abstract class SqlCypherCompiler(
                         // one() fails a round() of more than three arguments, as it did before the value was bound.
                         else -> one().let { Value.Json(scalar(float(roundWhole(number(comparable(json(value))))))) }
                     }
-                } }, tested = ROUND_TESTED)
+                } } }
                 // NaN and the infinities are kept, or made what Java's Math makes them, as Neo4j gives them (#628).
-                "floor", "ceil" -> numericTested(function, arguments, scope, Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x ->
-                    scalar(float("${name.uppercase()}(${number(x)})"))
-                }))
-                in MATH_FUNCTIONS -> numericTested(function, arguments, scope, Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x ->
-                    scalar(math(name, listOf(number(x))))
-                }))
-                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope, Value.Json(
-                    atan2Kept(comparable(json(arguments[0])), comparable(json(arguments[1]))) { y, x -> scalar(math(name, listOf(number(y), number(x)))) }
-                ))
+                "floor", "ceil" -> numericTested(function, arguments, scope) {
+                    Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x -> scalar(float("${name.uppercase()}(${number(x)})")) })
+                }
+                in MATH_FUNCTIONS -> numericTested(function, arguments, scope) {
+                    Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x -> scalar(math(name, listOf(number(x)))) })
+                }
+                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope) {
+                    Value.Json(atan2Kept(comparable(json(arguments[0])), comparable(json(arguments[1]))) { y, x -> scalar(math(name, listOf(number(y), number(x)))) })
+                }
                     else throw CompilerException("atan2() takes two numbers.")
                 // Java's constants, which Neo4j gives, written as the floats they are.
                 "e", "pi" -> if (arguments.isEmpty()) Value.Json(literalJson(if (name == "e") kotlin.math.E else kotlin.math.PI))
                     else throw CompilerException("${function.name}() takes no argument.")
-                "sign" -> numericTested(function, arguments, scope, Value.Json(scalar(signOfJson(comparable(json(one()))))))
+                "sign" -> numericTested(function, arguments, scope) { Value.Json(scalar(signOfJson(comparable(json(one()))))) }
                 "ltrim", "rtrim" -> entityTexted(function, arguments, scope) { taken, _ -> Value.Json(madeText(comparable(json(one())), taken = taken) { (t) -> scalar("${name.uppercase()}($t)") }, text = true) }
                 // A text, which a function of texts takes with no test of its kind (#1004).
                 "randomuuid" -> if (arguments.isEmpty()) Value.Json(scalar(uuid()), text = true) else throw CompilerException("randomUUID() takes no argument.")
@@ -13392,7 +13489,9 @@ abstract class SqlCypherCompiler(
                     // toUpper(), toLower(), trim() or size() of a value only the row tells the kind of reads it with its test (#1004).
                     val textTaken = textsTaken(function, arguments, scope).firstOrNull()
                     fun called(x: String) = textTaken?.let { takenFunction(name, x, it) } ?: function(name, x, mayBeText)!!
-                    val made = shared(argument) { (x) ->
+                    // abs() of a value only the row tells the kind of reads it with its test, in what a read returns (#1010).
+                    val numbers = if (name == "abs" && !checking) numbersTaken(function, arguments, scope, listOf(0)) { argument } else emptyMap()
+                    val made = numbersTakenIn(numbers) { shared(argument) { (x) ->
                         val worked = rangedIn(function) { absRangedIf(ranged) { if (readsTag) "CASE WHEN ${tagKind(x)} IS NOT NULL THEN ${scalar(tagText(x))} ELSE ${called(x)} END" else called(x) } }
                         when {
                             maps || open && identity != null -> textOfOpen(x, worked, identity)
@@ -13404,7 +13503,7 @@ abstract class SqlCypherCompiler(
                                 "THEN ${scalar("('' || ${textFailure(TEXT_OF_MAP_HELD, "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a map")} END")})")} ELSE $worked END"
                             else -> worked
                         }
-                    }
+                    } }
                     // In a statement that writes, a value only the row tells is of a kind the conversion doesn't take fails it, as in Neo4j (drivine4j#420).
                     // keys() of a relationship the statement deleted fails, as Neo4j fails it, where a node's gives [] (drivine4j#970).
                     val result = (written?.let { conversionTested(name, one(), it, argument, scope, made) } ?: made)
@@ -13412,7 +13511,7 @@ abstract class SqlCypherCompiler(
                         .let { read -> if (taken && written != null) itemTested(name, one(), written, argument, scope, read) else read }
                         .let { read -> (one() as? Value.Relationship)?.takeIf { name == "keys" && it.deletable }?.let { readOfDeleted(it, read) } ?: read }
                     // abs() of a value only the row tells is no number fails a statement that writes, as in Neo4j (drivine-cypher-spec#607).
-                    if (name == "abs") return numericTested(function, arguments, scope, Value.Json(result))
+                    if (name == "abs") return if (checking) numericTested(function, arguments, scope) { Value.Json(result) } else Value.Json(result)
                     entityTexted(function, arguments, Value.Json(
                         result,
                         temporal = if (taken) itemsOf(one()) else null, anyTyped = taken && (itemAnyTyped(one()) || itemEntriesOf(one()) != null),

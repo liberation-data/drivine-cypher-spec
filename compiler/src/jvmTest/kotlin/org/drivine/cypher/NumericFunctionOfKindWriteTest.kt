@@ -12,9 +12,9 @@ import kotlin.test.assertTrue
  * value or its precision, `ceil()`, `floor()`, `sqrt()`, `exp()`, `log()`, `log10()`, the trigonometric functions,
  * `degrees()`, `radians()`, `haversin()`, `isNaN()` (#625)) of a text (a number's text too), a list, a map, a truth value or a temporal value
  * whose kind only the row tells fails the statement before it writes anything, as Neo4j fails it as it runs (22N01), where a
- * SQL store gave null and a SET removed the property or a WHERE that asked for null deleted the node. Null is null. A read is
- * as it was (#453), but for `round()`'s precision, which fails there too (#1004), and so is a value whose kind is known as the statement compiles: a number written, a parameter given a
- * number and a bulk write's rows of numbers. A value of another kind known as the statement compiles, a parameter given one or a
+ * SQL store gave null and a SET removed the property or a WHERE that asked for null deleted the node. Null is null. A read
+ * fails in what it returns, and is null within a predicate (#1010, #453, NumberOfKindSqliteTest). A value whose kind is known
+ * as the statement compiles is tested for none: a number written, a parameter given a number and a bulk write's rows of numbers. A value of another kind known as the statement compiles, a parameter given one or a
  * temporal value a temporal function makes, is refused as it compiles (NumberFunctionOfKindTest). writes.yaml pins these on
  * each store; this runs them on SQLite in memory.
  */
@@ -150,15 +150,20 @@ class NumericFunctionOfKindWriteTest {
     }
 
     @Test
-    fun `a read is as it was, null where Neo4j fails`() {
+    fun `a read fails in what it returns, as Neo4j fails, and is null within a predicate`() {
         SqliteStore().use { store ->
             store.run(seed)
-            assertEquals("[[null,null,null,null]]", store.run("MATCH (n:T) RETURN [abs(n.vs), round(n.ls), floor(n.vb), sign(n.d)]").replace(" ", ""))
-            // But round()'s precision of another kind, which Neo4j 2026.11.0 fails in a read too (liberation-data/drivine-cypher-spec#1004).
-            assertTrue("round() takes a number for its precision, not a text, as in Neo4j." in store.run("MATCH (n:T) RETURN round(2.5, n.vs)"))
+            // Since liberation-data/drivine-cypher-spec#1010, as Neo4j 2026.11.0 fails each, and round()'s precision too (#1004).
+            mapOf(
+                "abs(n.vs)" to "abs() takes a number, not a text", "round(n.ls)" to "round() takes a number, not a list",
+                "floor(n.vb)" to "floor() takes a number, not a truth value", "sign(n.d)" to "sign() takes a number, not a temporal value",
+                "round(2.5, n.vs)" to "round() takes a number for its precision, not a text",
+            ).forEach { (call, failed) -> assertTrue("$failed, as in Neo4j." in store.run("MATCH (n:T) RETURN $call"), call) }
+            assertEquals("[1]", store.run("MATCH (n:T) WHERE abs(n.vs) IS NULL AND round(n.ls) IS NULL AND floor(n.vb) IS NULL AND sign(n.d) IS NULL RETURN n.i").replace(" ", ""))
         }
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
             val sql = compiler.compile("MATCH (n:T) RETURN [abs(n.vs), sign(n.vs), round(n.vs, n.p), ceil(n.vs), sqrt(n.vs), atan2(n.vs, n.vs)]").sql
+            // The test of a read is its readers' (NumberOfKindSqliteTest), not the statement's that a write gathers.
             assertTrue("take numbers" !in sql && "IN ('string', 'array'" !in sql, sql)
         }
     }

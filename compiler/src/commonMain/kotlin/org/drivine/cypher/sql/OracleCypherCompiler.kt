@@ -412,7 +412,10 @@ class OracleCypherCompiler(
      */
     override fun groupedNull(json: String) = "NVL($json, ${literalJson(null)})"
 
-    override fun number(json: String) = shared(json) { (x) -> "CASE WHEN ${typeOf(x)} = 'number' THEN JSON_VALUE($x, '$' RETURNING NUMBER) END" }
+    /** Where a function of numbers takes [json] at an argument whose kind only the row tells ([taken]), a value of another kind fails (#1010). */
+    override fun number(json: String, taken: NumberTaken?) = shared(json) { (x) ->
+        "CASE WHEN ${typeOf(x)} = 'number' THEN JSON_VALUE($x, '$' RETURNING NUMBER) ${taken?.let { "WHEN ${numberOther(it, kind(x))} THEN ${numberFailure(it, x)} " } ?: ""}END"
+    }
 
     /** A double or a float is a number too, as [sum] adds it, NaN and the infinities among them, which [number] reads as no `NUMBER`. */
     override fun notNumber(json: String) = "NVL(${kind(json)}, 'null') NOT IN ('null', 'number', 'double', 'float')"
@@ -4089,8 +4092,10 @@ class OracleCypherCompiler(
      * grows no faster than a `ceil()` of a `ceil()` (#294).
      */
     override fun signOfJson(json: String) = shared(json) { (x) ->
+        // Of another kind, where only the row tells it, it fails in what a read returns, as [number] fails it (#1010).
+        val other = numberTaken(x)?.let { "WHEN ${numberOther(it, kind(x))} THEN ${numberFailure(it, x)} " } ?: ""
         "CASE WHEN ${kind(x)} IN ('number', 'double', 'float') " +
-            "THEN SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE), 0) * 1e300d, 1), -1) AS NUMBER)) END"
+            "THEN SIGN(CAST(GREATEST(LEAST(NANVL(JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE), 0) * 1e300d, 1), -1) AS NUMBER)) ${other}END"
     }
 
     override fun roundPlaces(number: String, precision: String) = pastItsDigits(number, precision) { n, p -> super.roundPlaces(n, p) }
