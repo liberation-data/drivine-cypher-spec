@@ -130,6 +130,34 @@ class TextOfKindSqliteTest {
     }
 
     @Test
+    fun `the test is one more branch of the reader, after its read of a text, and each text is tested once, on Oracle too`() {
+        // Not a test around the function's call, which cost up to half again over 200,000 nodes, where the branch cost nothing.
+        val branch = Regex("= '(?:string|text)' THEN .{1,60}? WHEN .{1,60}? <> 'null' THEN [A-Za-z_(]*'toUpper\\(\\) takes a text, not a '")
+        compilers.forEach { compiler ->
+            for (cypher in listOf("MATCH (n:A) RETURN toUpper(n.name)", "MATCH (n:A) WHERE toUpper(n.name) = 'X' RETURN n")) {
+                assertTrue(branch.containsMatchIn(sql(compiler, cypher)), "${compiler::class.simpleName}: $cypher: ${sql(compiler, cypher)}")
+            }
+            // Oracle's REPLACE reads the lengths first, in its guard, and its other reads of them carry no test.
+            mapOf("MATCH (n:A) RETURN toUpper(n.a)" to 1, "MATCH (n:A) RETURN left(n.a, 1)" to 1, "MATCH (n:A) RETURN split(n.a, n.b)" to 2, "MATCH (n:A) RETURN replace(n.a, n.b, n.c)" to 3)
+                .forEach { (cypher, tests) ->
+                    val sql = sql(compiler, cypher)
+                    assertEquals(tests, Regex("takes (a text|texts), not a").findAll(sql).count(), "${compiler::class.simpleName}: $cypher: $sql")
+                }
+        }
+    }
+
+    @Test
+    fun `a value guarded by STARTS WITH the empty text is read only where it is a text, as the README says`() {
+        store().use { store ->
+            store.rows("CREATE (:P {name: 'abc', num: 1, list: [1, 2]})")
+            val guarded = "[CASE WHEN n.num STARTS WITH '' THEN toUpper(n.num) END, CASE WHEN n.list STARTS WITH '' THEN toUpper(n.list) END, CASE WHEN n.name STARTS WITH '' THEN toUpper(n.name) END]"
+            assertEquals(listOf("[null,null,\"ABC\"]"), store.rows("MATCH (n:P) RETURN $guarded"))
+            assertEquals(emptyList(), store.rows("MATCH (n:P) WHERE CASE WHEN n.num STARTS WITH '' THEN toUpper(n.num) END = 'X' RETURN n.name"))
+            assertEquals(listOf("null"), store.rows("MATCH (n:P) SET n.u = CASE WHEN n.num STARTS WITH '' THEN toUpper(n.num) END RETURN n.u"))
+        }
+    }
+
+    @Test
     fun `a count that is NaN reads as 0 and one that is an infinity fails, on every store, by its name`() {
         compilers.forEach { compiler ->
             val sql = sql(compiler, "MATCH (n:A) RETURN left('abc', [n, 0.0/0.0][1])")

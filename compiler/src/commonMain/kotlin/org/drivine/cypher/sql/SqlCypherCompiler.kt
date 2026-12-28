@@ -13452,7 +13452,8 @@ abstract class SqlCypherCompiler(
          * conversion's is (#738); the reader is then the plain one. A test of a row reads it where SQL reads it, which may be
          * before a condition Neo4j would drop the row by: `WHERE n.kind = 'str' AND toUpper(n.value) = 'X'` over values of
          * mixed kinds may fail where Neo4j doesn't, as a count's test may (`countOf`, #738). Guarded by its own test,
-         * `CASE WHEN n.value IS :: STRING THEN toUpper(n.value) END`, it is read only where it is a text.
+         * `CASE WHEN n.value STARTS WITH '' THEN toUpper(n.value) END`, it is read only where it is a text: `STARTS WITH` is null
+         * of any other kind, and `IS :: STRING` is not compiled.
          */
         private fun textTaken(function: Expression.Function, index: Int, value: Value, written: Expression, scope: Map<String, Value>): TextTaken? {
             val name = function.name.lowercase()

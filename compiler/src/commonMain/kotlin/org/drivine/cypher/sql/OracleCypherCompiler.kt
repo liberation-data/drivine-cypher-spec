@@ -495,12 +495,19 @@ class OracleCypherCompiler(
         }
     }
 
-    /** A text as a `VARCHAR2`, null past 4,000 bytes, and as a CLOB; its [length]; and [written], as JSON: see [texts] and [writtenOf]. */
-    private data class Texts(val short: String, val whole: String, val length: String, val written: String)
+    /**
+     * A text as a `VARCHAR2`, null past 4,000 bytes, and as a CLOB; its [length]; and [written], as JSON: see [texts] and [writtenOf].
+     * [lengthTested] is its length as a `REPLACE`'s guard reads it first, with the test of its kind where one is taken ([readsTaken]),
+     * so the test is written out there alone, not at each other read of the length.
+     */
+    private data class Texts(val short: String, val whole: String, val length: String, val written: String, val lengthTested: String = length)
 
     /** The JSON [json]'s texts, and where [length], its length, each read as [taken] says: see [textOf] and [textLengthOf]. */
     private fun textsOf(json: String, length: Boolean, taken: TextsTaken = TextsTaken()) =
-        Texts(textOf(json, clob = false, taken.short), textOf(json, clob = true, taken.whole), if (length) textLengthOf(json, taken.length) else "NULL", writtenOf(json))
+        Texts(
+            textOf(json, clob = false, taken.short), textOf(json, clob = true, taken.whole), if (length) textLengthOf(json) else "NULL", writtenOf(json),
+            if (length) textLengthOf(json, taken.length) else "NULL",
+        )
 
     /** What each of a text's reads, its `VARCHAR2`, its CLOB and its length, is read as ([text]): see [readsTaken]. */
     private data class TextsTaken(val short: TextTaken? = null, val whole: TextTaken? = null, val length: TextTaken? = null)
@@ -531,7 +538,7 @@ class OracleCypherCompiler(
         fun guard(sql: String) = when {
             guarded -> {
                 val given = if (apart == null) sql else "CASE WHEN ${texts[1].length} = 0 THEN $apart ELSE $sql END"
-                "CASE WHEN ${texts.joinToString(" AND ") { "${it.length} IS NOT NULL" }} THEN $given END"
+                "CASE WHEN ${texts.joinToString(" AND ") { "${it.lengthTested} IS NOT NULL" }} THEN $given END"
             }
             apart == null -> sql
             else -> "COALESCE($sql, CASE WHEN ${texts[1].length} = 0 AND ${texts[0].length} IS NOT NULL THEN $apart END)"
