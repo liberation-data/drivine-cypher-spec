@@ -1464,6 +1464,26 @@ class PostgresCypherCompiler(
         "CASE WHEN $s IS NOT NULL THEN CASE WHEN $t = '' THEN jsonb_build_array($t) ELSE to_jsonb(string_to_array($t, NULLIF($s, ''))) END END"
     }
 
+    /**
+     * Cut by a regular expression of the items, each as itself, `regexp_split_to_array`: an item that starts with an earlier
+     * one is left out, as that one is found wherever it would be, so of two found at one place the longer, which Postgres's
+     * alternation takes, is the earlier in the list, as in Neo4j. Where an item is empty, the others are taken out one after
+     * another, as Java's `replace` takes each out, by a recursive query that reads the row, and what is left is cut at each
+     * character (#1007).
+     */
+    override fun splitByTexts(text: String, separators: String, name: String) = shared(text(text), separators) { (t, l) ->
+        val items = "jsonb_array_elements_text($l)"
+        val (a, b, c, r) = listOf("${name}a", "${name}b", "${name}c", "${name}r")
+        val escaped = """regexp_replace($a.s, '([.^${'$'}*+?()\[\]{}|\\])', '\\\1', 'g')"""
+        val pattern = "(SELECT string_agg($escaped, '|' ORDER BY $a.o) FROM $items WITH ORDINALITY $a (s, o) " +
+            "WHERE NOT EXISTS (${predicateQuery("SELECT 1 FROM $items WITH ORDINALITY $b (s, o) WHERE $b.o < $a.o AND starts_with($a.s, $b.s)")}))"
+        val takenOut = "(WITH RECURSIVE $r (i, t) AS (SELECT 0, $t UNION ALL SELECT $r.i + 1, replace($r.t, $l ->> $r.i, '') FROM $r WHERE $r.i < jsonb_array_length($l)) " +
+            "SELECT to_jsonb(string_to_array($r.t, NULL)) FROM $r ORDER BY $r.i DESC LIMIT 1)"
+        "CASE WHEN EXISTS (${predicateQuery("SELECT 1 FROM $items $c (s) WHERE $c.s = $t")}) THEN ${literalJson(listOf("", ""))} " +
+            "WHEN EXISTS (${predicateQuery("SELECT 1 FROM $items $c (s) WHERE $c.s = ''")}) THEN $takenOut " +
+            "ELSE COALESCE(to_jsonb(regexp_split_to_array($t, $pattern)), jsonb_build_array($t)) END"
+    }
+
     /** A null separator cuts the text at each character, as in [split]. */
     override fun spaced(text: String, replacement: String) = shared(text, replacement) { (t, r) ->
         scalar("CASE WHEN $t = '' THEN $r ELSE $r || array_to_string(string_to_array($t, CAST(NULL AS text)), $r) || $r END")

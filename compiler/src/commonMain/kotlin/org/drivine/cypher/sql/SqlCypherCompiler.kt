@@ -2603,6 +2603,28 @@ abstract class SqlCypherCompiler(
     protected abstract fun split(text: String, separator: String): String
 
     /**
+     * `split` of the JSON string [text], not empty, by each item of the JSON list [separators], each a string, as JSON, as
+     * Neo4j's `StringValue.split(List)` splits (#1007): `["", ""]` where an item is the text; where an item is empty, the
+     * text with each other item taken out, item by item in their order, cut at each character; else the text cut where the
+     * first item that is found from where the last cut ended is found, the earliest in the list where two are found at the
+     * same place. An empty list cuts nowhere. [name] starts the aliases the store's SQL names.
+     */
+    protected abstract fun splitByTexts(text: String, separators: String, name: String): String
+
+    /**
+     * What `split` of the JSON [text] by the JSON list [separators] gives where the list holds a value of another kind
+     * than text before any null, as `[',', 1]`, which Neo4j fails ("Expected Long(1) to be a TextValue"): the one place that
+     * decides it (#1007). It follows the rule of a text function given a value of another kind, which #1004 is deciding:
+     * null for now, in reads and in writes, as `split` by a separator of another kind is. A failure in a read could fail a
+     * row that another condition of its `WHERE` leaves out, as SQL orders conditions as it may (#453).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    protected fun splitByOtherKind(text: String, separators: String): String = "NULL"
+
+    /** Whether the JSON string [json] is the empty text: see Oracle's, whose empty text is null. */
+    protected open fun isEmptyText(json: String) = "${text(json)} = ''"
+
+    /**
      * `SUBSTR` of the SQL text [text] from the SQL whole number [start], counted from 1, to its end, or [length] characters
      * where given: see SQLite's, whose own stops at a NUL.
      */
@@ -3096,6 +3118,22 @@ abstract class SqlCypherCompiler(
         private val sharedArguments = mutableMapOf<String, Expression>()
 
         private fun alias(prefix: String) = "$prefix${++counter}"
+
+        /**
+         * `split()` of the JSON [text] by the JSON list [separators], as Neo4j splits by a list, written or read from the row
+         * (#1007): null where the text is no text or the list no list, and the empty text a list of itself, whatever the list
+         * holds; else null where the list holds a null before any value of another kind, and what [splitByOtherKind] decides
+         * where it holds a value of another kind; else [splitByTexts].
+         */
+        private fun splitByEach(text: String, separators: String): String = shared(text, separators) { (t, l) ->
+            val (nulls, before, others) = Triple(alias("se"), alias("se"), alias("se"))
+            fun otherKind(item: String) = "NOT (${isJsonNull(item)}) AND ${typeOf(item)} <> 'string'"
+            val earlierOther = predicateQuery("SELECT 1 FROM ${elements(l, before)} WHERE ${itemNo(before)} < ${itemNo(nulls)} AND ${otherKind(item(before))}")
+            val nullFirst = "EXISTS (${predicateQuery("SELECT 1 FROM ${elements(l, nulls)} WHERE ${isJsonNull(item(nulls))} AND NOT EXISTS ($earlierOther)")})"
+            val other = "EXISTS (${predicateQuery("SELECT 1 FROM ${elements(l, others)} WHERE ${otherKind(item(others))}")})"
+            "CASE WHEN ${reversedKind(t)} = 'string' AND ${typeOf(l)} = 'array' THEN CASE WHEN ${isEmptyText(t)} THEN ${literalJson(listOf(""))} " +
+                "WHEN $nullFirst THEN NULL WHEN $other THEN ${splitByOtherKind(t, l)} ELSE ${splitByTexts(t, l, alias("sp"))} END END"
+        }
 
         /**
          * A query of a `UNION`'s rows, its columns [columns] of the rows [sql], named [q], in a query of its own that Oracle merges
@@ -13007,8 +13045,19 @@ abstract class SqlCypherCompiler(
                 "split" -> {
                     if (arguments.size != 2) throw CompilerException("split() takes a text and a separator.")
                     // An empty text is one empty text, as in Cypher; split by an empty separator, it isn't (#416).
-                    Value.Json(madeText(*arguments.map { comparable(json(it)) }.toTypedArray(), empty = listOf(""), whereFirstEmpty = true,
-                        whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }, list = true, texts = true)
+                    fun byText(separator: String) = madeText(comparable(json(arguments[0])), separator, empty = listOf(""), whereFirstEmpty = true,
+                        whereSecondEmpty = { texts: List<String> -> characters(texts[0]) }.takeUnless { (given(function.arguments[1]) as? String).orEmpty().isNotEmpty() }) { (text, separator) -> split(text, separator) }
+                    // A list of separators splits at each of its texts, as in Neo4j, written or read from the row: where the
+                    // statement leaves the separator's kind open, the row tells which it is (#1007).
+                    val written = function.arguments[1]
+                    val kind = givenKind(written, scope)
+                    val given = given(written)
+                    val separator = comparable(json(arguments[1]))
+                    Value.Json(when {
+                        kind == Value.Known.LIST || given is List<*> || isList(arguments[1]) -> splitByEach(comparable(json(arguments[0])), separator)
+                        written is Expression.Literal || kind != null || given != null || isText(arguments[1]) -> byText(separator)
+                        else -> shared(separator) { (s) -> "CASE WHEN ${reversedKind(s)} = 'array' THEN ${splitByEach(comparable(json(arguments[0])), s)} ELSE ${byText(s)} END" }
+                    }, list = true, texts = true)
                 }
                 // Of a list of nodes or relationships, a list of them, so each keeps its identity; of one that holds their tokens, it holds them.
                 "reverse" -> (one() as? Value.Entities)?.let { list ->

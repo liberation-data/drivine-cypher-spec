@@ -2042,6 +2042,78 @@ cases:
         function: "drivine_text"
         args: ["upper", "ab"]
         error: "drivine_text takes length, substr or replace, not upper."
+  - name: "drivine_split_list"
+    description: "drivine_split_list(text, separators) is split() of a JSON string by a JSON list of strings, as JSON text, as Neo4j 2026.11.0's StringValue.split(List) splits: the empty text a list of itself; where an item is the text, two empty texts; where an item is empty, the text with each other item taken out, one after another in the list's order, cut at each character, a character past U+FFFF one; else the text cut where the first item found from where the last cut ended is found, the earliest in the list where two are found at the same place. An empty list cuts nowhere. Null where the text is no string or the list no list of strings: the compiled SQL tells a null or a value of another kind among the items apart first. Compiled split() by a list of separators calls it on SQLite; Postgres and Oracle work it out in their SQL (since host version 16, liberation-data/drivine-cypher-spec#1007)."
+    pairs:
+      writes.yaml: ["split() by a list of separators"]
+    steps:
+      - function: "drivine_split_list"
+        args: ['"a,b;c"', '[",",";"]']
+        result: '["a","b","c"]'
+      - function: "drivine_split_list"
+        args: ['"a,b;c"', '[","]']
+        result: '["a","b;c"]'
+      - note: "An empty list cuts nowhere."
+        function: "drivine_split_list"
+        args: ['"a,b;c"', '[]']
+        result: '["a,b;c"]'
+      - note: "An empty item cuts at each character, the others taken out first, one after another."
+        function: "drivine_split_list"
+        args: ['"a,b;c"', '[""]']
+        result: '["a",",","b",";","c"]'
+      - function: "drivine_split_list"
+        args: ['"abc"', '["","b"]']
+        result: '["a","c"]'
+      - function: "drivine_split_list"
+        args: ['"aabb"', '["","ab","ab"]']
+        result: '[]'
+      - function: "drivine_split_list"
+        args: ['"xab"', '["","b","ab"]']
+        result: '["x","a"]'
+      - function: "drivine_split_list"
+        args: ['"a😀b"', '[""]']
+        result: '["a","😀","b"]'
+      - note: "An item that is the text makes two empty texts."
+        function: "drivine_split_list"
+        args: ['"a,b;c"', '["a,b;c",","]']
+        result: '["",""]'
+      - note: "The empty text is a list of itself."
+        function: "drivine_split_list"
+        args: ['""', '[",",";"]']
+        result: '[""]'
+      - function: "drivine_split_list"
+        args: ['",,"', '[",",";"]']
+        result: '["","",""]'
+      - note: "Where two are found at one place, the earlier in the list cuts there; else the one found first."
+        function: "drivine_split_list"
+        args: ['"a,;b"', '[",",",;"]']
+        result: '["a",";b"]'
+      - function: "drivine_split_list"
+        args: ['"a,;b"', '[",;",","]']
+        result: '["a","b"]'
+      - function: "drivine_split_list"
+        args: ['"xabx"', '["b","ab","x"]']
+        result: '["","","",""]'
+      - note: "A text past a NUL."
+        function: "drivine_split_list"
+        args: ['"a\u0000b,c"', '[","]']
+        result: '["a\u0000b","c"]'
+      - note: "Null where the text is no string, or the list no list of strings."
+        function: "drivine_split_list"
+        args: [null, '[","]']
+        result: null
+      - function: "drivine_split_list"
+        args: ['1', '[","]']
+        result: null
+      - function: "drivine_split_list"
+        args: ['"a,b"', '","']
+        result: null
+      - function: "drivine_split_list"
+        args: ['"a,b"', '[",",null]']
+        result: null
+      - function: "drivine_split_list"
+        args: ['"a,b"', '[",",1]']
+        result: null
   - name: "drivine_vector_pack"
     description: "drivine_vector_pack(embedding, dimensions) is a JSON array of numbers packed as SQLite's vector side table holds it: the byte 01 (its form, 32-bit floats), then each number rounded to the nearest 32-bit float, little-endian, as a vector index holds it. Null where it isn't an array of dimensions numbers, so the node is no candidate. A BLOB is written {$blob: \"<hexadecimal>\"}. The catch-up before a vector search on SQLite calls it, once for each node written since (liberation-data/drivine-cypher-spec#834)."
     pairs:
@@ -2149,4 +2221,4 @@ cases:
     steps:
       - function: "drivine_host_version"
         args: []
-        result: 14
+        result: 16
