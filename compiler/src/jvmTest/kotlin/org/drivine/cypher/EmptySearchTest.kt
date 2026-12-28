@@ -65,7 +65,9 @@ class EmptySearchTest {
         fun sql(cypher: String) = oracle.compile(cypher, mapOf("s" to ",", "e" to "")).sql
         for (given in listOf("','", "\$s")) assertTrue(!sql("MATCH (n:N) RETURN split(n.t, $given)").contains("REGEXP_REPLACE("))
         for (open in listOf("''", "\$e", "n.s")) {
-            val sql = sql("MATCH (n:N) RETURN split(n.t, $open)")
+            // A separator only the row tells is a text or a list: the text's split is the last, after the list's (#1007).
+            val whole = sql("MATCH (n:N) RETURN split(n.t, $open)")
+            val sql = if (open == "n.s") "ELSE COALESCE(" + whole.substringAfterLast(" ELSE COALESCE(") else whole
             assertTrue(sql.indexOf("REGEXP_REPLACE(") > sql.lastIndexOf("JSON('[\"\"]')"), sql)
             // The text's JSON, read by its own path, and not its CLOB, which gives a character past U+FFFF as two U+FFFD.
             assertTrue(sql.contains("JSON_QUERY(n1.props, '\$.t' RETURNING CLOB ASCII)"), sql)

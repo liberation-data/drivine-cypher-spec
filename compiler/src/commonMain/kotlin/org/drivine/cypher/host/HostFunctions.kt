@@ -5,6 +5,7 @@ import org.drivine.cypher.host.regex.JavaPatterns
 import org.drivine.cypher.host.time.HostTemporal
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.JsonNodeFactory
+import org.drivine.cypher.json.TextNode
 import org.drivine.cypher.number.DecimalRound
 import org.drivine.cypher.number.DoubleText
 import org.drivine.cypher.number.TextFloat
@@ -13,6 +14,7 @@ import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.text.MapKeyText
+import org.drivine.cypher.text.TextSplit
 
 /**
  * The host functions of [SqliteFunctions] that the module implements, which each host registers on SQLite as they are:
@@ -144,6 +146,21 @@ object HostFunctions {
      */
     val keyText = HostFunction(SqliteFunctions.KEY_TEXT, 1, deterministic = true) { args, _, result ->
         if (args.isNull(0)) result.nullValue() else result.text(MapKeyText.of(args.text(0)!!))
+    }
+
+    /**
+     * `drivine_split_list(text, separators)`: `split()` of the JSON string [text] by the JSON list [separators], each item a
+     * string, as Neo4j splits by a list ([TextSplit]), as JSON (liberation-data/drivine-cypher-spec#1007). Null where the
+     * text is no string or the list no list of strings: the compiled SQL tells a null or a value of another kind among the
+     * items apart before it calls this.
+     */
+    @OptIn(DrivineInternalApi::class)
+    val splitList = HostFunction(SqliteFunctions.SPLIT_LIST, 2, deterministic = true) { args, _, result ->
+        val text = SqliteCypherValues.read(args.text(0))
+        val separators = SqliteCypherValues.read(args.text(1))
+        if (text == null || !text.isTextual || separators !is ArrayNode) return@HostFunction result.nullValue()
+        val texts = (0 until separators.size()).map { separators[it].textValue() ?: return@HostFunction result.nullValue() }
+        result.text(SqliteCypherValues.write(JsonNodeFactory.instance.arrayNode().apply { TextSplit.byEach(text.textValue()!!, texts).forEach { add(TextNode(it)) } }))
     }
 
     /**
@@ -353,6 +370,6 @@ object HostFunctions {
 
     /** Every host function the module implements, in the order each host registers them. */
     val all: List<HostFunction> = listOf(
-        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, keyText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, text, vectorPack, similarity, hostVersion,
+        floatText, equal, add, canonical, valueKey, sortKey, listOrder, listText, keyText, toFloat, toInteger, percentile, round, regexp, regexGroup, regexpReplace, temporal, temporalArithmetic, trunc, toChar, ftsWords, lower, upper, text, splitList, vectorPack, similarity, hostVersion,
     )
 }

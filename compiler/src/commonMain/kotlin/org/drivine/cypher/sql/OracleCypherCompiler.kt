@@ -3766,6 +3766,39 @@ class OracleCypherCompiler(
     override fun holdsBackreference(text: String) = "REGEXP_LIKE($text, ${literal(Patterns.BACKREFERENCE)})"
 
     /**
+     * Made of the text as [writtenOf] writes it, in ASCII, as [characters] is: each character as JSON writes it, or a separator
+     * as JSON writes it where one is found there, the items tried in their order before a character, so the one found is the
+     * earliest in the list at its place, as in Neo4j, each marked off between `CHR(1)` and `CHR(2)`, which JSON writes in ASCII
+     * only as escapes; then each separator so marked made the end of one string and the start of the next. Where an item is
+     * empty, each separator so marked is taken out, and each character left made a string of its own: the others are taken out
+     * at once, where Neo4j takes them out one after another, so a text where taking one out makes or breaks another's differs
+     * (#1007). Oracle's regular expression is 512 bytes at most (ORA-12733), so the separators' are about 450 at most.
+     */
+    override fun splitByTexts(text: String, separators: String, name: String) = shared(writtenOf(text), separators) { (w, l) ->
+        val (a, b, c) = Triple("${name}a", "${name}b", "${name}c")
+        fun itemWritten(x: String) = "JSON_SERIALIZE(${item(x)} RETURNING VARCHAR2(4000) ASCII)"
+        val escaped = """REGEXP_REPLACE(${unquoted(itemWritten(c))}, '([.^${'$'}*+?(){}|]|\\|\[|\])', '\\\1')"""
+        val pattern = "(SELECT LISTAGG($escaped, '|') WITHIN GROUP (ORDER BY ${itemNo(c)}) FROM ${elements(l, c)} WHERE ${itemWritten(c)} <> '\"\"')"
+        shared(pattern) { (p) ->
+            val marked = """REGEXP_REPLACE(${unquoted(w)}, '(' || $p || '|\\u[Dd][89ABab]..\\u....|\\u....|\\.|.)', CHR(1) || '\1' || CHR(2))"""
+            val found = "CHR(1) || '(' || $p || ')' || CHR(2)"
+            fun unmarked(x: String) = "REPLACE(REPLACE($x, CHR(1)), CHR(2))"
+            val cut = "JSON('[\"' || ${unmarked("REGEXP_REPLACE($marked, $found, '\",\"')")} || '\"]')"
+            val takenOut = shared("REGEXP_REPLACE($marked, $found, '')") { (x) ->
+                "CASE WHEN NVL(DBMS_LOB.GETLENGTH($x), 0) = 0 THEN JSON('[]') ELSE JSON('[\"' || ${unmarked("REPLACE($x, CHR(2) || CHR(1), '\",\"')")} || '\"]') END"
+            }
+            val text = predicateQuery("SELECT 1 FROM ${elements(l, a)} WHERE DBMS_LOB.COMPARE($w, TO_CLOB(${itemWritten(a)})) = 0")
+            val empty = predicateQuery("SELECT 1 FROM ${elements(l, b)} WHERE ${itemWritten(b)} = '\"\"'")
+            "CASE WHEN EXISTS ($text) THEN ${literalJson(listOf("", ""))} " +
+                "WHEN EXISTS ($empty) THEN CASE WHEN $p IS NULL THEN ${characters(w)} ELSE $takenOut END " +
+                "WHEN $p IS NULL THEN JSON('[' || $w || ']') ELSE $cut END"
+        }
+    }
+
+    /** Oracle's empty text is null, so it is told by its length (#1007). */
+    override fun isEmptyText(json: String) = "${textLengthOf(json)} = 0"
+
+    /**
      * The text as JSON writes it, with each separator as JSON writes it made the end of one string and the start of the next.
      * A `VARCHAR2` is cut off past 4,000 bytes where `REPLACE` makes it longer, so a text is split as one only where what it
      * is made cannot be longer, each of its bytes written as six at most (`\u0001`), and else as a CLOB: see [texts].

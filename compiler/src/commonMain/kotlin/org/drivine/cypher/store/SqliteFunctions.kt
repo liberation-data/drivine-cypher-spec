@@ -26,6 +26,8 @@ import org.drivine.DrivineInternalApi
  *   `[1.0]`, for SQL that groups by it: the module's alone (`org.drivine.cypher.host.HostFunctions.valueKey`).
  * - [SPLIT], [REVERSE] and [UUID] are Cypher's `split`, `reverse` and `randomUUID`: see [SqliteSplitFunction],
  *   [SqliteReverseFunction] and [SqliteUuidFunction].
+ * - [SPLIT_LIST] is Cypher's `split` by a list of separators: the module's alone
+ *   (`org.drivine.cypher.host.HostFunctions.splitList`, liberation-data/drivine-cypher-spec#1007).
  * - [TEXT] is SQLite's own `length`, `substr` and `replace` past a NUL (U+0000), where SQLite's own stop: compiled `size()`,
  *   `substring()`, `left()`, `right()` and `replace()` call it where a text holds one. The module's alone
  *   (`org.drivine.cypher.host.HostFunctions.text`, liberation-data/drivine-cypher-spec#927).
@@ -95,6 +97,12 @@ object SqliteFunctions {
     const val UPPER = "drivine_upper"
     const val TEXT = "drivine_text"
     const val SPLIT = "drivine_split"
+
+    /**
+     * `drivine_split_list(text, separators)`: Cypher's `split` of a JSON string by a JSON list of strings, as Neo4j splits by
+     * a list: the module's alone (`org.drivine.cypher.host.HostFunctions.splitList`, liberation-data/drivine-cypher-spec#1007).
+     */
+    const val SPLIT_LIST = "drivine_split_list"
     const val REVERSE = "drivine_reverse"
     const val UUID = "drivine_uuid"
     const val REGEX_GROUP = "drivine_regex_group"
@@ -148,7 +156,9 @@ object SqliteFunctions {
      * `drivine_similarity` the module's, its arithmetic pinned, reading a packed embedding as well as a JSON one, and adds
      * `drivine_vector_pack`, which packs one for SQLite's vector side table (liberation-data/drivine-cypher-spec#834), and adds `drivine_key_text`,
      * which a map's text writes each key by, between backticks where it is no identifier, as Neo4j writes it, and
-     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966).
+     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966). 15 adds `drivine_split_list`,
+     * which `split()` by a list of separators calls, as Neo4j splits by each, where SQLite gave null
+     * (liberation-data/drivine-cypher-spec#1007).
      */
-    const val HOST_VERSION = 14
+    const val HOST_VERSION = 15
 }

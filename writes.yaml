@@ -2546,6 +2546,53 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN size(n.s), n.s[0], size(n.r), n.r STARTS WITH '-' ORDER BY n.id"
         rows: [[2, "a", 5, true], [1, "", 1, true], [null, null, null, null], [40000, "x", 80001, true], [40000, "x", 80001, true]]
 
+  - name: "split() by a list of separators"
+    description: "split() by a list of texts cuts the text at each of them, as Neo4j 2026.11.0 splits by a list, whether the statement writes the list, reads it from the row or the row tells only as it runs whether the separator is a text or a list; the SQL stores gave null (liberation-data/drivine-cypher-spec#1007). Where two are found at one place, the earlier in the list cuts there; an item that is the text makes two empty texts, and an empty item cuts at each character, the others taken out first. A null item makes null, and an empty list cuts nowhere."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "CREATE (:CyWrite {id: 1, s: 'a,b;c', ls: [',', ';'], one: [','], empty: [], blank: [''], long: [',;'], dup: [',', ','], sep: ','})"
+      - note: "Read from the row, as Neo4j 2026.11.0 gives each."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split(n.s, n.ls), split(n.s, n.one), split(n.s, n.empty), split(n.s, n.blank), split(n.s, n.long), split(n.s, n.dup)"
+        rows: [[["a", "b", "c"], ["a", "b;c"], ["a,b;c"], ["a", ",", "b", ";", "c"], ["a,b;c"], ["a", "b;c"]]]
+      - note: "A separator whose kind only the row tells: a list with a null, a list, a text and null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split(n.s, [n, [',', null]][1]), split(n.s, [n, [',']][1]), split(n.s, [n, ','][1]), split(n.s, [n, null][1]), split(n.s, [n, n.sep][1]), split(n.s, [n, n.ls][1])"
+        rows: [[null, ["a", "b;c"], ["a", "b;c"], null, ["a", "b;c"], ["a", "b", "c"]]]
+      - note: "The empty text is a list of itself, a text of separators alone is empty texts, and null is null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split('', n.ls), split(',,', n.ls), split(null, n.ls), split(n.s, null)"
+        rows: [[[""], ["", "", ""], null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WHERE split(n.s, n.ls) = ['a', 'b', 'c'] RETURN count(*)"
+        rows: [1]
+      - note: "Written in the statement."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN split('abc', ['']), split('abc', ['', 'b']), split(n.s, [',', ';']), split(n.s, []), split(n.s, ['a,b;c', ',']), split(n.s, [',', null])"
+        rows: [[["a", "b", "c"], ["a", "c"], ["a", "b", "c"], ["a,b;c"], ["", ""], null]]
+      - note: "Where two are found at one place, the earlier in the list cuts there; else the one found first."
+        only: [neo4j, sql]
+        cypher: "RETURN split('a,;b', [',', ',;']), split('a,;b', [',;', ',']), split('abc', ['bc', 'ab']), split('xabx', ['b', 'ab', 'x'])"
+        rows: [[["a", ";b"], ["a", "b"], ["", "c"], ["", "", "", ""]]]
+      - note: "A separator that a regular expression or JSON would read otherwise, and one past ASCII."
+        only: [neo4j, sql]
+        cypher: "RETURN split('a.b|c*d', ['.', '|', '*']), split('a\"b\\\\c', ['\"', '\\\\']), split('aébé😀c', ['é', '😀']), split('a\nb', ['n'])"
+        rows: [[["a", "b", "c", "d"], ["a", "b", "c"], ["a", "b", "", "c"], ["a\nb"]]]
+      - note: "Through a WITH and an UNWIND."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) WITH n.s AS s, n.ls AS ls RETURN split(s, ls)"
+        rows: [["a", "b", "c"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) UNWIND [n.ls, n.one, n.sep, n.blank, n.empty] AS sep RETURN split(n.s, sep)"
+        rows: [["a", "b", "c"], ["a", "b;c"], ["a", "b;c"], ["a", ",", "b", ";", "c"], ["a,b;c"]]
+      - note: "Written, and read back."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) SET n.r = split(n.s, n.ls), n.w = split(n.s, [';'])"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.r, n.w"
+        rows: [[["a", "b", "c"], ["a,b", "c"]]]
+
   - name: "A parameter past 32 KB"
     description: "A write binds a parameter whose JSON is past 32 KB, and writes it as it went. Oracle compares no JSON that long, so the value is only read back."
     steps:
