@@ -8310,9 +8310,9 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Whether a value of another kind, or an infinity, that a text function or `round()`'s precision reads where only the row
-         * tells its kind gives null here, as before liberation-data/drivine-cypher-spec#1004, rather than failing as the row reads
-         * it: within a predicate ([predicates]) of a statement that only reads. SQL orders a predicate's conditions as it likes, so
+         * Whether a value of another kind, or an infinity, that a text function, its count or `round()`'s precision reads where
+         * only the row tells its kind gives null here, as before liberation-data/drivine-cypher-spec#1004 and #997, rather than
+         * failing as the row reads it: within a predicate ([predicates]) of a statement that only reads. SQL orders a predicate's conditions as it likes, so
          * a failure there could fail a row another condition, or Neo4j's own filter, excludes, and a statement that runs on Neo4j
          * would fail (#453); Neo4j fails it there, a known difference. In what a read returns, a `RETURN`'s and a `WITH`'s items
          * and an `ORDER BY`, which SQL works out only for the rows its filter keeps, and in a statement that writes, it fails, as
@@ -14216,8 +14216,9 @@ abstract class SqlCypherCompiler(
          * truth value, a list, a map or a temporal value, Neo4j types as one ([scope]) is refused before (`VariableKinds.counts`);
          * one it types as any value, `[n, 1][0]`, `n.name` or `${'$'}p.k`, fails as a row reads it beside a text that is not null, as
          * Neo4j 2026.11.0 fails it then (22N01, "Invalid input for length value in function 'left()': Expected a numeric value"),
-         * where the SQL gave null (liberation-data/drivine-cypher-spec#997, measured). A value the statement makes a number
-         * ([numberKind], [numberMade]), or null given, is not tested.
+         * where the SQL gave null (liberation-data/drivine-cypher-spec#997, measured); within a predicate of a statement that
+         * only reads it is null, as before, as a text of another kind is there ([quiet], #1004). A value the statement makes a
+         * number ([numberKind], [numberMade]), or null given, is not tested.
          */
         private fun countOf(function: Expression.Function, index: Int, what: String, arguments: List<Value>, text: String, scope: Map<String, Value>): String {
             val outOfRange = "${function.name}() takes a $what from 0 to $MAX_COUNT, as in Neo4j."
@@ -14250,9 +14251,10 @@ abstract class SqlCypherCompiler(
             if (isGiven(written) && given == null || argument is Value.Json && (numberKind(argument, count, scope) != null || numberMade(argument, count, scope, temporals = false))) {
                 return counted(comparable(json(argument)))
             }
-            // Its kind is read once, by the read of its number, and the failure of another kind is that read's ([countWhole]).
+            // Its kind is read once, by the read of its number, and the failure of another kind is that read's ([countWhole]);
+            // within a predicate of a statement that only reads, another kind is null, as before ([quiet]).
             return shared(comparable(carried(argument))) { (x) ->
-                counted(x, failureOf("${function.name}() takes an integer for its $what, not a", "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x))
+                counted(x, if (quiet) "NULL" else failureOf("${function.name}() takes an integer for its $what, not a", "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x))
             }
         }
 

@@ -10,9 +10,8 @@ It replaces the cases between their two marker comments in writes.yaml, and chan
 Neo4j's, for the SQL stores too, but where the SQL stores give another, by a rule the spec records, which the step's note
 names; each such statement is then two steps, one for Neo4j and one for the SQL stores:
 
-- Within a WHERE, a text function's text of another kind, round()'s precision of another kind, and a count or a precision
-  that is an infinity give null on the SQL stores, where Neo4j fails (#1004, #453). A count of another kind fails, as on
-  Neo4j (#997).
+- Within a WHERE, a text function's text of another kind, a count of another kind (#997), round()'s precision of another
+  kind, and a count or a precision that is an infinity give null on the SQL stores, where Neo4j fails (#1004, #453).
 - round() of a number of another kind is null on the SQL stores in a statement that only reads, where Neo4j fails (#607).
 - split() by a list read from a row is null on the SQL stores, where Neo4j splits by each of its texts (#1007).
 
@@ -105,8 +104,6 @@ def sql_answer(key, form, answer):
     if role == "separator" and kind in ("list", "textlist", "c_list"):
         return "#1007", "[null]" if form == "ret" else "[0]"
     if form == "where" and "fail" in answer and not planned:
-        if role in ("start", "length") and kind not in ("inf", "ninf"):
-            return None
         return "#1004", "[0]"
     return None
 

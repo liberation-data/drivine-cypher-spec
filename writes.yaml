@@ -10029,7 +10029,7 @@ cases:
         rows: [null]
 
   - name: "A length or a start of a text function, or + beside a temporal value, of a value that may be of another kind"
-    description: "Neo4j 2026.11.0 fails left()'s or right()'s length, or substring()'s start or length, that is no number nor null as the row reads it, where it types the value as any value: an item of a list of a node and a number, a CASE or coalesce() of one, a property, a parameter's key (22N01, \"Invalid input for length value in function 'left()': Expected a numeric value\"), beside a text that is not null; where the SQL stores gave null. So it fails replace()'s or split()'s text and + beside a temporal value or a truth value that is a node or a relationship as the row reads it. The SQL stores fail each as the row reads it too (liberation-data/drivine-cypher-spec#997); a value Neo4j types as no number, or a node beside a temporal value, is refused when the statement is planned (refusals.yaml, \"A length or a start of a text function that is no number\"). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes."
+    description: "Neo4j 2026.11.0 fails left()'s or right()'s length, or substring()'s start or length, that is no number nor null as the row reads it, where it types the value as any value: an item of a list of a node and a number, a CASE or coalesce() of one, a property, a parameter's key (22N01, \"Invalid input for length value in function 'left()': Expected a numeric value\"), beside a text that is not null; where the SQL stores gave null. So it fails replace()'s or split()'s text and + beside a temporal value or a truth value that is a node or a relationship as the row reads it. The SQL stores fail each as the row reads it too (liberation-data/drivine-cypher-spec#997), but a length or a start within a predicate of a statement that only reads, which is null there (#1004, \"A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity\"); a value Neo4j types as no number, or a node beside a temporal value, is refused when the statement is planned (refusals.yaml, \"A length or a start of a text function that is no number\"). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes."
     steps:
       - cypher: "CREATE (:CyWrite:A {name: 'abc', flag: true})-[:R]->(:CyWrite:B)"
       - note: "A length or a start that is a node or a relationship as the row reads it, of a value Neo4j types as any value, fails (22N01, \"Expected a numeric value but got: (0)\")."
@@ -10145,7 +10145,7 @@ cases:
         rows: [null]
 
   - name: "A text function's text, separator or replacement of a value of another kind, and a count that is NaN or an infinity"
-    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. round()'s precision that is a truth value fails too. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each fails so in a statement that writes and in what a statement that only reads returns, its RETURN's and WITH's items and its ORDER BY; within a predicate of one that only reads, a WHERE's, a comprehension's or a quantifier's, or a pattern's properties, a value of another kind, round()'s precision of another kind and an infinity are null on the SQL stores, as before, where Neo4j fails, as SQL orders a predicate's conditions as it likes (#453): those steps are Neo4j's and the SQL stores' apart. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
+    description: "Neo4j 2026.11.0 fails trim(), ltrim(), rtrim(), toUpper(), toLower(), substring(), left(), right(), replace() and split() of a text that is a number, a float, a truth value or a list as the row reads it, reverse() and size() of one that is a number, a float or a truth value, and replace()'s search or replacement and split()'s separator that is a number (22N38, \"Invalid argument to the function trim()\", or 22G03), where its kind only the row tells: a property, an item unwound, a parameter given a float. A missing value is null, and so is the function where any of its arguments is null, of another kind beside it too. The SQL stores gave null; each fails as the row reads it now, by one more branch of the reader of the text, after its test of a text, so a text and a null never reach it (liberation-data/drivine-cypher-spec#1004). A value the statement knows is a text, or for size(), reverse() and the separator a list, is read with no test. round()'s precision that is a truth value fails too. A count of left(), right() or substring(), or round()'s precision, that is NaN reads as 0, as Neo4j casts it, where the SQL stores gave null or failed; an infinity there fails, as past the range. Each fails so in a statement that writes and in what a statement that only reads returns, its RETURN's and WITH's items and its ORDER BY; within a predicate of one that only reads, a WHERE's, a comprehension's or a quantifier's, or a pattern's properties, a value of another kind, a count or a start of another kind (#997), round()'s precision of another kind and an infinity are null on the SQL stores, as before, where Neo4j fails, as SQL orders a predicate's conditions as it likes (#453): those steps are Neo4j's and the SQL stores' apart. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, but where a step is only for the SQL stores."
     steps:
       - cypher: "CREATE (:CyWrite:P {name: 'abc', num: 1, flt: 1.5, flag: true, list: [1, 2], half: 2.5})"
       - note: "A text that is a number, a float, a truth value or a list as the row reads it fails (22N38, \"Invalid argument to the function trim()\")."
@@ -10560,6 +10560,34 @@ cases:
       - only: [sql]
         cypher: "MATCH (n:P) MATCH (m:P {name: left(n.num, 1)}) RETURN m.name AS r"
         rows: []
+      - note: "A count or a start of another kind, a truth value, a list, a text or a node as the row reads it, is null there too, where Neo4j fails (22N01, #997); returned, it fails on each (\"A length or a start of a text function, or + beside a temporal value, of a value that may be of another kind\")."
+        only: [neo4j]
+        cypher: "MATCH (n:P) WHERE left('abc', n.flag) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE left('abc', n.flag) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WHERE substring(n.name, n.list) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE substring(n.name, n.list) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WHERE substring('abc', 0, n.name) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE substring('abc', 0, n.name) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j]
+        cypher: "MATCH (n:P) WHERE right('abc', [n, 1][0]) IS NULL RETURN n.name AS r"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WHERE right('abc', [n, 1][0]) IS NULL RETURN n.name AS r"
+        rows: ["abc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN substring(n.name, n.list) AS r"
+        error: true
       - note: "So is round()'s precision of another kind, and a count or a precision that is an infinity."
         only: [neo4j]
         cypher: "MATCH (n:P) WHERE round(1.5, n.flag) IS NULL RETURN n.name AS r"
@@ -10600,6 +10628,9 @@ cases:
       - note: "A statement that writes fails by its WHERE too, before it writes anything."
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WHERE toUpper(n.num) IS NULL SET n.w = 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) WHERE left('abc', n.flag) IS NULL SET n.w = 1"
         error: true
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) RETURN n.w AS r"
@@ -11449,9 +11480,12 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.s) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.s) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.s) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.i) AS r"
         rows: ["bcde"]
@@ -11467,21 +11501,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.b) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.b) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.b) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.l) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.l) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.l) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.ls) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.ls) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.ls) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.missing) AS r"
         rows: [null]
@@ -11503,15 +11546,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, 'x'][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, true][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, true][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, true][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, 0.0/0.0][1]) AS r"
         rows: ["abcde"]
@@ -11521,9 +11570,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, [1]][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - note: "substring() of 3 arguments: its text of each kind."
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring(n.s, 2, 2) AS r"
@@ -11634,9 +11686,12 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.s, 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.s, 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.s, 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.i, 2) AS r"
         rows: ["bc"]
@@ -11652,21 +11707,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.b, 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.b, 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.b, 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.l, 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.l, 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.l, 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.ls, 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.ls, 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', n.ls, 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', n.missing, 2) AS r"
         rows: [null]
@@ -11688,15 +11752,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, 'x'][1], 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, 'x'][1], 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, 'x'][1], 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, true][1], 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, true][1], 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, true][1], 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, 0.0/0.0][1], 2) AS r"
         rows: ["ab"]
@@ -11706,16 +11776,22 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', [n, [1]][1], 2) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, [1]][1], 2) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', [n, [1]][1], 2) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - note: "substring() of 3 arguments: its length of each kind."
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, n.s) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.s) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.s) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, n.i) AS r"
         rows: ["c"]
@@ -11731,21 +11807,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, n.b) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.b) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.b) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, n.l) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.l) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.l) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, n.ls) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.ls) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, n.ls) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, n.missing) AS r"
         rows: [null]
@@ -11767,15 +11852,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, [n, 'x'][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, [n, true][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, [n, true][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, [n, true][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, [n, 0.0/0.0][1]) AS r"
         rows: [""]
@@ -11785,9 +11876,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN substring('abcde', 2, [n, [1]][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE substring('abcde', 2, [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - note: "left() of 2 arguments: its text of each kind."
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left(n.s, 2) AS r"
@@ -11898,9 +11992,12 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', n.s) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.s) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.s) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', n.i) AS r"
         rows: ["a"]
@@ -11916,21 +12013,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', n.b) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.b) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.b) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', n.l) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.l) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.l) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', n.ls) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.ls) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', n.ls) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', n.missing) AS r"
         rows: [null]
@@ -11952,15 +12058,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', [n, 'x'][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', [n, true][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', [n, true][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', [n, true][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', [n, 0.0/0.0][1]) AS r"
         rows: [""]
@@ -11970,9 +12082,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN left('abcde', [n, [1]][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE left('abcde', [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - note: "right() of 2 arguments: its text of each kind."
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right(n.s, 2) AS r"
@@ -12083,9 +12198,12 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', n.s) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.s) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.s) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', n.i) AS r"
         rows: ["e"]
@@ -12101,21 +12219,30 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', n.b) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.b) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.b) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', n.l) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.l) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.l) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', n.ls) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.ls) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', n.ls) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', n.missing) AS r"
         rows: [null]
@@ -12137,15 +12264,21 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', [n, 'x'][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', [n, 'x'][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', [n, true][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', [n, true][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', [n, true][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', [n, 0.0/0.0][1]) AS r"
         rows: [""]
@@ -12155,9 +12288,12 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN right('abcde', [n, [1]][1]) AS r"
         error: true
-      - only: [neo4j, sql]
+      - only: [neo4j]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
         error: true
+      - only: [sql]
+        cypher: "MATCH (n:P) WITH n, {k: 1} AS m WHERE right('abcde', [n, [1]][1]) IS NOT NULL RETURN count(*) AS r"
+        rows: [0]
       - note: "replace() of 3 arguments: its text of each kind."
         only: [neo4j, sql]
         cypher: "MATCH (n:P) WITH n, {k: 1} AS m RETURN replace(n.s, 'abcde', 'abcde') AS r"

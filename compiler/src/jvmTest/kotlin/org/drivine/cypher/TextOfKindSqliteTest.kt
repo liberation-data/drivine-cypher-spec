@@ -58,6 +58,7 @@ class TextOfKindSqliteTest {
     private val named = Regex(
         """\w+\(\) takes (a text|texts|a text or a list), not a (number|truth value|list|map), as in Neo4j\.""" +
             """|\w+\(\) takes a (length|start) from 0 to 2147483647, as in Neo4j\.""" +
+            """|\w+\(\) takes an integer for its (length|start), not a (truth value|list|text|node), as in Neo4j\.""" +
             """|round\(\) takes a number for its precision, not a truth value, as in Neo4j\.""" +
             """|A value is of a kind Neo4j fails the statement for""",
     )
@@ -73,7 +74,7 @@ class TextOfKindSqliteTest {
         }
         failures.forEach { (cypher, message) -> assertTrue(named.containsMatchIn(message), "$cypher: $message") }
         assertEquals(case.steps.count { it.runsOn("sqlite") && it.error != null }, failures.size)
-        assertEquals(69, failures.size)
+        assertEquals(71, failures.size)
     }
 
     @Test
@@ -285,12 +286,12 @@ class TextOfKindSqliteTest {
             "MATCH (n:A) WHERE toUpper(n.v) = 'X' RETURN n", "MATCH (n:A) WITH n WHERE trim(n.v) IS NULL RETURN n",
             "MATCH (n:A) WHERE EXISTS { MATCH (m:A) WHERE replace(m.v, 'a', m.w) IS NULL } RETURN n", "MATCH (n:A) RETURN [x IN n.l WHERE toLower(x) = 'a']",
             "MATCH (n:A) RETURN any(x IN n.l WHERE size(x) > 1)", "MATCH (n:A) RETURN none(x IN n.l WHERE reverse(x) = 'a')", "MATCH (n:A) MATCH (m:A {v: toUpper(n.w)}) RETURN m",
-            "MATCH (n:A) WHERE left(n.v, 1) = 'a' AND substring(n.v, 1) = 'b' RETURN n",
+            "MATCH (n:A) WHERE left(n.v, 1) = 'a' AND substring(n.v, 1) = 'b' RETURN n", "MATCH (n:A) WHERE left('abc', n.p) = 'a' AND substring('abc', 0, n.q) = '' RETURN n",
         )
         compilers.forEach { compiler ->
             predicates.forEach { cypher ->
                 val sql = sql(compiler, cypher)
-                assertTrue("takes a text" !in sql && "takes texts" !in sql, "${compiler::class.simpleName}: $cypher: $sql")
+                assertTrue("takes a text" !in sql && "takes texts" !in sql && "takes an integer" !in sql, "${compiler::class.simpleName}: $cypher: $sql")
             }
             // The same calls in what the statement returns are tested.
             val returned = sql(compiler, "MATCH (n:A) WHERE n.k = 1 RETURN toUpper(n.v), [x IN n.l | toLower(x)]")
@@ -305,6 +306,9 @@ class TextOfKindSqliteTest {
                 "replace('abc', 'a', n.num)" to "replace() takes texts, not a number", "size(n.flag)" to "size() takes a text or a list, not a truth value",
                 "left('abc', n.inf)" to "left() takes a length from 0 to 2147483647", "round(1.5, n.flag)" to "round() takes a number for its precision, not a truth value",
                 "round(1.5, n.inf)" to "round() takes a precision from 0 to 2147483647",
+                // A count of another kind, #997's (#1004).
+                "left('abc', n.flag)" to "left() takes an integer for its length, not a truth value",
+                "substring(n.name, n.list)" to "substring() takes an integer for its start, not a list",
             )
             calls.forEach { (call, failed) ->
                 assertEquals(listOf("\"abc\""), store.rows("MATCH (n:P) WHERE $call IS NULL RETURN n.name"), call)
