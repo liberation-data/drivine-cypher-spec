@@ -14319,21 +14319,26 @@ abstract class SqlCypherCompiler(
                 if (whole != null && !(signed >= 1)) return whole(number)
                 return places(number, if (signed.isNaN()) "CAST(0 AS INTEGER)" else truncatedWhole(precision))
             }
-            val rounds = "${typeOf(comparable(json(value)))} = 'number'"
-            fun rounding(placed: String) = shared(comparable(json(value)), placed) { (x, t) ->
-                val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
-                // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
-                "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
-            }
-            // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607); within a
-            // predicate of one that only reads, it is null, as before, and so is an infinity ([quiet]).
-            if (checking || quiet) return rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
-            // In one that reads, it fails where a number is rounded, read once with the precision's number ([countWhole]), as Neo4j
-            // 2026.11.0 fails `round(1.5, n.flag)` (22N38, "Invalid argument to the function round()"), where the SQL gave null
-            // (liberation-data/drivine-cypher-spec#1004, measured).
-            return shared(comparable(json(precision))) { (p) ->
-                val other = "CASE WHEN $rounds THEN ${failureOf(PRECISION_OF_KIND, "${entityNoun(p)} || ${literal(", as in Neo4j.")}", p)} END"
-                rounding(countWhole(p, PRECISION_OUT_OF_RANGE, rounds, other, stored))
+            // The value is bound once, where it is long, before the precision's reads test it ([countWhole]'s reached, and its
+            // failure of another kind): written out in each, a round() nested in another's value doubled the statement at each
+            // level on Postgres, and tripled it on SQLite (#1004).
+            return shared(comparable(json(value))) { (v) ->
+                val rounds = "${typeOf(v)} = 'number'"
+                fun rounding(placed: String) = shared(v, placed) { (x, t) ->
+                    val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
+                    // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
+                    "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
+                }
+                // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607); within a
+                // predicate of one that only reads, it is null, as before, and so is an infinity ([quiet]).
+                if (checking || quiet) return@shared rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
+                // In one that reads, it fails where a number is rounded, read once with the precision's number ([countWhole]), as Neo4j
+                // 2026.11.0 fails `round(1.5, n.flag)` (22N38, "Invalid argument to the function round()"), where the SQL gave null
+                // (liberation-data/drivine-cypher-spec#1004, measured).
+                shared(comparable(json(precision))) { (p) ->
+                    val other = "CASE WHEN $rounds THEN ${failureOf(PRECISION_OF_KIND, "${entityNoun(p)} || ${literal(", as in Neo4j.")}", p)} END"
+                    rounding(countWhole(p, PRECISION_OUT_OF_RANGE, rounds, other, stored))
+                }
             }
         }
 
