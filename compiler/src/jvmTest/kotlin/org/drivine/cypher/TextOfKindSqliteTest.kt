@@ -74,7 +74,7 @@ class TextOfKindSqliteTest {
         }
         failures.forEach { (cypher, message) -> assertTrue(named.containsMatchIn(message), "$cypher: $message") }
         assertEquals(case.steps.count { it.runsOn("sqlite") && it.error != null }, failures.size)
-        assertEquals(71, failures.size)
+        assertEquals(74, failures.size)
     }
 
     @Test
