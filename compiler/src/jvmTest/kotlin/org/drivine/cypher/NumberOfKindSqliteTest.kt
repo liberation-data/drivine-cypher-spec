@@ -200,4 +200,23 @@ class NumberOfKindSqliteTest {
             assertEquals(listOf("[]"), store.rows("MATCH (n:P) RETURN collect(n.w)"))
         }
     }
+
+    @Test
+    fun `on SQLite, a long argument bound beside a tested one gives each row its own answer, wherever the function is read`() {
+        store().use { store ->
+            // n.y is null on the second row alone, and n.s a text on the first two.
+            store.rows("CREATE (:P {k: 1, a: 0.5, y: 1, z: 2, s: 'abc'}), (:P {k: 2, a: 0.5, z: 2, s: 'abc'}), (:P {k: 3, a: 0.5, y: 1, z: 2})")
+            val r = Math.atan2(0.5, Math.atan2(1.0, 2.0))
+            fun of(cypher: String) = rows(store.table(cypher))
+            val f = "atan2(n.a, atan2(n.y, n.z))"
+            assertEquals(listOf(listOf(1L, r, r, 0.5), listOf(2L, null, null, null), listOf(3L, r, r, 0.5)), of("MATCH (n:P) RETURN n.k, $f, [x IN [n.a] | atan2(x, atan2(n.y, n.z))][0], round(n.a, toInteger(n.y)) ORDER BY n.k"))
+            assertEquals(listOf(listOf(2 * r, listOf(r, r))), of("MATCH (n:P) RETURN sum($f), collect($f)"))
+            assertEquals(listOf(r, null), of("MATCH (n:P) RETURN DISTINCT $f AS v ORDER BY v"))
+            assertEquals(listOf(listOf(r, 2L), listOf(null, 1L)), of("MATCH (n:P) RETURN $f AS v, count(*) ORDER BY v"))
+            assertEquals(listOf(1L, 3L, 2L), of("MATCH (n:P) RETURN n.k ORDER BY $f, n.k"))
+            assertEquals(listOf(r, null, r), of("MATCH (n:P) CALL (n) { RETURN $f AS v } RETURN v ORDER BY n.k"))
+            // A text beside the bound one is read only where the CASE reaches it: null there, beside a null.
+            assertEquals(listOf(0L, null, 0L), of("MATCH (n:P) RETURN CASE WHEN n.k = 2 THEN atan2(n.s, atan2(n.y, n.z)) ELSE 0 END ORDER BY n.k"))
+        }
+    }
 }
