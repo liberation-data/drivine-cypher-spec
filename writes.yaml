@@ -10477,6 +10477,13 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) RETURN round(n.name, toInteger(toFloat(toInteger(toFloat(toInteger(n.missing)))))) AS r"
         rows: [null]
+      - note: "rand() within a comprehension, a reduce() or a pattern comprehension in a long argument is worked out for each row, not once for all of them: a function's argument bound at its call is never one that calls rand() at any depth (#1013)."
+        only: [neo4j, sql]
+        cypher: "UNWIND range(1, 20) AS i WITH toString(toInteger(toFloat(toInteger(toFloat([x IN [i] | rand() * 1000000000][0]))))) AS v RETURN count(DISTINCT v) AS r"
+        rows: [20]
+      - only: [neo4j, sql]
+        cypher: "UNWIND range(1, 20) AS i WITH toString(toInteger(toFloat(toInteger(toFloat(reduce(a = 0.0, x IN [i] | a + rand() * 1000000000)))))) AS v RETURN count(DISTINCT v) AS r"
+        rows: [20]
       - note: "An infinity fails as past the range, as Neo4j fails a stored one (22003, \"The numeric value Infinity is outside the required range\")."
         only: [sql]
         cypher: "MATCH (n:P) RETURN left('abc', [n, 1.0/0.0][1]) AS r"
