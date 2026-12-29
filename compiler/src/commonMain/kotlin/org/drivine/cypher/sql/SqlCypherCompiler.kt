@@ -1260,7 +1260,8 @@ abstract class SqlCypherCompiler(
      * requires numbers"), where the SQL stores gave null in a statement that only reads (liberation-data/drivine-cypher-spec#1010,
      * measured): `abs(n.name)`, `atan2(1, n.flag)`. [function] is the function's name as the statement writes it, and [takes] what
      * it takes, "a number" or "numbers", as its failure names them ([numberFailure]). [present], where given, is the test that
-     * none of the function's other arguments is null: Neo4j gives null where one is (`round(n.name, n.missing)`).
+     * none of the function's other arguments is null: Neo4j gives null where one is (`round(n.name, n.missing)`); a long one
+     * bound before, by the name it is bound by ([numericTested]), and on Oracle none that is long ([bindsBesideTexts]).
      */
     protected class NumberTaken(val function: String, val takes: String, val present: String? = null)
 
@@ -8602,10 +8603,21 @@ abstract class SqlCypherCompiler(
          */
         private fun numericTested(
             function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>,
-            tested: List<Int> = arguments.indices.toList(), made: () -> Value.Json,
+            tested: List<Int> = arguments.indices.toList(), made: (List<Value>) -> Value.Json,
         ): Value.Json {
-            if (!checking) return numbersTakenIn(numbersTaken(function, arguments, scope, tested)) { made() }
-            val made = made()
+            if (!checking) {
+                val bound = numbersBound(function, arguments, scope, tested)
+                if (bound.isEmpty()) return numbersTakenIn(numbersTaken(function, arguments, scope, tested)) { made(arguments) }
+                // Each long argument a tested one's test reads too ([NumberTaken.present]) bound once, so a function of numbers
+                // nested in another isn't written out again at each test of its siblings, as a function of texts binds them (#1004).
+                var read: Value.Json? = null
+                val sql = shared(*bound.map { comparable(arguments[it] as Value.Json) }.toTypedArray()) { names ->
+                    val named = arguments.mapIndexed { i, argument -> bound.indexOf(i).takeIf { it >= 0 }?.let { (argument as Value.Json).copy(sql = names[it], ordered = false) } ?: argument }
+                    numbersTakenIn(numbersTaken(function, named, scope, tested)) { made(named) }.also { read = it }.sql
+                }
+                return read!!.copy(sql = sql)
+            }
+            val made = made(arguments)
             val sides = tested.filter { it < arguments.size && it < function.arguments.size }
                 .map { Triple(arguments[it], function.arguments[it], comparable(json(arguments[it]))) }
             if (sides.isEmpty()) return made
@@ -8629,20 +8641,45 @@ abstract class SqlCypherCompiler(
             function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, tested: List<Int>,
             read: (Int) -> String = { comparable(json(arguments[it])) },
         ): Map<String, NumberTaken> {
-            if (quiet) return emptyMap()
             val places = tested.filter { it < arguments.size && it < function.arguments.size }
+            val numbers = numbersRead(function, arguments, scope, places)
+            if (numbers.isEmpty()) return emptyMap()
+            val takes = if (function.name.equals("atan2", ignoreCase = true)) "numbers" else "a number"
+            return numbers.associate { i ->
+                val present = places.filter { it != i && mayBeNull(function, arguments, it) }.joinToString(" AND ") { "NOT ${isNull(arguments[it])}" }.ifEmpty { null }
+                read(i) to NumberTaken(function.name, takes, present)
+            }
+        }
+
+        /** The places among [places] of [function]'s [arguments] that [numbersTaken] reads with a test: none within a predicate ([quiet]). */
+        private fun numbersRead(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, places: List<Int>): List<Int> {
+            if (quiet) return emptyList()
             // round()'s precision is read as its own, by [rounded] (#1004).
-            val numbers = places.filter { i -> !(function.name.equals("round", ignoreCase = true) && i == 1) }.filter { i ->
+            return places.filter { i -> !(function.name.equals("round", ignoreCase = true) && i == 1) }.filter { i ->
                 val value = arguments[i]
                 val written = function.arguments[i]
                 value is Value.Json && (rowKindTold(value, written, scope) { it.isNumber } || value.temporal != null) && !numberMade(value, written, scope, temporals = false)
             }
-            if (numbers.isEmpty()) return emptyMap()
-            val takes = if (function.name.equals("atan2", ignoreCase = true)) "numbers" else "a number"
-            return numbers.associate { i ->
-                val present = places.filter { it != i && !present(function.arguments[it]) && !givenNumber(function.arguments[it]) }.joinToString(" AND ") { "NOT ${isNull(arguments[it])}" }.ifEmpty { null }
-                read(i) to NumberTaken(function.name, takes, present)
-            }
+        }
+
+        /**
+         * Whether [function]'s argument [index] of [arguments] may be null as the row reads it, so a tested one beside it is tested
+         * where it isn't ([NumberTaken.present]): on Oracle, but for a long one, which its tests don't read, as a text's don't
+         * ([bindsBesideTexts]), so a value of another kind beside a long one that is null fails there, where Neo4j gives null.
+         */
+        private fun mayBeNull(function: Expression.Function, arguments: List<Value>, index: Int): Boolean =
+            !present(function.arguments[index]) && !givenNumber(function.arguments[index]) && (bindsBesideTexts || !longArgument(arguments[index]))
+
+        /**
+         * The places of [function]'s [arguments] at [tested] that [numericTested] binds before they are read, in a statement that
+         * only reads: each that may be null ([mayBeNull]) and is long enough that [shared] would bind it, beside one read with its
+         * test ([numbersRead]), whose test reads it too ([NumberTaken.present]), as a function of texts binds them ([besideBound]).
+         */
+        private fun numbersBound(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, tested: List<Int>): List<Int> {
+            if (!bindsBesideTexts || arguments.size < 2) return emptyList()
+            val places = tested.filter { it < arguments.size && it < function.arguments.size }
+            val numbers = numbersRead(function, arguments, scope, places)
+            return places.filter { i -> numbers.any { it != i } && mayBeNull(function, arguments, i) && longArgument(arguments[i]) }
         }
 
         /**
@@ -13283,13 +13320,13 @@ abstract class SqlCypherCompiler(
                 // A float, as Cypher gives these; round as Java rounds, half up.
                 // The precision is read as a whole number toward zero, as Neo4j reads it: 1.7 places is 1.
                 // In a statement that writes, a value only the row tells is no number fails these, as in Neo4j (drivine-cypher-spec#607).
-                "round" -> numericTested(function, arguments, scope, ROUND_TESTED) { (arguments.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
-                    when (arguments.size) {
+                "round" -> numericTested(function, arguments, scope, ROUND_TESTED) { read -> (read.firstOrNull() ?: one()).let { rounding -> infinitiesKept(rounding, { comparable(json(rounding)) }) { value ->
+                    when (read.size) {
                         3 -> roundingMode(function.arguments[2])?.let { mode ->
-                            Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1], stored = stored(function.arguments[1], scope)) { n, p -> roundTo(n, p, mode) })))
+                            Value.Json(scalar(float(rounded(value, read[1], function.arguments[1], stored = stored(function.arguments[1], scope)) { n, p -> roundTo(n, p, mode) })))
                         } ?: Value.Json(literalJson(null))
                         // To 0 places Neo4j rounds as round(x) does, half toward +infinity, as Java's Math.round; to more, half away from zero.
-                        2 -> Value.Json(scalar(float(rounded(value, arguments[1], function.arguments[1], { roundWhole(it) }, stored(function.arguments[1], scope)) { n, p -> roundPlaces(n, p) })))
+                        2 -> Value.Json(scalar(float(rounded(value, read[1], function.arguments[1], { roundWhole(it) }, stored(function.arguments[1], scope)) { n, p -> roundPlaces(n, p) })))
                         // one() fails a round() of more than three arguments, as it did before the value was bound.
                         else -> one().let { Value.Json(scalar(float(roundWhole(number(comparable(json(value))))))) }
                     }
@@ -13301,8 +13338,8 @@ abstract class SqlCypherCompiler(
                 in MATH_FUNCTIONS -> numericTested(function, arguments, scope) {
                     Value.Json(nonFiniteKept(comparable(json(one())), NonFiniteResults.OF.getValue(name)) { x -> scalar(math(name, listOf(number(x)))) })
                 }
-                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope) {
-                    Value.Json(atan2Kept(comparable(json(arguments[0])), comparable(json(arguments[1]))) { y, x -> scalar(math(name, listOf(number(y), number(x)))) })
+                "atan2" -> if (arguments.size == 2) numericTested(function, arguments, scope) { read ->
+                    Value.Json(atan2Kept(comparable(json(read[0])), comparable(json(read[1]))) { y, x -> scalar(math(name, listOf(number(y), number(x)))) })
                 }
                     else throw CompilerException("atan2() takes two numbers.")
                 // Java's constants, which Neo4j gives, written as the floats they are.

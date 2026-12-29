@@ -9,7 +9,8 @@ the answer Neo4j 2026.11.0 gave each, which neo4j-answers.json holds (record-neo
 It replaces the cases between their two marker comments in writes.yaml, and changes nothing else. The values of each kind,
 the node they are read from, and the way a step is written are text-functions/gen.py's (#1004). round() of two arguments
 is that sweep's, so it isn't swept again here; the rounding mode of round() of three, a text the statement writes, is not
-swept. A step's answer is Neo4j's, for the SQL stores too, but where the SQL stores give another, by a rule the spec
+swept, nor are cot() and haversin(), which fail alike (the compiler's NumberOfKindSqliteTest tests them). A step's
+answer is Neo4j's, for the SQL stores too, but where the SQL stores give another, by a rule the spec
 records, which the step's note names; each such statement is then two steps, one for Neo4j and one for the SQL stores:
 
 - Within a WHERE, a value of another kind, or round()'s precision that is an infinity, gives null on the SQL stores, where

@@ -58,6 +58,7 @@ class NumberOfKindSqliteTest {
         "sin" to { x, _ -> Math.sin(x) }, "cos" to { x, _ -> Math.cos(x) }, "tan" to { x, _ -> Math.tan(x) }, "asin" to { x, _ -> Math.asin(x) },
         "acos" to { x, _ -> Math.acos(x) }, "atan" to { x, _ -> Math.atan(x) }, "atan2" to { y, x -> Math.atan2(y, x) },
         "degrees" to { x, _ -> Math.toDegrees(x) }, "radians" to { x, _ -> Math.toRadians(x) },
+        "cot" to { x, _ -> 1 / Math.tan(x) }, "haversin" to { x, _ -> (1 - Math.cos(x)) / 2 },
     )
 
     @Test
@@ -90,7 +91,7 @@ class NumberOfKindSqliteTest {
         "log10(X)" to "log10() takes a number", "sin(X)" to "sin() takes a number", "cos(X)" to "cos() takes a number", "tan(X)" to "tan() takes a number",
         "asin(X)" to "asin() takes a number", "acos(X)" to "acos() takes a number", "atan(X)" to "atan() takes a number", "atan2(X, 1)" to "atan2() takes numbers",
         "atan2(1, X)" to "atan2() takes numbers", "degrees(X)" to "degrees() takes a number", "radians(X)" to "radians() takes a number",
-        "isNaN(X)" to "isNaN() takes a number",
+        "isNaN(X)" to "isNaN() takes a number", "cot(X)" to "cot() takes a number", "haversin(X)" to "haversin() takes a number",
     )
 
     @Test
@@ -145,6 +146,21 @@ class NumberOfKindSqliteTest {
     }
 
     @Test
+    fun `a function of numbers nested in another's argument beside a tested one is written out once, not again in each test`() {
+        // Each long argument a tested one's test reads is bound once, as a function of texts binds them (#1004); on Oracle it isn't
+        // read by the tests at all. Written out at each test, atan2() five deep was 5 MB of SQL on Oracle and SQLite.
+        fun nested(depth: Int, f: (String, String) -> String) = (1..depth).fold("n.z") { inner, i -> f("n.a$i", inner) }
+        val shapes = listOf<(String, String) -> String>({ x, e -> "atan2($x, $e)" }, { x, e -> "atan2($e, $x)" }, { x, e -> "round($x, toInteger($e))" })
+        compilers.forEach { compiler ->
+            // On Oracle round()'s precision, read as its own, doubles at each level of a round() of a round() already, before #1010.
+            shapes.take(if (compiler is OracleCypherCompiler) 2 else 3).forEach { shape ->
+                val (two, five) = listOf(2, 5).map { sql(compiler, "MATCH (n:A) RETURN ${nested(it, shape)}").length }
+                assertTrue(five < 3 * two, "${compiler::class.simpleName}: ${nested(5, shape)}: $two then $five")
+            }
+        }
+    }
+
+    @Test
     fun `in a statement that writes, the test is the statement's, before it writes, and no reader fails`() {
         compilers.forEach { compiler ->
             calls.forEach { (call, message) ->
@@ -176,6 +192,9 @@ class NumberOfKindSqliteTest {
             }
             // Beside a null argument, null, as Neo4j gives it; a missing value is null.
             assertEquals(listOf("[null,null,null,null,null]"), store.rows("MATCH (n:P) RETURN [abs(n.missing), round(n.name, n.missing), round(n.name, n.missing, 'HALF_UP'), atan2(n.name, n.missing), atan2(n.missing, n.flag)]"))
+            // Beside a long one, bound before the tests read it, too; and beside a long one that is not null, it fails.
+            assertEquals(listOf("[null,null,null]"), store.rows("MATCH (n:P) RETURN [atan2(n.name, atan2(n.missing, n.f)), atan2(atan2(n.f, n.missing), n.flag), round(n.list, toInteger(n.missing))]"))
+            assertTrue("atan2() takes numbers, not a text, as in Neo4j." in failure("MATCH (n:P) RETURN atan2(n.name, atan2(n.num, n.f))"))
             // A number is read as before.
             assertEquals(listOf("[4,1,4.0,0.25,4.0,0.0,2.0,false]"), store.rows("MATCH (n:P) RETURN [abs(n.num), sign(n.num), round(n.num), round(n.f, 2), ceil(n.num), floor(n.f), sqrt(n.num), isNaN(n.num)]"))
             assertEquals(listOf("[]"), store.rows("MATCH (n:P) RETURN collect(n.w)"))
