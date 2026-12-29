@@ -13119,9 +13119,10 @@ abstract class SqlCypherCompiler(
             if (kindErrors != null || probing || !bindsHere || name == "coalesce" || isAggregate(function) ||
                 !bindsBesideTexts && arguments.size > 1 && name in TEXT_TAKEN
             ) return made(arguments)
-            // Not one that calls rand() or randomUUID(): bound in a query of no column of the row's, a store may work it out once for all rows.
+            // Not one that calls rand() or randomUUID() anywhere within it, a comprehension's or a subquery's body too ([holdsAnew]):
+            // bound in a query of no column of the row's, a store may work it out once for all rows.
             val long = arguments.indices.filter { i ->
-                i < function.arguments.size && !contains(function.arguments[i], ::isAnew) && (arguments[i] as? Value.Json)?.let { boundAtCall(it) } == true
+                i < function.arguments.size && !holdsAnew(function.arguments[i]) && (arguments[i] as? Value.Json)?.let { boundAtCall(it) } == true
             }
             if (long.isEmpty()) return made(arguments)
             val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
