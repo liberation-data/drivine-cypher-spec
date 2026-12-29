@@ -137,6 +137,19 @@ class TextOfKindSqliteTest {
             assertTrue(runCatching { store.rows("MATCH (n:P) RETURN replace(replace(n.name, 'a', 'b'), n.num, 'x')") }.exceptionOrNull()?.message.orEmpty().contains("replace() takes texts, not a number"))
             assertEquals(listOf(listOf("[\"abc\",null,1]")), store.table("MATCH (n:P) RETURN n.name, replace(n.num, replace(n.name, 'a', 'b'), replace(n.missing, 'a', 'b')), count(*)"))
             assertTrue(runCatching { store.rows("MATCH (n:P) RETURN left(n.num, n.num)") }.exceptionOrNull()?.message.orEmpty().contains("left() takes a text, not a number"))
+            // Three deep in a write, where the test binds each level and the one above reads it there (#1004): a number beside
+            // a level that is null is null, beside one that is not it fails, at any level, and texts are replaced as before.
+            val deep = { s: String, a: String, top: String -> "replace(replace(replace($s, $a, 'b'), 'b', n.name), $top, 'x')" }
+            assertTrue(" AS bad" in sql(SqliteCypherCompiler("g"), "MATCH (n:P) SET n.w = ${deep("n.name", "'a'", "n.num")}"), "the test binds its levels")
+            listOf(deep("n.missing", "'a'", "n.num"), deep("n.name", "n.missing", "n.num"), deep("n.missing", "n.num", "'a'"), deep("n.name", "n.name", "n.missing")).forEach { call ->
+                assertEquals(listOf("null"), store.rows("MATCH (n:P) SET n.w = $call RETURN n.w"), "SET: $call")
+            }
+            assertEquals(listOf("\"xbcxbcc\""), store.rows("MATCH (n:P) SET n.w = ${deep("n.name", "'a'", "'a'")} RETURN n.w"))
+            listOf(deep("n.name", "'a'", "n.num"), deep("n.name", "n.num", "'a'"), deep("n.num", "'a'", "'a'"), "replace(n.name, n.num, ${deep("n.name", "'a'", "'a'")})").forEach { call ->
+                val failed = runCatching { store.rows("MATCH (n:P) SET n.w = $call RETURN n.w") }.exceptionOrNull()?.message.orEmpty()
+                assertTrue("A value is of a kind Neo4j fails the statement for" in failed, "SET: $call: $failed")
+            }
+            assertEquals(listOf("\"xbcxbcc\""), store.rows("MATCH (n:P) RETURN n.w"), "a statement that failed wrote nothing")
         }
         // The test of a text reads its siblings again, but a long one, a replace() nested, is bound once: n.a is read as often
         // nested three deep as alone, where each level wrote it out three times again. Not on Oracle, whose texts bind a property
