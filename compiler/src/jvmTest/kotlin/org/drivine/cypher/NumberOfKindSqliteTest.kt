@@ -190,6 +190,9 @@ class NumberOfKindSqliteTest {
                 // In a statement that writes, the statement's test fails it, before it writes anything (#607).
                 assertTrue(failure("MATCH (n:P) SET n.w = $f").isNotEmpty(), "SET: $f")
             }
+            // An item unwound from a list of values of several kinds, which Neo4j types as any value: as a property's.
+            assertTrue("abs() takes a number, not a text, as in Neo4j." in failure("UNWIND [1, 'a'] AS x RETURN abs(x)"), failure("UNWIND [1, 'a'] AS x RETURN abs(x)"))
+            assertEquals(listOf("1"), store.rows("UNWIND [1, 'a'] AS x WITH x WHERE abs(x) IS NOT NULL RETURN x"))
             // Beside a null argument, null, as Neo4j gives it; a missing value is null.
             assertEquals(listOf("[null,null,null,null,null]"), store.rows("MATCH (n:P) RETURN [abs(n.missing), round(n.name, n.missing), round(n.name, n.missing, 'HALF_UP'), atan2(n.name, n.missing), atan2(n.missing, n.flag)]"))
             // Beside a long one, bound before the tests read it, too; and beside a long one that is not null, it fails.
