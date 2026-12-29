@@ -439,6 +439,37 @@ class CompiledSizeTest {
     }
 
     @Test
+    fun `a round() nested in the value of a round() to places read from data compiles to a statement that grows with each, not exponentially`() {
+        // #1004: the test of whether the value is a number, which the precision's reads take, wrote the value out beside its
+        // binding: five deep, the statement doubled at each level on Postgres, 45,000 characters, and tripled on SQLite, 440,000.
+        // Bound once before, each level adds as much as the one before it: about 1,500 characters on Postgres, 3,600 on SQLite.
+        fun nested(times: Int) = "MATCH (n:T) RETURN " + "round(".repeat(times) + "n.x" + ", n.k)".repeat(times)
+        compilers.forEach { compiler ->
+            val (one, two, four, five) = listOf(1, 2, 4, 5).map { compiler.compile(nested(it)).sql.length }
+            assertTrue(five - four < 3 * (two - one) / 2, "${compiler::class.simpleName}: $one, $two, $four, then $five characters")
+        }
+    }
+
+    @Test
+    fun `a replace() of texts read from data nested in another's in a write compiles to a statement that grows with each, not with the square of their number`() {
+        // #1004: in a statement that writes, the test of a text read from data, which the statement gathers, reads its siblings
+        // too, whether one is null, and wrote a replace() nested out again in each: five deep in the text replaced, 23,000
+        // characters on Postgres and 35,000 on SQLite, each level adding 1,100 and 1,900 more than the one before it. Bound in
+        // the test, each level's read by the one above it, each adds about as much as the one before: 2,000 and 3,000.
+        val shapes = mapOf<String, (String) -> String>(
+            "the text replaced" to { "replace($it, n.a, n.b)" },
+            "what it is replaced with" to { "replace(n.t, n.a, $it)" },
+        )
+        compilers.forEach { compiler ->
+            shapes.forEach { (shape, level) ->
+                fun nested(times: Int) = "MATCH (n:T) SET n.r = " + (1..times).fold("n.s") { e, _ -> level(e) }
+                val (one, two, four, five) = listOf(1, 2, 4, 5).map { compiler.compile(nested(it)).sql.length }
+                assertTrue(five - four < 3 * (two - one) / 2, "${compiler::class.simpleName}, $shape: $one, $two, $four, then $five characters")
+            }
+        }
+    }
+
+    @Test
     fun `a sign() nested under an aggregate compiles to about the statement a ceil() does, reading its number once`() {
         // Under an aggregate nothing is bound, so a sign that read its number twice wrote it out twice at each level:
         // on Oracle, where a sign is not SIGN alone (#294), four deep was 14 times the statement a ceil() is.

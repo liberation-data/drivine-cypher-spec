@@ -10635,6 +10635,51 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) RETURN n.w AS r"
         rows: [null]
+      - note: "A replace() nested in another's, three deep, in a statement that writes: texts are replaced, a null at any level is null beside a number above it, a number beside no null fails at any level before anything is written, and a CASE's branch not taken or a coalesce()'s argument not read fails nothing; so in a SET, a MERGE's ON CREATE SET, a CREATE's properties and a FOREACH (#1004)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.w = replace(replace(replace(n.name, 'a', 'b'), 'b', n.name), 'a', 'x')"
+      - note: "On Oracle a value of another kind beside a long argument that is null on the row fails, where Neo4j gives null: Oracle leaves a long argument out of the test of its siblings being null, to keep #370's protection (#1014)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P) SET n.w2 = replace(replace(replace(n.name, 'a', 'b'), n.missing, n.name), n.num, 'x')"
+      - only: [oracle]
+        cypher: "MATCH (n:P) SET n.w2 = replace(replace(replace(n.name, 'a', 'b'), n.missing, n.name), n.num, 'x')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN [n.w, n.w2] AS r"
+        rows: [["xbcxbcc", null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.w = replace(replace(replace(n.name, 'a', 'b'), 'b', n.name), n.num, 'x')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.w = replace(replace(replace(n.name, 'a', 'b'), n.num, n.name), 'a', 'x')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.w = replace(replace(replace(n.num, 'a', 'b'), 'b', n.name), 'a', 'x')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN n.w AS r"
+        rows: ["xbcxbcc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.w3 = CASE WHEN n.name = 'none' THEN replace(replace(replace(n.name, 'a', 'b'), n.num, n.name), 'a', 'x') ELSE replace(replace(n.name, 'a', 'b'), 'b', n.name) END RETURN n.w3 AS r"
+        rows: ["abcabcc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.w4 = coalesce(replace(replace(n.name, 'a', 'b'), 'b', n.name), replace(replace(n.num, 'a', 'b'), 'b', n.name)) RETURN n.w4 AS r"
+        rows: ["abcabcc"]
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P) MERGE (m:CyWrite:Q {k: 1}) ON CREATE SET m.v = replace(replace(replace(n.name, 'a', 'b'), n.missing, n.name), n.num, 'x'), m.u = replace(replace(n.name, 'a', 'b'), 'b', n.name) RETURN [m.v, m.u] AS r"
+        rows: [[null, "abcabcc"]]
+      - only: [oracle]
+        cypher: "MATCH (n:P) MERGE (m:CyWrite:Q {k: 1}) ON CREATE SET m.v = replace(replace(replace(n.name, 'a', 'b'), n.missing, n.name), n.num, 'x'), m.u = replace(replace(n.name, 'a', 'b'), 'b', n.name) RETURN [m.v, m.u] AS r"
+        error: true
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P) CREATE (m:CyWrite:Q2 {v: replace(replace(replace(n.missing, 'a', 'b'), 'b', n.name), n.num, 'x'), u: replace(replace(replace(n.name, 'a', 'b'), 'b', n.name), 'a', 'x')}) RETURN [m.v, m.u] AS r"
+        rows: [[null, "xbcxbcc"]]
+      - only: [oracle]
+        cypher: "MATCH (n:P) CREATE (m:CyWrite:Q2 {v: replace(replace(replace(n.missing, 'a', 'b'), 'b', n.name), n.num, 'x'), u: replace(replace(replace(n.name, 'a', 'b'), 'b', n.name), 'a', 'x')}) RETURN [m.v, m.u] AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) FOREACH (s IN ['c'] | SET n.w5 = replace(replace(replace(n.name, 'a', 'b'), 'b', n.name), s, 'z')) RETURN n.w5 AS r"
+        rows: ["abzabzz"]
 
   # text-functions/gen.py's cases, from here: generated, see text-functions/gen.py.
   - name: "Each text function's argument of each kind, finite"

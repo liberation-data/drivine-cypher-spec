@@ -13612,7 +13612,11 @@ abstract class SqlCypherCompiler(
          */
         private fun entityTexted(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, made: (List<TextTaken?>, List<Value>) -> Value): Value {
             val bound = besideBound(function, arguments, scope)
-            if (bound.isEmpty()) return entityTexted(function, arguments, made(textsTaken(function, arguments, scope), arguments))
+            if (bound.isEmpty()) {
+                val gathered = besideGathered(function, arguments, scope)
+                if (gathered.isNotEmpty()) return besideGathered(function, arguments, scope, gathered, made)
+                return entityTexted(function, arguments, made(textsTaken(function, arguments, scope), arguments))
+            }
             var read: Value? = null
             val sql = shared(*bound.map { comparable(arguments[it] as Value.Json) }.toTypedArray()) { names ->
                 val named = arguments.mapIndexed { i, argument -> bound.indexOf(i).takeIf { it >= 0 }?.let { (argument as Value.Json).copy(sql = names[it], ordered = false) } ?: argument }
@@ -13626,15 +13630,86 @@ abstract class SqlCypherCompiler(
          * The places of [function]'s [arguments] [entityTexted] binds before they are read: in a statement that only reads, where
          * a text beside them is tested ([rowTested]), so its test reads them too ([TextTaken.present]), each that may be null and
          * is long enough that [shared] would bind it. None in a statement that writes, whose test is gathered ([kindTested]) and
-         * read where a name bound here isn't, and none on a store that doesn't ([bindsBesideTexts]).
+         * read where a name bound here isn't ([besideGathered] binds those), and none on a store that doesn't ([bindsBesideTexts]).
+         * With [gathering], those of a statement that writes instead.
          */
-        private fun besideBound(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<Int> {
-            if (!bindsBesideTexts || kindErrors != null || quiet || arguments.size < 2) return emptyList()
-            val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty()
-                .filter { it < arguments.size && it < function.arguments.size && rowTested(function, it, arguments[it], function.arguments[it], scope) }
+        private fun besideBound(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, gathering: Boolean = false): List<Int> {
+            if (!bindsBesideTexts || (kindErrors != null) != gathering || quiet || arguments.size < 2) return emptyList()
+            val tested = rowTexts(function, arguments, scope)
             return arguments.indices.filter { i ->
                 i < function.arguments.size && tested.any { it != i } && !present(function.arguments[i]) && longArgument(arguments[i])
             }
+        }
+
+        /** The places of [function]'s [arguments] it takes as a text whose kind only the row tells ([rowTested]). */
+        private fun rowTexts(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<Int> =
+            TEXT_TAKEN[function.name.lowercase()].orEmpty()
+                .filter { it < arguments.size && it < function.arguments.size && rowTested(function, it, arguments[it], function.arguments[it], scope) }
+
+        /**
+         * The places of [function]'s [arguments] [besideGathered] binds in the test it gathers, in a statement that writes: those
+         * [besideBound] binds where it only reads, and each long argument that is a function of texts it made so ([textsGathered]),
+         * whose test it takes in. A long argument one test reads is bound too, though unbound it is written there once, so a
+         * function of it may read it from there. None where an argument reads an aggregate, whose test isn't gathered
+         * ([afterAggregate]), where SQL is only probed ([probing]), and none of a temporal value a store binds in two steps
+         * ([TemporalSql.stepped]).
+         */
+        private fun besideGathered(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>): List<Int> {
+            if (!bindsBesideTexts || kindErrors == null || !checking || probing || function.arguments.any { contains(it, ::isAggregate) }) return emptyList()
+            val beside = besideBound(function, arguments, scope, gathering = true)
+            return arguments.indices.filter { i ->
+                (i in beside || i < function.arguments.size && (arguments[i] as? Value.Json)?.sql in textsGathered && longArgument(arguments[i])) &&
+                    temporalSql.stepped(comparable(arguments[i] as Value.Json)) == null
+            }
+        }
+
+        /**
+         * Of each function of texts [besideGathered] made in a statement that writes, by its SQL: the query that binds its value, as
+         * `v1`, and whether a test of a kind it reads holds, as `bad`; and the tests gathered that `bad` holds where one does,
+         * which a function of it takes in: its own, `(SELECT bad …) = 1`, or where it tests nothing itself, those of its arguments.
+         */
+        private val textsGathered = mutableMapOf<String, Pair<String, List<String>>>()
+
+        /**
+         * [entityTexted] in a statement that writes, where its tested texts' tests, which are gathered ([kindTested]), read the long
+         * arguments at [bound] beside them ([TextTaken.present]). Written in the test, a function of texts nested in another was
+         * written out again in each test of each level above it, so the statement grew with the square of their number: five
+         * `replace()`s deep, 23,000 characters on Postgres and 35,000 on SQLite, where each before #1004 added the same (#1004).
+         * Here the test is one query that binds each such argument once, read by name ([shared]): an argument that is itself such
+         * a function is bound by its own query ([textsGathered]), whose tests this one takes in and reads, so each level reads the
+         * one below it once. Its value is made as before; made again of the names, for the query, it gives the same tests of them.
+         * A function that tests nothing itself, `left(replace(…), 2)`, gathers nothing new: its query is kept for a function of it.
+         */
+        private fun besideGathered(
+            function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, bound: List<Int>,
+            made: (List<TextTaken?>, List<Value>) -> Value,
+        ): Value {
+            val gathering = kindErrors!!
+            val (value, tests) = gathered { entityTexted(function, arguments, made(textsTaken(function, arguments, scope), arguments)) }
+            // Of each bound argument such a function, what its query's `bad` takes in, where each is gathered beside this one's tests.
+            val taken = bound.map { i -> textsGathered[(arguments[i] as Value.Json).sql]?.takeIf { (_, its) -> its.isNotEmpty() && its.all { it in gathering } } }
+            if (value !is Value.Json || tests.isEmpty() && taken.all { it == null }) return value.also { gathering += tests }
+            sharedBindings++
+            // Each bound argument's query: its own, or one that binds it, whose tests are gathered as they were.
+            val sources = bound.mapIndexed { at, i -> alias("tq") to (taken[at]?.first ?: boundSelect("${comparable(arguments[i] as Value.Json)} AS v1, 0 AS bad")) }
+            val named = arguments.mapIndexed { i, argument ->
+                bound.indexOf(i).takeIf { it >= 0 }?.let { (argument as Value.Json).copy(sql = "${sources[it].first}.v1", ordered = false) } ?: argument
+            }
+            val (read, readTests) = gathered { entityTexted(function, named, made(textsTaken(function, named, scope), named)) }
+            check(readTests.size == tests.size && read is Value.Json) { "${function.name}() of names gathered ${readTests.size} tests of kinds, of its arguments ${tests.size}." }
+            val bad = "CASE WHEN ${anyOf(readTests + sources.filterIndexed { at, _ -> taken[at] != null }.map { (name, _) -> "$name.bad = 1" })} THEN 1 ELSE 0 END"
+            val from = sources.joinToString(" CROSS JOIN ", " FROM ") { (name, source) -> "($source) $name" }
+            // Its value is bound only for a function of it to read: its own test reads its arguments alone, as before.
+            val query = boundSelect("${comparable(read)} AS v1, $bad AS bad$from")
+            if (tests.isEmpty()) {
+                textsGathered[value.sql] = query to taken.flatMap { it?.second.orEmpty() }
+                return value
+            }
+            taken.forEach { it?.second?.forEach { test -> gathering.remove(test) } }
+            val test = "(SELECT $bad$from) = 1"
+            gathering += test
+            textsGathered[value.sql] = query to listOf(test)
+            return value
         }
 
         /** What [function], a function of texts ([TEXT_TAKEN]), takes, as its failures name it: "a text", "texts" or "a text or a list". */
@@ -14455,21 +14530,26 @@ abstract class SqlCypherCompiler(
                 if (whole != null && !(signed >= 1)) return whole(number)
                 return places(number, if (signed.isNaN()) "CAST(0 AS INTEGER)" else truncatedWhole(precision))
             }
-            val rounds = "${typeOf(comparable(json(value)))} = 'number'"
-            fun rounding(placed: String) = shared(comparable(json(value)), placed) { (x, t) ->
-                val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
-                // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
-                "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
-            }
-            // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607); within a
-            // predicate of one that only reads, it is null, as before, and so is an infinity ([quiet]).
-            if (checking || quiet) return rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
-            // In one that reads, it fails where a number is rounded, read once with the precision's number ([countWhole]), as Neo4j
-            // 2026.11.0 fails `round(1.5, n.flag)` (22N38, "Invalid argument to the function round()"), where the SQL gave null
-            // (liberation-data/drivine-cypher-spec#1004, measured).
-            return shared(comparable(json(precision))) { (p) ->
-                val other = "CASE WHEN $rounds THEN ${failureOf(PRECISION_OF_KIND, "${entityNoun(p)} || ${literal(", as in Neo4j.")}", p)} END"
-                rounding(countWhole(p, PRECISION_OUT_OF_RANGE, rounds, other, stored))
+            // The value is bound once, where it is long, before the precision's reads test it ([countWhole]'s reached, and its
+            // failure of another kind): written out in each, a round() nested in another's value doubled the statement at each
+            // level on Postgres, and tripled it on SQLite (#1004).
+            return shared(comparable(json(value))) { (v) ->
+                val rounds = "${typeOf(v)} = 'number'"
+                fun rounding(placed: String) = shared(v, placed) { (x, t) ->
+                    val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
+                    // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
+                    "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
+                }
+                // In a statement that writes, a precision of another kind fails by the statement's test of it first (#607); within a
+                // predicate of one that only reads, it is null, as before, and so is an infinity ([quiet]).
+                if (checking || quiet) return@shared rounding(countWhole(comparable(json(precision)), PRECISION_OUT_OF_RANGE, rounds, stored = stored))
+                // In one that reads, it fails where a number is rounded, read once with the precision's number ([countWhole]), as Neo4j
+                // 2026.11.0 fails `round(1.5, n.flag)` (22N38, "Invalid argument to the function round()"), where the SQL gave null
+                // (liberation-data/drivine-cypher-spec#1004, measured).
+                shared(comparable(json(precision))) { (p) ->
+                    val other = "CASE WHEN $rounds THEN ${failureOf(PRECISION_OF_KIND, "${entityNoun(p)} || ${literal(", as in Neo4j.")}", p)} END"
+                    rounding(countWhole(p, PRECISION_OUT_OF_RANGE, rounds, other, stored))
+                }
             }
         }
 
