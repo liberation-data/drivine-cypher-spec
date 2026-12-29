@@ -20,11 +20,12 @@ import kotlin.test.assertTrue
  * finds the shapes left.
  *
  * The sweep writes each shape, its length at each level and whether it grows faster than linearly to
- * build/reports/nesting-size.tsv. Its strict twin holds each read's shape to it, a RETURN's and a WHERE's, since a function's
- * arguments are bound once at its call (#1013's first phase). A write's, a SET's and a CREATE's, whose tests of kinds are
- * gathered, are only reported until the second phase binds those; and on Oracle a text function's arguments after its text,
- * its counts and `replace()`'s and `split()`'s other texts (`left(n.s, size(…))`, `replace(n.s, trim(…), n.b)`), which
- * Oracle doesn't bind at the call, as its texts bind a property beside a long value themselves (#370), until the third.
+ * build/reports/nesting-size.tsv. Its strict twin holds each shape to it: a read's, a RETURN's and a WHERE's, since a function's
+ * arguments are bound once at its call (#1013's first phase), and a write's, a SET's and a CREATE's, since each value a test of
+ * a kind gathered there reads is bound by a query of its own, which the value made of it reads by name (its second phase). On
+ * Oracle a text function's arguments after its text, its counts and `replace()`'s and `split()`'s other texts
+ * (`left(n.s, size(…))`, `replace(n.s, trim(…), n.b)`), which Oracle binds neither at the call nor in a write's tests, as its
+ * texts bind a property beside a long value themselves (#370), are only reported until the third.
  */
 class NestingSizeTest {
 
@@ -136,7 +137,12 @@ class NestingSizeTest {
         val growth get() = increments.let { if (cut || it.size < 4 || it[0] <= 0) Double.NaN else it.last().toDouble() / it[0] }
         /** Cut off past [CUTOFF]: no store's statement reaches that by growing linearly. */
         val cut get() = Int.MAX_VALUE in lengths
-        val superLinear get() = refused == null && lengths.size == DEPTH && (cut || increments.let { it.last() > 3 * it[0] / 2 + SLACK })
+        /**
+         * Whether the last level adds more than half again what the second did, and more than the one before it: a shape whose
+         * second level is the first to read one below it by name, and whose levels above each add as much as that one, as
+         * `isNaN(toInteger(…))` in a write, whose first is read from data and whose test binds nothing, grows linearly.
+         */
+        val superLinear get() = refused == null && lengths.size == DEPTH && (cut || increments.let { it.last() > 3 * it[0] / 2 + SLACK && it.last() > it[it.size - 2] + SLACK })
     }
 
     private fun measure(): List<Measured> = shapes().map { (shape, compiler) ->
@@ -187,14 +193,14 @@ class NestingSizeTest {
         assertTrue(measured.count { it.refused == null } > measured.size / 2, "most shapes compile")
     }
 
-    /** Whether the strict twin holds [shape] to the sweep: a read's, but for Oracle's text functions' arguments after the first (see the class). */
-    private fun held(shape: Shape): Boolean =
-        shape.context in setOf("RETURN", "WHERE") && !(shape.store == "Oracle" && text.any { it.id == shape.function } && shape.place > 0)
+    /** Whether the strict twin holds [shape] to the sweep: each, but for Oracle's text functions' arguments after the first (see the class). */
+    private fun held(shape: Shape): Boolean = !(shape.store == "Oracle" && text.any { it.id == shape.function } && shape.place > 0)
 
     @Test
-    fun `each read's shape grows about as much at each level as at the one before it`() {
+    fun `each shape grows about as much at each level as at the one before it`() {
         val measured = measure().filter { held(it.shape) }
-        assertTrue(measured.size > 1000, "the reads are swept: ${measured.size}")
+        assertTrue(measured.count { it.shape.context in setOf("RETURN", "WHERE") } > 1000, "the reads are swept: ${measured.size}")
+        assertTrue(measured.count { it.shape.context in setOf("SET", "CREATE") } > 1000, "the writes are swept: ${measured.size}")
         val superLinear = measured.filter { it.superLinear }
         assertTrue(superLinear.isEmpty(), superLinear.joinToString("\n") { m ->
             "${m.shape.store} ${m.shape.context} ${m.shape.function}#${m.shape.place} via ${m.shape.connector}: ${m.lengths}"

@@ -10684,6 +10684,81 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:P) FOREACH (s IN ['c'] | SET n.w5 = replace(replace(replace(n.name, 'a', 'b'), 'b', n.name), s, 'z')) RETURN n.w5 AS r"
         rows: ["abzabzz"]
+      - note: "Levels joined by toString(), size(), an item of a list, a CASE or coalesce(), each testing a kind, in a statement that writes: each level reads the one below it by name in its test, so the statement grows as the nesting does (#1013). Each gives what Neo4j gives: a value of another kind at any level fails before anything is written, a null at a level is null beside a value of another kind above it, and a CASE's branch not taken or a coalesce()'s argument not reached fails nothing; so in a SET, a MERGE's ON MATCH SET, a CREATE's properties, a SET += and a FOREACH."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.c1 = replace(n.name, 'a', toString(size(replace(n.name, 'b', toString(size(replace(n.name, 'c', n.name))))))) RETURN n.c1 AS r"
+        rows: ["3bc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = replace(n.name, 'a', toString(size(replace(n.name, 'b', toString(size(replace(n.name, 'c', n.num))))))) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = replace(n.name, n.num, toString(size(replace(n.name, 'b', toString(size(replace(n.name, 'c', n.name))))))) RETURN n.f AS r"
+        error: true
+      - note: "On Oracle a value of another kind beside a long argument that is null on the row fails, where Neo4j gives null, as above (#1014)."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P) SET n.c6 = replace(n.name, n.num, toString(size(replace(n.missing, 'b', toString(size(n.name)))))) RETURN n.c6 AS r"
+        rows: [null]
+      - only: [oracle]
+        cypher: "MATCH (n:P) SET n.c6 = replace(n.name, n.num, toString(size(replace(n.missing, 'b', toString(size(n.name)))))) RETURN n.c6 AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.c2 = round([round([round(n.flt, n.num)][0], n.num)][0], n.num) RETURN n.c2 AS r"
+        rows: [1.5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = round([round([round(n.flt, n.flag)][0], n.num)][0], n.num) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = round([round([round(n.flt, n.num)][0], n.flag)][0], n.num) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.c7 = round([round([round(n.flt, n.missing)][0], n.num)][0], n.flag) RETURN n.c7 AS r"
+        rows: [null]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.c3 = round(CASE WHEN n.name = 'none' THEN round(CASE WHEN n.flag THEN round(n.flt, n.flag) END, n.num) ELSE round(CASE WHEN n.flag THEN round(n.flt, n.num) END, n.num) END, n.num) RETURN n.c3 AS r"
+        rows: [1.5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = round(CASE WHEN n.flag THEN round(CASE WHEN n.flag THEN round(n.flt, n.flag) END, n.num) END, n.num) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.c8 = round(coalesce(round(coalesce(round(n.flt, n.num), round(n.flt, n.flag)), n.num), n.flag), n.num) RETURN n.c8 AS r"
+        rows: [1.5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = round(coalesce(round(coalesce(round(n.missing, n.num), round(n.flt, n.flag)), n.num), n.flag), n.num) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n.f = trim(coalesce(toUpper(coalesce(trim(n.missing), n.num)), n.name)) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) MERGE (m:CyWrite:Q3 {k: 1}) ON CREATE SET m.c = 'new' RETURN m.c AS r"
+        rows: ["new"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) MERGE (m:CyWrite:Q3 {k: 1}) ON MATCH SET m.c = replace(n.name, 'a', toString(size([replace(n.name, n.num, 'x')][0]))) RETURN m.c AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) MERGE (m:CyWrite:Q3 {k: 1}) ON MATCH SET m.c = replace(n.name, 'a', toString(size([replace(n.name, 'b', 'xy')][0]))) RETURN m.c AS r"
+        rows: ["4bc"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n += {f: round([round(n.flt, n.num)][0], n.flag)} RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) SET n += {c4: toString(size(replace(n.name, 'b', toString(size(n.name)))))} RETURN n.c4 AS r"
+        rows: ["3"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) CREATE (m:CyWrite:Q4 {v: round(CASE WHEN n.flag THEN round([round(n.flt, n.num)][0], n.num) END, n.num)}) RETURN m.v AS r"
+        rows: [1.5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) CREATE (m:CyWrite:Q5 {v: round(CASE WHEN n.flag THEN round([round(n.flt, n.flag)][0], n.num) END, n.num)}) RETURN m.v AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) FOREACH (s IN [1] | SET n.c5 = round(coalesce(round([round(n.flt, s)][0], n.num), n.flag), n.num)) RETURN n.c5 AS r"
+        rows: [1.5]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P) FOREACH (s IN [1] | SET n.f = round(coalesce(round([round(n.flt, s)][0], n.flag), n.num), n.num)) RETURN n.f AS r"
+        error: true
+      - note: "Nothing a failing statement wrote is there, and nothing a CREATE that failed made."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) OPTIONAL MATCH (q:Q5) WITH n, count(q) AS q RETURN [n.c1, n.c2, n.c3, n.c4, n.c5, n.c7, n.c8, n.f, q] AS r"
+        rows: [["3bc", 1.5, 1.5, "3", 1.5, null, 1.5, null, 0]]
 
   # text-functions/gen.py's cases, from here: generated, see text-functions/gen.py.
   - name: "Each text function's argument of each kind, finite"

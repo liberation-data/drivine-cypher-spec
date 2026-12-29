@@ -4126,8 +4126,8 @@ class OracleCypherCompiler(
      * round of 0 by them, as Postgres and SQLite read them for an infinity: a null one gives null, and a precision out of
      * range fails.
      */
-    override fun infinitiesKept(value: Value, json: () -> String, round: (Value) -> Value.Json): Value.Json =
-        keptUnrounded(json(), round) { x -> "${kind(x)} = 'double' AND (JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE OR JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS NAN)" }
+    override fun infinitiesKept(value: Value, json: () -> String, once: Boolean, round: (Value) -> Value.Json): Value.Json =
+        keptUnrounded(json(), round, once) { x -> "${kind(x)} = 'double' AND (JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS INFINITE OR JSON_VALUE($x, '\$' RETURNING BINARY_DOUBLE) IS NAN)" }
 
     /**
      * The vector as `TO_VECTOR` reads it, its JSON text, as a CLOB: `JSON_SERIALIZE` gives a `VARCHAR2(4000)` by default,
