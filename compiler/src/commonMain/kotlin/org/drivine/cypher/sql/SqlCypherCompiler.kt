@@ -13111,8 +13111,8 @@ abstract class SqlCypherCompiler(
          * only where the function is reached, and only where Neo4j works it out. Not of `coalesce()`, which reads an argument only
          * where those before it are null, nor of an aggregate, nor within one ([bindsHere]). Not where tests of kinds are gathered
          * ([kindErrors]): a statement that writes binds its tests' values as [besideGathered] does. Not of a temporal value a store
-         * binds in two steps ([TemporalSql.stepped]), nor one with its tag's or its keys' SQL beside it, nor where SQL is only probed.
-         * On Oracle, not of a function of texts' argument beside others ([bindsBesideTexts]).
+         * binds in two steps ([TemporalSql.stepped]), nor one with its tag's or its keys' SQL beside it, nor one that calls `rand()` or
+         * `randomUUID()` ([isAnew]), nor where SQL is only probed. On Oracle, not of a function of texts' argument beside others ([bindsBesideTexts]).
          */
         private fun boundOnce(function: Expression.Function, arguments: List<Value>, made: (List<Value>) -> Value): Value {
             val name = function.name.lowercase()

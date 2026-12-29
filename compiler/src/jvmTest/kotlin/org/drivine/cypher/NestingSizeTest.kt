@@ -22,8 +22,9 @@ import kotlin.test.assertTrue
  * The sweep writes each shape, its length at each level and whether it grows faster than linearly to
  * build/reports/nesting-size.tsv. Its strict twin holds each read's shape to it, a RETURN's and a WHERE's, since a function's
  * arguments are bound once at its call (#1013's first phase). A write's, a SET's and a CREATE's, whose tests of kinds are
- * gathered, are only reported until the second phase binds those; and Oracle's counts of a text function, `left(n.s,
- * size(…))`, which Oracle binds beside no text (#370), until the third.
+ * gathered, are only reported until the second phase binds those; and on Oracle a text function's arguments after its text,
+ * its counts and `replace()`'s and `split()`'s other texts (`left(n.s, size(…))`, `replace(n.s, trim(…), n.b)`), which
+ * Oracle doesn't bind at the call, as its texts bind a property beside a long value themselves (#370), until the third.
  */
 class NestingSizeTest {
 
@@ -186,7 +187,7 @@ class NestingSizeTest {
         assertTrue(measured.count { it.refused == null } > measured.size / 2, "most shapes compile")
     }
 
-    /** Whether the strict twin holds [shape] to the sweep: a read's, but for Oracle's counts of a text function (see the class). */
+    /** Whether the strict twin holds [shape] to the sweep: a read's, but for Oracle's text functions' arguments after the first (see the class). */
     private fun held(shape: Shape): Boolean =
         shape.context in setOf("RETURN", "WHERE") && !(shape.store == "Oracle" && text.any { it.id == shape.function } && shape.place > 0)
 
