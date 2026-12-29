@@ -10473,6 +10473,10 @@ cases:
         only: [neo4j, sql]
         cypher: "MATCH (n:P) RETURN round(1.5, n.flag) AS r"
         error: true
+      - note: "round() of a value of another kind beside a precision that is null as the row reads it is null, a long precision too, on Oracle as on the other stores, as round() binds its precision once at its call (#1013)."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P) RETURN round(n.name, toInteger(toFloat(toInteger(toFloat(toInteger(n.missing)))))) AS r"
+        rows: [null]
       - note: "An infinity fails as past the range, as Neo4j fails a stored one (22003, \"The numeric value Infinity is outside the required range\")."
         only: [sql]
         cypher: "MATCH (n:P) RETURN left('abc', [n, 1.0/0.0][1]) AS r"
