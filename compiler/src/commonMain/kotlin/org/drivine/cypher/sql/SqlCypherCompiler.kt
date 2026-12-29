@@ -13775,9 +13775,12 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Of each function of texts [besideGathered] made in a statement that writes, by its SQL: the query that binds its value, as
-         * `v1`, and whether a test of a kind it reads holds, as `bad`; and the tests gathered that `bad` holds where one does,
-         * which a function of it takes in: its own, `(SELECT bad …) = 1`, or where it tests nothing itself, those of its arguments.
+         * Of each value bound by a query of its own in a statement that writes, by its SQL: the query that binds it, as `v1`, and
+         * whether a test of a kind it or a value it is made of reads holds, as `bad`; and the tests gathered that `bad` holds where
+         * one does, which a value made of it takes in: its own, `(SELECT bad …) = 1`, or where it tests nothing itself, those of
+         * its parts. A function of texts makes its own ([besideGathered]), as #1004 did, and any other value its own of its parts
+         * ([chainedIn]), a `CASE` of its results ([caseChained]); each takes in the others', so a nesting is bound level by level
+         * whatever joins its levels (#1013).
          */
         private val gatheredChains = mutableMapOf<String, Pair<String, List<String>>>()
 
