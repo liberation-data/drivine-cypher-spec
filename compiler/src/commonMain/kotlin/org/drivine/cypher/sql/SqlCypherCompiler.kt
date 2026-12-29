@@ -1315,6 +1315,13 @@ abstract class SqlCypherCompiler(
     protected abstract fun text(json: String, taken: TextTaken?): String
 
     /**
+     * A result of a `CASE` a statement that writes reads by a query of its own (`caseChained`), [result], bound by [query], whose
+     * [tests] it takes out; the branch's [others], its tests of kinds beside them, and [reached], the SQL truth value that the
+     * branch is taken.
+     */
+    private class CaseBranch(val result: Value.Json, val query: String, val tests: List<String>, val others: List<String>, val reached: String)
+
+    /**
      * What a function of texts takes at an argument whose kind only the row tells, which fails a row where it reads a value of
      * another kind there, neither null nor a text, nor a list where [lists], as Neo4j 2026.11.0 fails it (22N38, "Invalid
      * argument to the function trim()"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#1004, measured):
@@ -8837,8 +8844,11 @@ abstract class SqlCypherCompiler(
             if (tests.isEmpty()) return
             val gathering = kindErrors ?: return
             if (reached == ALWAYS_REACHED) gathering += tests
-            else gathering += "CASE WHEN $reached THEN CASE WHEN ${anyOf(tests)} THEN 1 ELSE 0 END ELSE 0 END = 1"
+            else gathering += reachedTest(reached, tests)
         }
+
+        /** [tests] read only where [reached] holds, as one test: see [reachedWhere]. */
+        private fun reachedTest(reached: String, tests: List<String>) = "CASE WHEN $reached THEN CASE WHEN ${anyOf(tests)} THEN 1 ELSE 0 END ELSE 0 END = 1"
 
         /**
          * [body], a part of an expression read only where the SQL truth value [reached] holds ([reachedWhere]); [reached] is
@@ -13108,7 +13118,9 @@ abstract class SqlCypherCompiler(
                 val reached = results.indices.map { i -> if (i < conditions.size) "${before(i)} AND ${truly(conditions[i])}" else before(conditions.size) }
                 // A result bound by a query of its own ([gatheredChains]) is read in this one's, where it is reached ([caseChained]).
                 val chained = if (holding || !inline) emptyList() else results.indices.mapNotNull { i ->
-                    branchChained(results[i].second, sql, resultsKept[i].second!!)?.let { Triple(results[i].second as Value.Json, it, reached[i]) }
+                    val tests = resultsKept[i].second!!
+                    // The branch's other tests are read with its query's, so they are taken out with them.
+                    branchChained(results[i].second, sql, tests)?.let { chain -> CaseBranch(results[i].second as Value.Json, chain.first, chain.second, tests.toList(), reached[i]).also { tests.clear() } }
                 }
                 resultsKept.forEachIndexed { i, (_, tests) -> reachedWhere(reached[i], tests!!) }
                 caseChained(sql, chained)
@@ -13931,32 +13943,35 @@ abstract class SqlCypherCompiler(
         /**
          * The query of [case], a `CASE`'s SQL in a statement that writes, that binds it as `v1` and as `bad` whether a test of a kind
          * of a result in [branches] holds, read only where that result is reached ([gatheredChains], [chainedIn]): each of
-         * [branches] is a result, the query that binds it ([branchChained]), and the SQL truth value that it is reached. Each such
+         * [branches] is a result, the query that binds it ([branchChained]) and the SQL truth value that it is reached. Each such
          * query is read in a scalar subquery within a `CASE` of its branch's truth value, which SQL works out only where it holds, as
          * Neo4j works out a result only where its branch is taken: a failure of the result's own, or one of its tests, is worked
          * out only there. It gives the result, or where a test holds a map that holds [FAILED_KEY] alone, a key no map a statement
          * makes or is given holds ([escapedKey]); so each query is read once, and a nesting of `CASE`s grows as it nests, not with
-         * its square (#1013). Its test, `(SELECT bad …) = 1`, stands for those of each branch's query, which it takes out.
+         * its square (#1013). The tests it stands for are each branch's, its query's and its others', read where the branch is
+         * reached ([reachedTest]), as they were: a value made of the `CASE` takes them out and reads this query, and a `CASE` nothing
+         * is made of reads them alone, not each result again beside its test.
          */
-        private fun caseChained(case: String, branches: List<Triple<Value.Json, Pair<String, List<String>>, String>>) {
+        private fun caseChained(case: String, branches: List<CaseBranch>) {
             val gathering = kindErrors ?: return
             if (branches.isEmpty()) return
             val results = alias("tk")
             // Written as it is, not as a user's map is, whose key would be held with another `$` before it.
             val failed = literalJson(ObjectNode().apply { set<JsonNode>(FAILED_KEY, LongNode(1)) })
-            val columns = branches.mapIndexed { at, (_, chain, reached) ->
+            val columns = branches.mapIndexed { at, branch ->
                 val bound = alias("tq")
-                "CASE WHEN $reached THEN (SELECT CASE WHEN $bound.bad = 1 THEN $failed ELSE $bound.v1 END FROM (${chain.first}) $bound) END AS r${at + 1}"
+                val failing = anyOf(listOf("$bound.bad = 1") + branch.others)
+                "CASE WHEN ${branch.reached} THEN (SELECT CASE WHEN $failing THEN $failed ELSE $bound.v1 END FROM (${branch.query}) $bound) END AS r${at + 1}"
             }
             fun failing(at: Int) = "${propertyOf("$results.r${at + 1}", FAILED_KEY)} IS NOT NULL"
-            val read = branches.foldIndexed(case) { at, written, (result, _, _) ->
-                written.replace(result.sql, "CASE WHEN ${failing(at)} THEN NULL ELSE $results.r${at + 1} END")
+            val read = branches.foldIndexed(case) { at, written, branch ->
+                written.replace(branch.result.sql, "CASE WHEN ${failing(at)} THEN NULL ELSE $results.r${at + 1} END")
             }
             val bad = "CASE WHEN ${anyOf(branches.indices.map(::failing))} THEN 1 ELSE 0 END"
             val from = " FROM (${boundSelect(columns.joinToString(", "))}) $results"
-            val test = "(SELECT $bad$from) = 1"
-            gathering += test
-            gatheredChains[case] = boundSelect("$read AS v1, $bad AS bad$from") to listOf(test)
+            val tests = branches.map { reachedTest(it.reached, it.tests + it.others) }
+            gathering += tests
+            gatheredChains[case] = boundSelect("$read AS v1, $bad AS bad$from") to tests
         }
 
         /** What [function], a function of texts ([TEXT_TAKEN]), takes, as its failures name it: "a text", "texts" or "a text or a list". */
