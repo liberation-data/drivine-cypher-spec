@@ -13,7 +13,9 @@ import kotlin.test.assertTrue
  * a branch the row doesn't take, and an argument of `coalesce()` after one that isn't null, is never worked out, in the test as
  * in the value written. Each branch here is a `round()` by a precision read from the row of a value that fails as the row reads
  * it, `toUpper()` of an item that is a node (#932), nested so that each level's test reads the one below it by name: the one the
- * row reaches fails, before anything is written, and the one it doesn't never does, on SQLite, where it runs.
+ * row reaches fails, before anything is written, and the one it doesn't never does, on SQLite, where it runs. Beneath a side of
+ * `AND` or `OR`, and in a list comprehension's body, which Neo4j works out for no row the other side decides and no item, no part
+ * is bound so: a test read for every row would work it out there.
  */
 class WriteChainLazyTest {
 
@@ -43,6 +45,24 @@ class WriteChainLazyTest {
         assertEquals("[3.0] [3.0]", given("{t: 'abc', k: 1}", coalesce))
         // Reached where the one before it is null, it fails, as Neo4j fails it, and writes nothing.
         given("{k: 1}", coalesce).let { assertTrue(it.startsWith("fails: ") && "toUpper() takes a text, not a node" in it && it.endsWith(" [null]"), it) }
+    }
+
+    @Test
+    fun `a side of AND or OR the other decides, and a list comprehension's body over no item, never fail`() {
+        // Each value fails of its own where it is worked out; Neo4j 2026.11.0 works out none of these, so nothing fails.
+        val props = "{c: true, s: 'abc', k: 1, l: [1, 2]}"
+        listOf(
+            "NOT n.c AND size(toString(${nested(node)})) > 0" to "[false]",
+            "size(toString(${nested(node)})) > 0 AND NOT n.c" to "[false]",
+            "n.c OR size(toString(${nested(node)})) > 0" to "[true]",
+            "size([x IN n.l[2..] | CASE WHEN n.c THEN ${nested(node)} END])" to "[0]",
+            "size([x IN n.l WHERE x > 5 | coalesce(n.t, ${nested(node)})])" to "[0]",
+            "size([x IN n.l[2..] WHERE ${nested(node)} > 0])" to "[0]",
+        ).forEach { (value, rows) -> assertEquals("$rows $rows", given(props, "MATCH (n:T) SET n.r = $value RETURN n.r AS r"), value) }
+        // Worked out, it fails, and writes nothing.
+        listOf("n.c AND size(toString(${nested(node)})) > 0", "size([x IN n.l | CASE WHEN n.c THEN ${nested(node)} END])").forEach { value ->
+            given(props, "MATCH (n:T) SET n.r = $value RETURN n.r AS r").let { assertTrue(it.startsWith("fails: ") && "toUpper() takes a text, not a node" in it && it.endsWith(" [null]"), it) }
+        }
     }
 
     @Test

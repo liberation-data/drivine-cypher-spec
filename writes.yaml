@@ -10767,6 +10767,50 @@ cases:
         cypher: "MATCH (n:P) OPTIONAL MATCH (q:Q5) WITH n, count(q) AS q RETURN [n.c1, n.c2, n.c3, n.c4, n.c5, n.c7, n.c8, n.f, q] AS r"
         rows: [["3bc", 1.5, 1.5, "3", 1.5, null, 1.5, null, 0]]
 
+  - name: "A value that fails of its own, nested in a statement that writes, beneath AND, OR or a list comprehension's body"
+    description: "toUpper() of a node fails as the row reads it (#932). Nested so that each level of round() reads the one below it by name in its test of its precision (#1013), it fails nothing beneath a side of AND or OR that the other side decides, whichever is written first, nor in a list comprehension's projection or condition over no item, as Neo4j 2026.11.0 works it out for none of those, and SQLite writes what Neo4j writes; where it is worked out, it fails and writes nothing. Postgres and Oracle read the test of round()'s precision, which reads its value, for every row there, so the value fails the statement, where Neo4j gives a value: on Postgres beneath AND, OR and a list comprehension's body, on Oracle beneath AND and OR, as before #1013, a known difference."
+    steps:
+      - cypher: "CREATE (:CyWrite:P2 {name: 'abc', num: 1, flag: true, list: [1, 2]})"
+      - only: [neo4j, sqlite]
+        cypher: "MATCH (n:P2) SET n.g1 = NOT n.flag AND size(toString(round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))) > 0 RETURN n.g1 AS r"
+        rows: [false]
+      - only: [postgres, oracle]
+        cypher: "MATCH (n:P2) SET n.g1 = NOT n.flag AND size(toString(round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))) > 0 RETURN n.g1 AS r"
+        error: true
+      - only: [neo4j, sqlite]
+        cypher: "MATCH (n:P2) SET n.g2 = n.flag OR size(toString(round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))) > 0 RETURN n.g2 AS r"
+        rows: [true]
+      - only: [postgres, oracle]
+        cypher: "MATCH (n:P2) SET n.g2 = n.flag OR size(toString(round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))) > 0 RETURN n.g2 AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P2) SET n.g3 = size([x IN n.list[2..] | CASE WHEN n.flag THEN round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num) END]) RETURN n.g3 AS r"
+        rows: [0]
+      - only: [postgres]
+        cypher: "MATCH (n:P2) SET n.g3 = size([x IN n.list[2..] | CASE WHEN n.flag THEN round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num) END]) RETURN n.g3 AS r"
+        error: true
+      - only: [neo4j, oracle, sqlite]
+        cypher: "MATCH (n:P2) SET n.g4 = size([x IN n.list WHERE x > 5 | coalesce(n.missing, round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))]) RETURN n.g4 AS r"
+        rows: [0]
+      - only: [postgres]
+        cypher: "MATCH (n:P2) SET n.g4 = size([x IN n.list WHERE x > 5 | coalesce(n.missing, round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))]) RETURN n.g4 AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P2) SET n.f = n.flag AND size(toString(round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num))) > 0 RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P2) SET n.f = size([x IN n.list | CASE WHEN n.flag THEN round(toFloat(size(toString(round(toFloat(size(toString(round(toFloat(size(toUpper([n, 'x'][0]))), n.num)))), n.num)))), n.num) END]) RETURN n.f AS r"
+        error: true
+      - only: [neo4j, sqlite]
+        cypher: "MATCH (n:P2) RETURN [n.g1, n.g2, n.g3, n.g4, n.f] AS r"
+        rows: [[false, true, 0, 0, null]]
+      - only: [oracle]
+        cypher: "MATCH (n:P2) RETURN [n.g1, n.g2, n.g3, n.g4, n.f] AS r"
+        rows: [[null, null, 0, 0, null]]
+      - only: [postgres]
+        cypher: "MATCH (n:P2) RETURN [n.g1, n.g2, n.g3, n.g4, n.f] AS r"
+        rows: [[null, null, null, null, null]]
+
   # text-functions/gen.py's cases, from here: generated, see text-functions/gen.py.
   - name: "Each text function's argument of each kind, finite"
     description: "Every text function, at each argument it takes, given a value of each kind as the row reads it: a text, an integer, a float, a truth value, a list of integers and one of texts, a missing value, a map a WITH binds, and an integer, a text, a truth value, NaN and a list Neo4j types as any value (an item of [n, x]), in a RETURN and in a WITH's WHERE (liberation-data/drivine-cypher-spec#1004). Generated by text-functions/gen.py from the answers Neo4j 2026.11.0 gave, text-functions/neo4j-answers.json, over the graph the first step writes. Where the SQL stores give another, the statement is a step for Neo4j and one for them, by a rule the first such step's note names: within a WHERE, a value of another kind or an infinity is null (#1004, #453); split() by a list read from a row is null (#1007)."

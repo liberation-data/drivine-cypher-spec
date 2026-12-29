@@ -4906,10 +4906,10 @@ abstract class SqlCypherCompiler(
                     )
                 ), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
             // In a statement that writes, where tests of kinds are gathered, those of its items' (#493): its condition's of each item,
-            // its projection's of each item the condition keeps.
+            // its projection's of each item the condition keeps. None bound by a query of its own ([unchained]).
             var projectionTests = emptyList<String>()
             var conditionTests = emptyList<String>()
-            fun <T> tested(body: () -> T, tests: (List<String>) -> Unit): T = if (kindErrors == null) body() else gathered(body).let { (value, gathered) -> tests(gathered); value }
+            fun <T> tested(body: () -> T, tests: (List<String>) -> Unit): T = if (kindErrors == null) body() else gathered { unchained(body) }.let { (value, gathered) -> tests(gathered); value }
             val projected = comprehension.projection?.let { tested({ member(it, inner, routed) }) { projectionTests = it } }
             // A node or a relationship it gives is its token ([carried]), so the list keeps its identity.
             val projection = projected?.let { carried(it).sql } ?: item(name)
@@ -8794,11 +8794,12 @@ abstract class SqlCypherCompiler(
 
         /**
          * [body], which reads items of a list in a query of its own, [from], and in a statement that writes, where tests of kinds
-         * are gathered, the test that any item is of a kind Neo4j fails the statement for, of the expression around it (#493).
+         * are gathered, the test that any item is of a kind Neo4j fails the statement for, of the expression around it (#493), with
+         * no value bound by a query of its own ([unchained]).
          */
         private fun <T> itemsTested(from: String, body: () -> T): T {
             if (kindErrors == null) return body()
-            val (value, tests) = gathered(body)
+            val (value, tests) = gathered { unchained(body) }
             if (tests.isNotEmpty()) kindErrors!! += "EXISTS (${predicateQuery("SELECT 1 $from WHERE ${anyOf(tests)}")})"
             return value
         }
@@ -8979,6 +8980,27 @@ abstract class SqlCypherCompiler(
 
         /** The values compiled of the parts of the expression being compiled, in the order compiled: see [chainedIn]. */
         private var partsCompiled: MutableList<Value>? = null
+
+        /** How deep the expression being compiled is in bodies whose parts [chainedIn] binds none of: see [unchained]. */
+        private var unchainedDepth = 0
+
+        /**
+         * [body] compiled with no value bound by a query of its own ([chainedIn]), as a part so bound is worked out wherever the
+         * test that reads it is, and a value of it that fails of its own, as `toUpper()` of a node does (#932), would fail a
+         * statement Neo4j runs (#1013): a side of an `AND` or an `OR`, which Neo4j 2026.11.0 works out for no row the other side
+         * decides, whichever is written first, where the tests gathered are read for every row; and a list comprehension's
+         * projection and condition, whose tests are read in a query of its items that a store may work out, where they read no
+         * item, before its first, so over none too (SQLite does), where Neo4j works the body out for no item. Its tests read each
+         * part where it is written, as before.
+         */
+        private fun <T> unchained(body: () -> T): T {
+            unchainedDepth++
+            try {
+                return body()
+            } finally {
+                unchainedDepth--
+            }
+        }
 
         /**
          * [value], compiled of [written], marked as holding a node or a relationship whose identity it doesn't carry
@@ -11852,8 +11874,10 @@ abstract class SqlCypherCompiler(
             if (binary.operator == Operator.AND || binary.operator == Operator.OR || binary.operator == Operator.XOR) {
                 folded(binary, scope)?.let { return it }
                 listOf(binary.left, binary.right).forEach { requireCondition(it, scope, binary.operator.name) }
-                val left = bool(expression(binary.left, scope), stored(binary.left, scope), binary.left)
-                val right = bool(expression(binary.right, scope), stored(binary.right, scope), binary.right)
+                // Neo4j works out neither side of an AND or an OR where the other decides it, whichever is written first ([unchained]).
+                fun side(side: Expression) = if (binary.operator == Operator.XOR) expression(side, scope) else unchained { expression(side, scope) }
+                val left = bool(side(binary.left), stored(binary.left, scope), binary.left)
+                val right = bool(side(binary.right), stored(binary.right, scope), binary.right)
                 return Value.Bool(
                     when (binary.operator) {
                         Operator.AND -> "($left AND $right)"
@@ -13875,12 +13899,13 @@ abstract class SqlCypherCompiler(
          * first, which is read only where those before it are null; a side of an operator, but `AND`'s, `OR`'s and `XOR`'s; an item
          * of a list or a map written, the subject or the index of an item or a slice, and the subject of a key. A `CASE`'s results
          * are bound by [caseChained]. None within an expression that aggregates, whose tests are of its rows read, nor one that
-         * calls `rand()` or `randomUUID()` ([isAnew]), nor where SQL is only probed or values are not bound here ([bindsHere]);
-         * none of a temporal value a store binds in two steps ([TemporalSql.stepped]); and on Oracle, of a function of texts'
-         * arguments, only its first, as its texts bind a property beside a long value themselves ([bindsBesideTexts], #370).
+         * calls `rand()` or `randomUUID()` ([isAnew]), nor within a side of `AND` or `OR` or a list comprehension's body
+         * ([unchained]), nor where SQL is only probed or values are not bound here ([bindsHere]); none of a temporal value a store
+         * binds in two steps ([TemporalSql.stepped]); and on Oracle, of a function of texts' arguments, only its first, as its
+         * texts bind a property beside a long value themselves ([bindsBesideTexts], #370).
          */
         private fun chainedIn(expression: Expression, value: Value, parts: List<Value>, gathering: MutableList<String>, mark: Int) {
-            if (!checking || probing || !bindsHere || value !is Value.Json || mark >= gathering.size || parts.isEmpty()) return
+            if (!checking || probing || !bindsHere || unchainedDepth > 0 || value !is Value.Json || mark >= gathering.size || parts.isEmpty()) return
             val bindable = when (expression) {
                 is Expression.Function -> {
                     val name = expression.name.lowercase()
