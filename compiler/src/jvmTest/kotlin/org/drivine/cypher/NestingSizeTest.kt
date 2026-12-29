@@ -4,7 +4,6 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqlCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import java.io.File
 import kotlin.test.assertEquals
@@ -20,8 +19,11 @@ import kotlin.test.assertTrue
  * to it. #1004 and #1010 bound it for round(), a write's gathered replace() and the numbers beside a tested one; this sweep
  * finds the shapes left.
  *
- * Until the shared bind-once lands, the sweep writes each shape, its length at each level and whether it grows faster than
- * linearly to build/reports/nesting-size.tsv, and passes; its strict twin, disabled, fails on them.
+ * The sweep writes each shape, its length at each level and whether it grows faster than linearly to
+ * build/reports/nesting-size.tsv. Its strict twin holds each read's shape to it, a RETURN's and a WHERE's, since a function's
+ * arguments are bound once at its call (#1013's first phase). A write's, a SET's and a CREATE's, whose tests of kinds are
+ * gathered, are only reported until the second phase binds those; and Oracle's counts of a text function, `left(n.s,
+ * size(…))`, which Oracle binds beside no text (#370), until the third.
  */
 class NestingSizeTest {
 
@@ -184,10 +186,15 @@ class NestingSizeTest {
         assertTrue(measured.count { it.refused == null } > measured.size / 2, "most shapes compile")
     }
 
-    @Disabled("#1013: turned on once the shared bind-once lands; until then the sweep above reports what it finds")
+    /** Whether the strict twin holds [shape] to the sweep: a read's, but for Oracle's counts of a text function (see the class). */
+    private fun held(shape: Shape): Boolean =
+        shape.context in setOf("RETURN", "WHERE") && !(shape.store == "Oracle" && text.any { it.id == shape.function } && shape.place > 0)
+
     @Test
-    fun `each shape grows about as much at each level as at the one before it`() {
-        val superLinear = measure().filter { it.superLinear }
+    fun `each read's shape grows about as much at each level as at the one before it`() {
+        val measured = measure().filter { held(it.shape) }
+        assertTrue(measured.size > 1000, "the reads are swept: ${measured.size}")
+        val superLinear = measured.filter { it.superLinear }
         assertTrue(superLinear.isEmpty(), superLinear.joinToString("\n") { m ->
             "${m.shape.store} ${m.shape.context} ${m.shape.function}#${m.shape.place} via ${m.shape.connector}: ${m.lengths}"
         })

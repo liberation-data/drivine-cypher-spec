@@ -13097,6 +13097,69 @@ abstract class SqlCypherCompiler(
         /** Whether [value] may be JSON's null: see [Value.Json.jsonNull]. */
         private fun mayBeJsonNull(value: Value) = (value as? Value.Json)?.jsonNull == true
 
+        /**
+         * [made] of [function]'s [arguments], each long one ([binds]) that it writes out more than once bound once, at the call, and
+         * read by name ([sharedBound]), as [besideBound] binds a text function's (#1013). A function whose reader reads a value
+         * more than once, to test its kind or whether it is null and then to read it, wrote it out again each time it wasn't bound
+         * by the reader itself: nested, each level multiplied the statement, where now each holds one copy of the level below.
+         * `toInteger()` of a value only the row tells the kind of read its argument six or seven times, so five deep a `RETURN` of it was
+         * 1.9M characters on Postgres; on Oracle, `round()` read its precision twice where it keeps the infinities.
+         *
+         * [made] is compiled once of the arguments as they are; only where it writes a long one twice or more is it compiled again
+         * over that one's name, its aliases and bindings numbered as the first took them. A function that reads each once, or binds
+         * one itself, is written as it was. Cypher works out a function's arguments before it, so a value bound here is worked out
+         * only where the function is reached, and only where Neo4j works it out. Not of `coalesce()`, which reads an argument only
+         * where those before it are null, nor of an aggregate, nor within one ([bindsHere]). Not where tests of kinds are gathered
+         * ([kindErrors]): a statement that writes binds its tests' values as [besideGathered] does. Not of a temporal value a store
+         * binds in two steps ([TemporalSql.stepped]), nor one with its tag's or its keys' SQL beside it, nor where SQL is only probed.
+         * On Oracle, not of a function of texts' argument beside others ([bindsBesideTexts]).
+         */
+        private fun boundOnce(function: Expression.Function, arguments: List<Value>, made: (List<Value>) -> Value): Value {
+            val name = function.name.lowercase()
+            if (kindErrors != null || probing || !bindsHere || name == "coalesce" || isAggregate(function) ||
+                !bindsBesideTexts && arguments.size > 1 && name in TEXT_TAKEN
+            ) return made(arguments)
+            // Not one that calls rand() or randomUUID(): bound in a query of no column of the row's, a store may work it out once for all rows.
+            val long = arguments.indices.filter { i ->
+                i < function.arguments.size && !contains(function.arguments[i], ::isAnew) && (arguments[i] as? Value.Json)?.let { boundAtCall(it) } == true
+            }
+            if (long.isEmpty()) return made(arguments)
+            val (wasCounter, wasShares, wasBindings) = Triple(counter, shares, sharedBindings)
+            val wasFunctions = functions.size
+            val value = made(arguments)
+            val json = (value as? Value.Json)?.takeIf { !withSqlBeside(it) } ?: return value
+            val bound = long.filter { occurrences(json.sql, (arguments[it] as Value.Json).sql) > 1 }
+            if (bound.isEmpty()) return value
+            // Compiled again over the names, as if the first had not been.
+            counter = wasCounter
+            shares = wasShares
+            sharedBindings = wasBindings
+            functions.subList(wasFunctions, functions.size).clear()
+            return json.copy(sql = sharedBound(*bound.map { comparable(arguments[it] as Value.Json) }.toTypedArray()) { names ->
+                val named = arguments.mapIndexed { i, argument -> bound.indexOf(i).takeIf { it >= 0 }?.let { (argument as Value.Json).copy(sql = names[it], ordered = false) } ?: argument }
+                (made(named) as? Value.Json)?.sql ?: throw IllegalStateException("${function.name}() of names made no JSON.")
+            })
+        }
+
+        /** Whether [boundOnce] may bind [value]: long ([binds]), and none of its SQL beside it, nor bound in two steps. */
+        private fun boundAtCall(value: Value.Json): Boolean =
+            !withSqlBeside(value) && value.rowKeys == null && !value.fromList && binds(comparable(value)) && temporalSql.stepped(comparable(value)) == null
+
+        /** Whether [value] carries SQL of its own beside [Value.Json.sql], which a name read in its place would leave unbound. */
+        private fun withSqlBeside(value: Value.Json): Boolean =
+            value.tagText != null || value.tagKey != null || value.inflight != null || value.inflightItems != null || value.keys != null
+
+        /** How many times [part] is written in [sql], none overlapping. */
+        private fun occurrences(sql: String, part: String): Int {
+            var count = 0
+            var at = sql.indexOf(part)
+            while (at >= 0) {
+                count++
+                at = sql.indexOf(part, at + part.length)
+            }
+            return count
+        }
+
         private fun function(function: Expression.Function, scope: Map<String, Value>): Value {
             // A collect() that is an item, or a member of one, reads its argument as [member] reads one (see [routes]).
             val routed = routes(function) && membersRouted()
@@ -13112,12 +13175,18 @@ abstract class SqlCypherCompiler(
                 countedComprehension = outerCounted
             }
             fun one(): Value = arguments.singleOrNull() ?: throw CompilerException("${function.name}() takes one argument.")
-            val distinct = if (function.distinct) "DISTINCT " else ""
             numberArguments(function, arguments)
             // The value a textGroupedFirst reads again, as the statement had it ([regrouped]).
             if (function.name == "#keyvalue") return regrouped((function.arguments.single() as Expression.Variable).name, Value.Json(keyOfText(json(one()).sql)))
             if (function.name.startsWith("#typed:")) return regrouped(function.name, json(one()))
             if (function.name == "#rownumber") return Value.Json(scalar(rowNumbering ?: throw CompilerException("#rownumber() is the compiler's own.")), integer = true)
+            return boundOnce(function, arguments) { functionOf(function, it, scope, reachedArguments) }
+        }
+
+        /** [function] of [arguments], each compiled already: see [function], which binds those it reads more than once ([boundOnce]). */
+        private fun functionOf(function: Expression.Function, arguments: List<Value>, scope: Map<String, Value>, reachedArguments: List<(String) -> Unit>): Value {
+            fun one(): Value = arguments.singleOrNull() ?: throw CompilerException("${function.name}() takes one argument.")
+            val distinct = if (function.distinct) "DISTINCT " else ""
             return when (val name = function.name.lowercase()) {
                 // A value's key text and the value again, which textGroupedFirst names: the statement can't, as no function's name
                 // begins with '#'.
