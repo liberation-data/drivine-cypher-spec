@@ -12,10 +12,12 @@ import kotlinx.datetime.number
 import org.drivine.cypher.host.HostArgs
 import org.drivine.cypher.host.HostResult
 import org.drivine.cypher.host.SqlType
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalSql
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
+import org.drivine.cypher.time.CommonTime
 
 /**
  * The bodies of SQLite's temporal host functions, `drivine_temporal`, `drivine_trunc` and `drivine_to_char` (see
@@ -30,8 +32,15 @@ internal object HostTemporal {
 
     private fun write(clock: LocalDateTime) = SqliteTimestamps.write(clock)
 
-    /** A text that is no temporal value, as `drivine_temporal` fails on one, naming it. */
-    private class NoTemporalValue(text: String, reason: String) : IllegalArgumentException("'$text' is no temporal value: $reason")
+    /**
+     * A text that is no temporal value, as `drivine_temporal` fails on one, naming it, with Neo4j's code for a temporal value's text
+     * it can't read, 22000>22N11 (liberation-data/drivine-cypher-spec#1019). The code is approximate: the function can't tell a text
+     * the statement read from one the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 where a field is past
+     * its range (a day past its month's end, an hour past 23), and gives the code of the more common, a text read, until a value
+     * made of fields fails such a field itself, before it reaches the function (liberation-data/drivine-cypher-spec#885).
+     */
+    private class NoTemporalValue(text: String, reason: String) :
+        IllegalArgumentException(FailCode.INVALID_VALUE("'$text' is no temporal value: $reason").text)
 
     /**
      * `drivine_temporal(operation, …)`: null where any argument after the operation is null (the operation unread, as
@@ -81,12 +90,13 @@ internal object HostTemporal {
             "utc" -> result.text(write(named(arg(1)) { utc(it, kind(arg(2))) }))
             "extract" -> result.long(extract(clock(1), arg(2)))
             "day_of_week" -> result.long(clock(1).date.dayOfWeek.isoDayNumber.toLong())
-            "add_months" -> clock(1).let { c -> result.text(write(LocalDateTime(JavaTime.plusMonths(c.date, whole(2)), c.time))) }
+            "add_months" -> clock(1).let { c -> result.text(write(pastJavaYear { LocalDateTime(JavaTime.plusMonths(c.date, whole(2)), c.time) })) }
             "add_time" -> {
                 // Each amount read as Java reads it, just before it is added: a failure is the first Java meets.
-                var moved = clock(1).let { c -> LocalDateTime(JavaTime.plusDays(c.date, whole(2)), c.time) }
-                moved = JavaTime.plus(moved, whole(3), 0)
-                result.text(write(JavaTime.plus(moved, 0, whole(4))))
+                val c = clock(1)
+                var moved = pastJavaYear { LocalDateTime(JavaTime.plusDays(c.date, whole(2)), c.time) }
+                moved = pastJavaYear { JavaTime.plus(moved, whole(3), 0) }
+                result.text(write(pastJavaYear { JavaTime.plus(moved, 0, whole(4)) }))
             }
             "months_between" -> result.long(JavaTime.monthsBetween(clock(1), clock(2)))
             "seconds_between" -> result.long(JavaTime.between(clock(1), clock(2)).first)
@@ -95,6 +105,16 @@ internal object HostTemporal {
             "duration" -> HostTemporalArithmetic.duration(args, count, result)
             else -> throw IllegalArgumentException("${SqliteFunctions.TEMPORAL} has no operation $operation.")
         }
+    }
+
+    /**
+     * [move]'s moment, or, where it passes java.time's year, ±999999999, the failure Neo4j gives temporal arithmetic past its own,
+     * with its code, 22003>22N28 (liberation-data/drivine-cypher-spec#1019).
+     */
+    private inline fun pastJavaYear(move: () -> LocalDateTime): LocalDateTime = try {
+        move()
+    } catch (e: CommonTime.TemporalException) {
+        throw IllegalArgumentException(FailCode.ARITHMETIC_OVERFLOW(e.message!!).text)
     }
 
     /** [read] of [text], a failure to parse naming [text], the whole text given, rather than what of it java.time was given. */

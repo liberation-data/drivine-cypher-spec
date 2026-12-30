@@ -809,9 +809,12 @@ whole text in its ORA-03302 detail on Oracle 23ai. The module's SQLite host func
 first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
 answers `e` and the text, which the pattern finds once the `e` is taken off. A host reads it with `FailCode.PATTERN`
 anywhere in the store's error and raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern
-and what a host raises. `drivine_temporal`'s failure to read a temporal value's text has no code yet: it can't tell a text
-the statement read (22000>22N11) from one the compiled SQL made of a map's fields (22007>22N11), nor has SQLite's
-`drivine_fail` of a full-text index's figures missing from its table. A failure raised inside a function the store keeps has no code yet: the
+and what a host raises. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
+`drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
+read: it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 where a
+field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
+value made of fields fails such a field itself, before it reaches the function (#885). A moment moved
+past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time` with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where

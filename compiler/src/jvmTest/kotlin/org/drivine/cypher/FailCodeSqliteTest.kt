@@ -23,7 +23,7 @@ class FailCodeSqliteTest {
         for ((statement, code) in reads + hosted + aggregates) expect(written(statement), code)
         for ((statement, code) in writes + hostedWrites) expect(statement, code)
         for ((statement, _) in gathered) expect(written(statement), FailCode.TYPE_MISMATCH)
-        for ((statement, _) in pending) expect(written(statement), null)
+        for ((statement, _) in approximate) expect(written(statement), FailCode.INVALID_VALUE)
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
 
@@ -53,7 +53,7 @@ class FailCodeSqliteTest {
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
-            for ((statement, _) in reads + hosted + gathered + pending) assertEquals("[]", store.run(written(statement, 999)), statement)
+            for ((statement, _) in reads + hosted + gathered + approximate) assertEquals("[]", store.run(written(statement, 999)), statement)
             for ((statement, _) in aggregates) assertEquals("[null]", store.run(written(statement, 999)), statement)
         }
     }
@@ -149,6 +149,14 @@ class FailCodeSqliteTest {
             "RETURN p.name =~ p.pat" to FailCode.INVALID_VALUE,
             "RETURN date('9999-12-31') + duration({days: p.n})" to FailCode.DRIVINE_NOT_HELD,
             "RETURN p.d + duration({years: 9000 * p.n})" to FailCode.DRIVINE_NOT_HELD,
+            // Past java.time's year, ±999999999, which Neo4j's arithmetic fails too.
+            "RETURN p.d + duration({days: 999999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN datetime('2020-01-01T00:00:00Z') + duration({days: 999999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN p.d + duration({years: 999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            // drivine_temporal's reading of a temporal value's text the statement read.
+            "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
+            "RETURN localdatetime(p.bad + 'T10:00')" to FailCode.INVALID_VALUE,
+            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.INVALID_VALUE,
         )
 
         /** Each statement of an aggregate, failed in a host function as [hosted] are: over no rows it gives one row, of null, as in Neo4j. */
@@ -175,15 +183,13 @@ class FailCodeSqliteTest {
         )
 
         /**
-         * Each statement SQLite fails in `drivine_temporal`, reading a temporal value's text, and the code Neo4j failed it with: the
-         * function fails with no code yet, as it can't tell a text the statement read (22000>22N11) from one the compiled SQL made of
-         * a map's fields (22007>22N11), pending (host.yaml's "The fail channel's code").
+         * Each statement SQLite fails in `drivine_temporal`, reading a text the compiled SQL made of a map's fields, and the code Neo4j
+         * failed it with: the function can't tell such a text from one the statement read, so it carries the code of a text read,
+         * 22000>22N11, approximate (host.yaml's "The fail channel's code") until a value made of fields fails such a field itself (#885).
          */
-        internal val pending = listOf(
+        internal val approximate = listOf(
             "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-            "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
-            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.INVALID_VALUE,
         )
 
         /** Each statement that writes, and the code Neo4j failed it with. */
