@@ -60,10 +60,12 @@ enum class FailCode(chain: String, val neo4j: String?) {
 
     /**
      * Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code [neo4j]'s
-     * `TypeError` but for two, which each carries ([Failure.neo4j]): a regular expression it can't read, `'a' =~ '['`
-     * ([REGEX_INVALID]), and a temporal value's text that names no day, or a time zone by no name a zone has
-     * ([TEMPORAL_TEXT_INVALID]). The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a
-     * date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`.
+     * `TypeError` but for two: a regular expression it can't read, `'a' =~ '['` ([REGEX_INVALID]), and a temporal value's text that
+     * names no day, or a time zone by no name a zone has ([TEMPORAL_TEXT_INVALID]). The compiler writes neither: on Postgres and
+     * Oracle the store's own error fails the first two, which host.yaml's `failures.native` maps with Neo4j's error code, and a
+     * zone read as it runs fails with [DRIVINE_NOT_HELD]. The compiler writes it for a temporal value Neo4j can't make or measure
+     * from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`,
+     * `date().hour`, `localtime().year`.
      */
     INVALID_VALUE("22000>22N11", "Neo.ClientError.Statement.TypeError"),
 

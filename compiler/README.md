@@ -809,7 +809,7 @@ the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22
 (P0001, ORA-20000) and SQLite's `drivine_fail`. A host reads it with `FailCode.PATTERN` anywhere in the store's error and
 raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern and what a host raises. A
 regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
-fails it (Postgres's 2201B and 22008, Oracle's ORA-1272x and ORA-01839): `failures.native` maps those to Neo4j's code. Oracle's
+fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code. Oracle's
 cast (ORA-01722) loses it with the message. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
