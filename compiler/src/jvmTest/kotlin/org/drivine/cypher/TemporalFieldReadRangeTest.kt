@@ -69,7 +69,7 @@ class TemporalFieldReadRangeTest {
         // Neo4j 2026.11.0 fails each with 22007>22N11, where Postgres and Oracle read an hour of 24 as midnight, a second of 60 as
         // the next minute or null, and failed a day of 32 with their own error (#885).
         SqliteStore().use { store ->
-            store.run("CREATE (:N {n: 1})")
+            store.run("CREATE (:N {n: 1, tz: '+01:00', z: datetime('2021-04-15T10:11:12+02:00'), l: localdatetime('2021-04-15T10:11:12')})")
             mapOf(
                 "localtime({hour: 23 + n.n})" to "localtime() takes an hour from 0 to 23, not 24",
                 "localtime({hour: -n.n})" to "localtime() takes an hour from 0 to 23, not -1",
@@ -92,6 +92,16 @@ class TemporalFieldReadRangeTest {
                 "date({year: 2100, month: 1 + n.n, day: 29})" to "A date's day is past the last of its month, as Neo4j fails it: 29",
                 "date({year: -101 + n.n, month: 2, day: 29})" to "A date's day is past the last of its month, as Neo4j fails it: 29",
                 "date({year: 1899 + n.n, ordinalDay: 366})" to "A date's ordinal day is past the last of its year, as Neo4j fails it: 366",
+                // Beside a zone written or read from the row, and a calendar's fields beside a time's, each field is tested so too.
+                "time({hour: 23 + n.n, timezone: n.tz})" to "time() takes an hour from 0 to 23, not 24",
+                "datetime({year: 2021, month: 4, day: 30 + n.n, hour: 10, timezone: n.tz})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "datetime({year: 2021, week: 53 + n.n, dayOfWeek: 1, hour: 10, timezone: '+01:00'})" to "datetime() takes a week from 1 to 53, not 54",
+                "localdatetime({year: 2021, week: 10, dayOfWeek: 1, hour: 23 + n.n})" to "localdatetime() takes an hour from 0 to 23, not 24",
+                "localdatetime({year: 2021, quarter: 1, dayOfQuarter: 1, hour: 10, minute: 59 + n.n})" to "localdatetime() takes a minute from 0 to 59, not 60",
+                // Laid over a moment, or cut from one, with or without a zone given.
+                "datetime({datetime: n.z, day: 30 + n.n, timezone: '+05:00'})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "localdatetime({datetime: n.l, day: 30 + n.n})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "datetime.truncate('month', n.z, {day: 30 + n.n, timezone: '+01:00'})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
             ).forEach { (made, named) ->
                 val failure = runCatching { store.rows("MATCH (n:N) RETURN $made") }.exceptionOrNull()
                 assertContains(failure?.message.orEmpty(), "${FailCode.TEMPORAL_FIELD_RANGE.code}|$named", message = made)
@@ -99,6 +109,19 @@ class TemporalFieldReadRangeTest {
             // A field given by a parameter fails so too.
             val given = runCatching { store.rows("RETURN localtime({hour: \$h})", mapOf("h" to 24)) }.exceptionOrNull()
             assertContains(given?.message.orEmpty(), "localtime() takes an hour from 0 to 23, not 24")
+            // A statement that writes such a value, by SET, CREATE or MERGE, fails with the code and writes nothing.
+            listOf(
+                "MATCH (n:N) SET n.w = date({year: 2021, month: 4, day: 30 + n.n})",
+                "MATCH (n:N) SET n.w = date.truncate('month', date(n.z), {day: 30 + n.n})",
+                "MATCH (n:N) CREATE (:W {t: localtime({hour: 23 + n.n})})",
+                "MATCH (n:N) CREATE (:W {t: datetime({year: 2021, ordinalDay: 365 + n.n})})",
+                "MATCH (n:N) MERGE (:W {t: date({year: 2021, month: 1 + n.n, day: 29})})",
+            ).forEach { cypher ->
+                val failure = runCatching { store.rows(cypher) }.exceptionOrNull()
+                assertContains(failure?.message.orEmpty(), "${FailCode.TEMPORAL_FIELD_RANGE.code}|", message = cypher)
+            }
+            assertEquals(listOf("null"), store.rows("MATCH (n:N) RETURN n.w"))
+            assertEquals(listOf("0"), store.rows("MATCH (w:W) RETURN count(w)"))
             // In range, and a day its month has, the value is as before: a week past a 52-week year's and a day of the quarter past
             // a short quarter's are carried into the next, as Neo4j carries them.
             mapOf(
