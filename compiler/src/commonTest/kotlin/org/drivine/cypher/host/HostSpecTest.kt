@@ -5,10 +5,12 @@ import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.number.oracleFile
 import org.drivine.cypher.number.target
 import org.drivine.cypher.sql.FailCode
+import org.drivine.cypher.sql.Failure
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -37,6 +39,10 @@ class HostSpecTest {
 
         /** A `failure` step's keys: the store, what raised the error, and its text as the store's driver gives it. */
         val FAILURE = setOf("store", "carrier", "text")
+
+        /** A `failures.native` entry's keys, beside its `note`, and those it may have too. */
+        val NATIVE = setOf("store", "error", "code")
+        val NATIVE_OPTIONAL = setOf("message", "neo4j")
 
         /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for `text REGEXP pattern`. */
         val FUNCTION = Regex("drivine_[a-z_]+|regexp")
@@ -92,14 +98,17 @@ class HostSpecTest {
         val stores = mapOf("postgres" to Regex("[0-9A-Z]{5}"), "oracle" to Regex("ORA-[0-9]{5}"), "sqlite" to Regex("SQLITE_[A-Z_]+"))
         for (native in failures["native"]!!) {
             val where = "native ${native["error"]}"
-            assertTrue(native.keys() - "note" in setOf(setOf("store", "error", "code"), setOf("store", "error", "code", "neo4j"), setOf("store", "error", "message", "code", "neo4j")), "$where: ${native.keys()}")
-            assertTrue(FailCode.entries.any { it.code == native["code"]!!.textValue() }, where)
+            val keys = native.keys() - "note"
+            assertTrue(keys.containsAll(NATIVE) && (keys - NATIVE).all { it in NATIVE_OPTIONAL }, "$where: ${native.keys()}")
+            val code = assertNotNull(FailCode.entries.singleOrNull { it.code == native["code"]!!.textValue() }, where)
             val store = native["store"]!!.textValue()!!
             for (error in native["error"]!!.textValue()!!.split(' ')) assertTrue(stores.getValue(store).matches(error), "$where: $error")
-            // An entry's own error code, where Neo4j gives the store's error another than its code's, is of Neo4j's form and not the code's.
+            // An entry's own error code, where Neo4j gives the store's error another than its code's, is one a failure of the code
+            // may carry (Failure's own check: of Neo4j's form, and none for Drivine's own), one of FailCode's named, and not the code's.
             native["neo4j"]?.let { own ->
-                assertTrue(Regex(FailCode.NEO4J).matches(own.textValue()!!), "$where: ${own.textValue()}")
-                assertTrue(FailCode.entries.single { it.code == native["code"]!!.textValue() }.neo4j != own.textValue(), "$where: the code's own needs no neo4j")
+                Failure(code, "", own.textValue())
+                assertTrue(own.textValue() in setOf(FailCode.REGEX_INVALID, FailCode.TEMPORAL_TEXT_INVALID, FailCode.TO_INTEGER_RANGE), "$where: ${own.textValue()}")
+                assertTrue(code.neo4j != own.textValue(), "$where: the code's own needs no neo4j")
             }
             // An entry's words are those of a store's error a step pins, which carries no code of its own.
             native["message"]?.let { words ->
