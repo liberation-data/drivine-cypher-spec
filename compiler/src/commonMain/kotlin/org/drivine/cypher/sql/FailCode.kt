@@ -58,10 +58,11 @@ enum class FailCode(chain: String, val neo4j: String?) {
     TEMPORAL_FIELD_NULL("22007>22N30", "Neo.ClientError.Statement.ArgumentError"),
 
     /**
-     * A temporal value Neo4j can't make or measure from what it is given, or a field of a date or a time that its kind has none
-     * of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`.
+     * Neo4j's invalid value, of any kind: a value it is given that it can't work with, as a regular expression it can't read fails
+     * with too. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a
+     * date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`.
      */
-    TEMPORAL_VALUE("22000>22N11", "Neo.ClientError.Statement.TypeError"),
+    INVALID_VALUE("22000>22N11", "Neo.ClientError.Statement.TypeError"),
 
     /**
      * A field read of a temporal value that has none of the name, of a duration, an epoch, a time zone or an offset among them:

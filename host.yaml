@@ -78,11 +78,11 @@ failures:
       neo4j: "Neo.ClientError.Statement.ArgumentError"
       meaning: "A temporal value made of a map whose fields are all null: `duration({days: null})`."
     - code: "22000>22N11"
-      name: "TEMPORAL_VALUE"
+      name: "INVALID_VALUE"
       gqlStatus: "22000"
       causes: ["22N11"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "A temporal value Neo4j can't make or measure from what it is given, or a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
+      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with, as a regular expression it can't read fails with too. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
     - code: "22G05>22N15"
       name: "TEMPORAL_FIELD_NAME"
       gqlStatus: "22G05"

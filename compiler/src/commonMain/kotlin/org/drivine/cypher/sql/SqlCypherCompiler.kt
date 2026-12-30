@@ -8313,7 +8313,7 @@ abstract class SqlCypherCompiler(
                 shared(map) { (m) ->
                     val named = "WHEN ${tagKind(m)} IS NOT NULL THEN ${failureOf(FailCode.TEMPORAL_FIELD_NAME(KEY_OF_KIND), kindNoun(m), m)} "
                     val another = if (!ofAnother) "" else
-                        "WHEN ${tagKind(m)} <> '${Temporal.DURATION.function}' THEN ${failureOf(FailCode.TEMPORAL_VALUE(KEY_OF_KIND), kindNoun(m), m)} "
+                        "WHEN ${tagKind(m)} <> '${Temporal.DURATION.function}' THEN ${failureOf(FailCode.INVALID_VALUE(KEY_OF_KIND), kindNoun(m), m)} "
                     val failing = "CASE $another${named}ELSE ${failureOf(FailCode.TYPE_MISMATCH(KEY_OF_KIND), kindNoun(m), m)} END"
                     "CASE WHEN ${test(m)} THEN ${failed(failing)} ELSE ${readOf(m)} END"
                 }
@@ -13203,7 +13203,7 @@ abstract class SqlCypherCompiler(
                     // the duration's text, before it is tagged, so each reading of the tag is of it, or around the store's function's.
                     val times = Temporals.TIMES
                     val timesFailed: ((String, Boolean) -> String)? = if (unit != "months" && unit != "days") null else {
-                        val message = FailCode.TEMPORAL_VALUE("${function.name}() counts no $unit between two times of day, as Neo4j counts none:")
+                        val message = FailCode.INVALID_VALUE("${function.name}() counts no $unit between two times of day, as Neo4j counts none:")
                         val known = listOf(from, to).map { it.temporal }
                         // Failed where the row reaches the call, not refused as the statement compiles, as Neo4j answers a statement that
                         // never reaches it (no row, a CASE not taken, an empty list); and where each side is a time of day at the row, so a side
