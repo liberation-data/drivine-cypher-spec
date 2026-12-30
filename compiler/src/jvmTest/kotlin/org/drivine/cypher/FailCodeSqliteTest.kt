@@ -133,6 +133,25 @@ class FailCodeSqliteTest {
             "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hours)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
+            // A field of a map of fields alone read past its range, and a day past its month's or its year's last, as Neo4j 2026.11.0
+            // failed each (#885): where Postgres and Oracle carried it into the next field, gave null or failed with their own error.
+            "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localtime({hour: -p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localtime({hour: 1, minute: 59 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN time({hour: 1, minute: 0, second: 59 + p.n, timezone: '+01:00'})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localdatetime({year: 2021, month: 4, day: 15, hour: -p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN datetime({year: 2021, month: 12 + p.n, day: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2020, month: 1, day: 31 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, month: 4, day: 30 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2020 + p.n, month: 2, day: 29})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localdatetime({year: 2021, month: 1 + p.n, day: 31, hour: 10})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, week: 53 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, week: 1, dayOfWeek: 7 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, ordinalDay: 365 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2020 + p.n, ordinalDay: 366})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, quarter: 4 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, quarter: 1, dayOfQuarter: 92 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({date: date('2021-04-15'), day: 30 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
         )
 
         /**
@@ -160,7 +179,6 @@ class FailCodeSqliteTest {
         internal val pending = listOf(
             "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
             "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
-            "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
             "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
         )
