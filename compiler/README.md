@@ -814,7 +814,8 @@ the store keeps no such function, carries it. A statement that writes gathers th
 (`KIND_ONLY_THE_ROW_TELLS`): that raise carries `22G03>22N01`, the code of the operators, conditions, indexes and keys
 among them, whichever test held, where Neo4j gives `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind
 `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, and a temporal value's field by no name it has
-`22G05>22N15`: a host takes that code as the failure's kind, not as Neo4j's exact code. `FailureSites` numbers the
+`22G05>22N15`: a host takes that code as the failure's kind, not as Neo4j's exact code, until each test raises its own
+(#1028). `FailureSites` numbers the
 failures a statement defers and writes the `CASE` of each number's payload, byte for byte the eager failure's text, for the
 raise to give each test's own; nothing calls it yet.
 
