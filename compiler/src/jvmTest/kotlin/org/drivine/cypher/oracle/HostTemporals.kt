@@ -141,6 +141,11 @@ object HostTemporals {
             val message = "'${e.parsedString}' is no temporal value"
             throw SqlFailure("$message: ${e.message}", message)
         } catch (e: DateTimeException) {
+            // A moment moved past java.time's year fails with Neo4j's code for temporal arithmetic past its own, and the words for
+            // a year past Neo4j's, before java.time's, as the module's port fails it (liberation-data/drivine-cypher-spec#1019).
+            if (operation == "add_months" || operation == "add_time") {
+                throw SqlFailure(org.drivine.cypher.sql.FailCode.ARITHMETIC_OVERFLOW("${Temporals.YEAR_RANGE} ${e.message}").text, e.message!!)
+            }
             throw SqlFailure(e.message!!)
         }
     }

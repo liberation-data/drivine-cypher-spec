@@ -1649,6 +1649,13 @@ cases:
         function: "drivine_temporal"
         args: ["add_time", "2024-03-15T00:00:00.000000", 0, 1, -1500000000]
         result: "2024-03-14T23:59:59.500000"
+      - note: "A timestamp moved past java.time's year, ±999999999, fails as Neo4j fails temporal arithmetic past its own year (22003>22N28), in the module's words for a year past Neo4j's, then java.time's."
+        function: "drivine_temporal"
+        args: ["add_months", "2024-01-31T00:00:00.000000", 99999999999]
+        error: "22003>22N28|A year is from -999999999 to 999999999, as in Neo4j: Invalid value for Year (valid values -999999999 - 999999999): 8333335357"
+      - function: "drivine_temporal"
+        args: ["add_time", "2024-03-15T00:00:00.000000", 999999999999, 0, 0]
+        error: "22003>22N28|A year is from -999999999 to 999999999, as in Neo4j: Invalid value for EpochDay (valid values -365243219162 - 365241780471): 1000000019796"
       - note: "SECOND is no field: the compiler reads NANOSECOND_OF_MINUTE, a whole number, where a float of seconds lost digits."
         function: "drivine_temporal"
         args: ["extract", "2024-03-15T10:30:22.142000", "SECOND"]
@@ -1859,7 +1866,7 @@ cases:
       - note: "A date moved past java.time's year, ±999999999, fails as Neo4j fails temporal arithmetic past its own year (22003>22N28)."
         function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"duration","v":"P999999999999D"}']
-        error: "22003>22N28|"
+        error: "22003>22N28|A year is from -999999999 to 999999999, as in Neo4j: Invalid value for EpochDay (valid values -365243219162 - 365241780471): 1000000019722"
       - note: "A duration divided by an integer zero fails, as Postgres, Oracle and Neo4j do, in Neo4j's words for a number (#262)."
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0']

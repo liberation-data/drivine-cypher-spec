@@ -15,6 +15,7 @@ import org.drivine.cypher.host.SqlType
 import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalSql
+import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
 import org.drivine.cypher.time.CommonTime
@@ -109,12 +110,13 @@ internal object HostTemporal {
 
     /**
      * [move]'s moment, or, where it passes java.time's year, ±999999999, the failure Neo4j gives temporal arithmetic past its own,
-     * with its code, 22003>22N28 (liberation-data/drivine-cypher-spec#1019).
+     * with its code, 22003>22N28 (liberation-data/drivine-cypher-spec#1019), in the words a year past Neo4j's fails with
+     * ([Temporals.YEAR_RANGE]), then java.time's, which name the field and the value past its range.
      */
     internal inline fun pastJavaYear(move: () -> LocalDateTime): LocalDateTime = try {
         move()
     } catch (e: CommonTime.TemporalException) {
-        throw IllegalArgumentException(FailCode.ARITHMETIC_OVERFLOW(e.message!!).text)
+        throw IllegalArgumentException(FailCode.ARITHMETIC_OVERFLOW(listOfNotNull(Temporals.YEAR_RANGE, e.message).joinToString(" ")).text)
     }
 
     /** [read] of [text], a failure to parse naming [text], the whole text given, rather than what of it java.time was given. */
