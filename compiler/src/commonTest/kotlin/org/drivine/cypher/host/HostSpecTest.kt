@@ -4,6 +4,7 @@ import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.number.oracleFile
 import org.drivine.cypher.number.target
+import org.drivine.cypher.sql.FailCode
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -16,7 +17,8 @@ import kotlin.test.assertTrue
  * with its `error`, or its values ascend. A function host.yaml calls that the module doesn't implement yet is in [PENDING], and [PENDING] holds
  * nothing else; each function the module implements has a step. A `read` step pins each library's row reader, not the
  * module's, a `key` step a temporal value's sort key, which `ValueLayoutTest` checks, and a `write` step a value as a store's
- * layout holds it, which `LayoutJsonTest` checks: each is passed over. The cases' `pairs` are checked by each library's runner (drivine4j's HostSpecTest), which
+ * layout holds it, which `LayoutJsonTest` checks: each is passed over. A `failure` step's store error carries the code it says,
+ * as [FailCode.of] reads it, and host.yaml's `failures` names each [FailCode] as the module does. The cases' `pairs` are checked by each library's runner (drivine4j's HostSpecTest), which
  * compiles them. The SQLite extension's check (check/extension-native.py) runs the same steps through SQL, on the
  * native library loaded in SQLite.
  */
@@ -30,8 +32,11 @@ class HostSpecTest {
          */
         val SHAPES = setOf(
             setOf("function", "args", "result"), setOf("function", "args", "error"), setOf("function", "ascending"), setOf("read", "value"), setOf("key", "result"),
-            setOf("write", "result"), setOf("write", "error"),
+            setOf("write", "result"), setOf("write", "error"), setOf("failure", "code"),
         )
+
+        /** A `failure` step's keys: the store, what raised the error, and its text as the store's driver gives it. */
+        val FAILURE = setOf("store", "carrier", "text")
 
         /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for `text REGEXP pattern`. */
         val FUNCTION = Regex("drivine_[a-z_]+|regexp")
@@ -46,7 +51,9 @@ class HostSpecTest {
         const val HELD = "drivine4j#421 (layout 2)"
     }
 
-    private val cases: List<JsonNode> = CypherJson.readTree(oracleFile("host.json"))["cases"]!!.toList()
+    private val spec: JsonNode = CypherJson.readTree(oracleFile("host.json"))
+
+    private val cases: List<JsonNode> = spec["cases"]!!.toList()
 
     @Test
     fun `each function step of a function the module implements gives what host_yaml says`() {
@@ -65,6 +72,36 @@ class HostSpecTest {
         println("HostSpecTest on $target: $steps function steps of ${HostFunctions.all.size} functions ran; $reads reads are each library's.")
         println("HostSpecTest on $target: held for layout 2, and failing as they should: ${held.joinToString("; ").ifEmpty { "none" }}.")
         assertTrue(steps > 0, "No function step ran")
+    }
+
+    @Test
+    fun `host_yaml's failures name each code the module writes as it does, and its pattern is the module's`() {
+        val failures = spec["failures"]!!
+        assertEquals(FailCode.PATTERN, failures["pattern"]!!.textValue())
+        val codes = failures["codes"]!!.toList()
+        assertEquals(FailCode.entries.map { it.code }, codes.map { it["code"]!!.textValue() }, "failures.codes, in the module's order")
+        for ((entry, code) in FailCode.entries.zip(codes)) {
+            assertEquals(entry.name, code["name"]!!.textValue(), entry.code)
+            assertEquals(entry.gqlStatus, code["gqlStatus"]!!.textValue(), entry.code)
+            assertEquals(entry.causes, code["causes"]!!.map { it.textValue() }, entry.code)
+            assertEquals(entry.neo4j, code["neo4j"]!!.textValue(), entry.code)
+            assertTrue(code["meaning"]!!.textValue()!!.isNotBlank(), entry.code)
+        }
+        for (native in failures["native"]!!) assertTrue(FailCode.entries.any { it.code == native["code"]!!.textValue() }, "native ${native["error"]}")
+        val steps = cases.flatMap { case -> case["steps"]!!.filter { it.has("failure") } }
+        assertTrue(steps.isNotEmpty(), "No failure step")
+    }
+
+    @Test
+    fun `a failure step of another shape or whose text carries another code fails`() {
+        val good = CypherJson.readTree("""{"failure": {"store": "postgres", "carrier": "cast", "text": "x: \"25N13|y\""}, "code": "25N13"}""")
+        assertEquals(Outcome.RAN, check(good, "good"))
+        val none = CypherJson.readTree("""{"failure": {"store": "postgres", "carrier": "store", "text": "ERROR: division by zero"}, "code": null}""")
+        assertEquals(Outcome.RAN, check(none, "none"))
+        val other = CypherJson.readTree("""{"failure": {"store": "postgres", "carrier": "cast", "text": "25N13|y"}, "code": "G1001"}""")
+        assertContains(assertFails { check(other, "other") }.message!!, "other")
+        val misspelt = CypherJson.readTree("""{"failure": {"store": "postgres", "carier": "cast", "text": "25N13|y"}, "code": "25N13"}""")
+        assertContains(assertFails { check(misspelt, "misspelt") }.message!!, "a failure has the keys")
     }
 
     @Test
@@ -217,6 +254,13 @@ class HostSpecTest {
         val keys = step.keys() - "note"
         require(keys in SHAPES) { "$where: a step has the keys of one of $SHAPES, and an optional note, not $keys" }
         if ("read" in keys || "key" in keys || "write" in keys) return Outcome.READ
+        if ("failure" in keys) {
+            val failure = step["failure"]!!
+            require(failure.keys() == FAILURE) { "$where: a failure has the keys $FAILURE, not ${failure.keys()}" }
+            val code = step["code"]!!.let { if (it.isNull) null else it.textValue() ?: throw IllegalArgumentException("$where: code is a text or null") }
+            assertEquals(code, FailCode.of(failure["text"]!!.textValue()!!)?.code, "$where: the code ${failure["store"]!!.textValue()}'s error carries")
+            return Outcome.RAN
+        }
         val name = step["function"]!!.textValue()!!
         require(name.matches(FUNCTION)) { "$where: $name is no function of Drivine's" }
         val functions = HostFunctions.all.filter { it.name == name }

@@ -2,6 +2,202 @@
 # calls, and how it reads a column of a statement's rows. Read with no store: on an in-memory SQLite and pure functions. Each
 # case pairs its steps with the store cases whose compiled statements rely on them. See README.md.
 
+# The fail channel (liberation-data/drivine-cypher-spec#1019): a compiled statement that fails as it runs, where Neo4j fails
+# the same statement over the same row, fails with Neo4j's code at the start of its message. A host reads the code out of the
+# store's error, wherever the store's own words put it, and raises the error Neo4j would have: by the code, not by the words.
+failures:
+  format: "<code>|<message>"
+  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern`, the first match's group 1, anywhere in the error's text."
+  pattern: '(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)\|'
+  raises: "A host raises, for a code of Neo4j's, the error its library raises for Neo4j's own failure: its GQLSTATE `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code `neo4j`, with the message after the bar. For DRIVINE_NOT_HELD it raises its error for a statement the store can't run as Neo4j would: this store can't hold or compute this; it is not a Neo4j error, and never one of Neo4j's codes. An error that carries no code is the store's own, raised as before, but for those `native` names."
+  codes:
+    - code: "22G03>22N01"
+      name: "TYPE_MISMATCH"
+      gqlStatus: "22G03"
+      causes: ["22N01"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A value of a kind an operator, a condition, an index or a key doesn't take: `true + 1`, `WHERE 1`, `[1][n.name]`, `n.n.foo`."
+    - code: "22G03>22N27"
+      name: "ENTITY_TYPE"
+      gqlStatus: "22G03"
+      causes: ["22N27"]
+      neo4j: "Neo.ClientError.Statement.SyntaxError"
+      meaning: "A value Neo4j's planner finds is of a kind that can't be read for its items, nor given to `keys()`, `labels()` or `type()`, and fails the statement for over no rows too: `[x IN {a: 1} | x]`, `keys(1)`. A compiled statement fails only as a row reaches it."
+    - code: "22G03>22N37"
+      name: "COERCION"
+      gqlStatus: "22G03"
+      causes: ["22N37"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A value that can't be coerced to the number a function reads: `datetime.fromepoch('a', 0)`."
+    - code: "22G03>22N31"
+      name: "MERGE_NULL"
+      gqlStatus: "22G03"
+      causes: ["22N31"]
+      neo4j: "Neo.ClientError.Statement.SemanticError"
+      meaning: "A `MERGE` of a property that is null or NaN, which is equal to nothing, so nothing merges: `MERGE (:Q {k: null})`."
+    - code: "22G03>22N39"
+      name: "PROPERTY_LIST"
+      gqlStatus: "22G03"
+      causes: ["22N39"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A list no property holds: of more than one kind, of lists or maps, or holding null: `SET n.x = [1, 'a']`."
+    - code: "22N38>22N01"
+      name: "ARGUMENT_TYPE"
+      gqlStatus: "22N38"
+      causes: ["22N01"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A function given an argument of a kind it doesn't take: `abs('a')`, `head(1)`, `toInteger([1])`, `sum()` of a text, and `keys()`, `labels()` or `type()` of a value whose kind only the row tells."
+    - code: "22N38>22N03"
+      name: "ARGUMENT_VALUE"
+      gqlStatus: "22N38"
+      causes: ["22N03"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A function given an argument out of its range: `substring('a', -1)`, `round(1.5, -1)`, `range(1, 3, 0)`."
+    - code: "42001>42I51"
+      name: "TEMPORAL_CALL"
+      gqlStatus: "42001"
+      causes: ["42I51"]
+      neo4j: "Neo.ClientError.Procedure.ProcedureCallFailed"
+      meaning: "A temporal value made of a value that is neither a text nor a map of fields: `date(1)`, `date([1])`."
+    - code: "22G06>22N40"
+      name: "TEMPORAL_FIELD_TYPE"
+      gqlStatus: "22G06"
+      causes: ["22N40"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A field of a temporal value given as a value of the wrong kind: `date({year: 'a'})`."
+    - code: "22G08>22N40"
+      name: "DURATION_FIELD_TYPE"
+      gqlStatus: "22G08"
+      causes: ["22N40"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A field of a duration given as a value of the wrong kind: `duration({days: 'a'})`."
+    - code: "22007>22N30"
+      name: "TEMPORAL_FIELD_NULL"
+      gqlStatus: "22007"
+      causes: ["22N30"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A temporal value made of a map whose fields are all null: `duration({days: null})`."
+    - code: "22000>22N11"
+      name: "TEMPORAL_VALUE"
+      gqlStatus: "22000"
+      causes: ["22N11"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A temporal value Neo4j can't make or measure from what it is given: `duration.inDays(localtime(), localtime())`."
+    - code: "22G05>22N15"
+      name: "TEMPORAL_FIELD_NAME"
+      gqlStatus: "22G05"
+      causes: ["22N15"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A field read of a temporal value that has none of the name: `date('2020-01-01').foo`."
+    - code: "22003>22N28"
+      name: "ARITHMETIC_OVERFLOW"
+      gqlStatus: "22003"
+      causes: ["22N28"]
+      neo4j: "Neo.ClientError.Statement.ArithmeticError"
+      meaning: "Integer arithmetic past a long's range: `9223372036854775807 + 1`."
+    - code: "22003>22N03"
+      name: "NUMBER_RANGE"
+      gqlStatus: "22003"
+      causes: ["22N03"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1."
+    - code: "22007>22N11"
+      name: "TEMPORAL_FIELD_RANGE"
+      gqlStatus: "22007"
+      causes: ["22N11"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A field of a temporal value given out of its range, or a day past its month's end: `date({month: 13})`."
+    - code: "22007>22N03"
+      name: "FRACTION_RANGE"
+      gqlStatus: "22007"
+      causes: ["22N03"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A fraction of a second out of its range: `datetime.fromepoch(0, 1000000000)`, `localtime({hour: 1, millisecond: 1000})`."
+    - code: "22007>22N36"
+      name: "TEMPORAL_PARSE"
+      gqlStatus: "22007"
+      causes: ["22N36"]
+      neo4j: "Neo.ClientError.Statement.SyntaxError"
+      meaning: "A temporal text that can't be parsed: `duration('PT0.0000000001S')`."
+    - code: "22015>22N28"
+      name: "DURATION_OVERFLOW"
+      gqlStatus: "22015"
+      causes: ["22N28"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A duration whose length passes a long: `duration({months: 9223372036854775807}) + duration('P1M')`."
+    - code: "22012>22N28"
+      name: "DIVISION_BY_ZERO"
+      gqlStatus: "22012"
+      causes: ["22N28"]
+      neo4j: "Neo.ClientError.Statement.ArithmeticError"
+      meaning: "An integer, or a duration, divided by zero: `1 / 0`, `1 % 0`. On Postgres and Oracle the store raises its own (22012, ORA-01476), which a host maps to it; SQLite's compiled SQL fails by name."
+    - code: "25N13"
+      name: "DELETED_ENTITY"
+      gqlStatus: "25N13"
+      causes: []
+      neo4j: "Neo.ClientError.Statement.EntityNotFound"
+      meaning: "A property or a label read of a node or a relationship the statement deleted."
+    - code: "G1001"
+      name: "DELETE_CONNECTED"
+      gqlStatus: "G1001"
+      causes: []
+      neo4j: "Neo.ClientError.Schema.ConstraintValidationFailed"
+      meaning: "A node deleted that still has relationships. Neo4j raises it as the transaction commits, a SQL store as the statement runs."
+    - code: "22N79>22N80"
+      name: "UNIQUE_CONSTRAINT"
+      gqlStatus: "22N79"
+      causes: ["22N80"]
+      neo4j: "Neo.ClientError.Schema.ConstraintValidationFailed"
+      meaning: "A uniqueness constraint a write breaks. No compiled statement writes it: each store raises its own (Postgres's 23505, Oracle's ORA-00001, SQLite's SQLITE_CONSTRAINT_UNIQUE), which a host maps to it, as host.yaml's `failures.native` says."
+    - code: "52N37>51N65"
+      name: "VECTOR_DIMENSIONS"
+      gqlStatus: "52N37"
+      causes: ["51N65"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A vector index queried with a vector of other dimensions than the index's."
+    - code: "52N37>22N06"
+      name: "VECTOR_NULL"
+      gqlStatus: "52N37"
+      causes: ["22N06"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A vector index queried with null for its vector."
+    - code: "52N37>22N38>22N01"
+      name: "VECTOR_TYPE"
+      gqlStatus: "52N37"
+      causes: ["22N38", "22N01"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A vector index queried with a vector that is no list: a text, a number or a map."
+    - code: "52N37>22NBG"
+      name: "VECTOR_VALUE"
+      gqlStatus: "52N37"
+      causes: ["22NBG"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A vector index queried with a vector it can't measure: of no length where it measures by cosine, or a list of other than numbers."
+    - code: "DRIVINE_NOT_HELD"
+      name: "DRIVINE_NOT_HELD"
+      gqlStatus: "DRIVINE_NOT_HELD"
+      causes: []
+      neo4j: null
+      meaning: "Drivine's own: the statement is Cypher that Neo4j answers, and this store can't hold the value or the compiler can't work it out on it yet: a year past 9999, a time zone by name read as it runs, NaN stored on SQLite, `toString()` of a map read as it runs. Never one of Neo4j's errors."
+  native:
+    - note: "Each an error a store raises itself, by its SQLSTATE, ORA- number or SQLite result code, which a host maps to the code beside it. Integer division by zero, which Postgres and Oracle raise themselves."
+      store: "postgres"
+      error: "22012"
+      code: "22012>22N28"
+    - store: "oracle"
+      error: "ORA-01476"
+      code: "22012>22N28"
+    - note: "A uniqueness constraint broken, which each store raises itself, as Neo4j raises it as the statement runs."
+      store: "postgres"
+      error: "23505"
+      code: "22N79>22N80"
+    - store: "oracle"
+      error: "ORA-00001"
+      code: "22N79>22N80"
+    - store: "sqlite"
+      error: "SQLITE_CONSTRAINT_UNIQUE"
+      code: "22N79>22N80"
+
 cases:
   - name: "drivine_equal"
     description: "drivine_equal(a, b) compares two JSON values as Cypher does: 1 or 0, or null where either is no value or a null in them decides. NaN, as SQLite's JSON writes it, is equal to nothing, itself included, in a list or a map too; an infinity, as SQLite's JSON writes it, is equal to itself. Long max is equal to the float 2^63, as Neo4j finds them, and no other whole number to a float it isn't exactly. A map that is not exactly the tag of NaN is a map. A temporal value's tag is equal to another only where it is the same value, its kind, text and key: two moments at one instant and two offsets are not, nor a date and the text that spells it."
@@ -2150,3 +2346,98 @@ cases:
       - function: "drivine_host_version"
         args: []
         result: 14
+
+  - name: "The fail channel's code"
+    description: "A compiled statement that fails as it runs carries Neo4j's code at the start of its message, `<code>|<message>` (see `failures`), through each store's carrier: a host finds it by `failures.pattern` anywhere in the store's error, and raises the error `failures.codes` says, with the message after the bar. Each `failure` step is the text of a store's error, as the store's driver gives it, with `store` the store and `carrier` what raised it, and `code` the code a host reads out of it, or null where it carries none: then the error is the store's own, raised as before (`failures.native` maps those that are Neo4j's). On Oracle and SQLite the carriers that hand the text on as it is, `<graph>_fail`'s ORA-20419, a write's ORA-20000 and `drivine_fail`, carry the code already; the rest are the other half of the change's first phase, pending: Oracle's cast of the text to a number where the store keeps no `<graph>_fail` (ORA-01722, which loses the text), its era (ORA-20421) and temporal arithmetic (ORA-20418) functions, SQLite's own `drivine_fail` calls (NaN written, `/ by zero`), each host's run of a write program's `raise` step, and the module's host functions."
+    pairs:
+      queries.yaml: ["keys()", "SKIP and LIMIT of a deterministic expression"]
+      writes.yaml: ["MERGE of a null or NaN property", "DELETE and DETACH DELETE"]
+    steps:
+      - note: "Postgres's `<graph>_fail`, compiled with failStored: SQLSTATE 22000, the text as the message."
+        failure:
+          store: "postgres"
+          carrier: "<graph>_fail"
+          text: "ERROR: 22G03>22N01|A map, a node or a relationship is read by a text key, as in Neo4j, not a number\n  Where: PL/pgSQL function drivine_fail(text) line 6 at RAISE"
+        code: "22G03>22N01"
+      - note: "Postgres's cast of the text to an integer, where the store keeps no `<graph>_fail`: SQLSTATE 22P02, the text in double quotes."
+        failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"22N38>22N03|left() takes a length from 0 to 2147483647, as in Neo4j. -1\""
+        code: "22N38>22N03"
+      - failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"22003>22N28|Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): 9223372036854775808\""
+        code: "22003>22N28"
+      - note: "A code of three: Neo4j's vector query of a text."
+        failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"52N37>22N38>22N01|db.index.vector.queryNodes() takes its vector as a list of numbers, not \"a\"\""
+        code: "52N37>22N38>22N01"
+      - note: "Drivine's own code, where Neo4j answers the statement."
+        failure:
+          store: "postgres"
+          carrier: "<graph>_fail"
+          text: "ERROR: DRIVINE_NOT_HELD|A year the store doesn't hold, past 9999 or before its first: 10000-01-01\n  Where: PL/pgSQL function drivine_fail(text) line 6 at RAISE"
+        code: "DRIVINE_NOT_HELD"
+      - note: "A write's procedure raises it: SQLSTATE P0001."
+        failure:
+          store: "postgres"
+          carrier: "raise"
+          text: "ERROR: 22G03>22N31|Cannot merge the following node because of null property value for 'id'.\n  Where: PL/pgSQL function pg_temp_0.drivine_cypher_061cccbc5a7c731f524ca848(jsonb) line 34 at RAISE"
+        code: "22G03>22N31"
+      - failure:
+          store: "postgres"
+          carrier: "raise"
+          text: "ERROR: G1001|A node is deleted that still has relationships: delete them first, or DETACH DELETE it.\n  Where: PL/pgSQL function pg_temp_0.drivine_cypher_182c12507be79638b93fd1c5(jsonb) line 45 at RAISE"
+        code: "G1001"
+      - note: "The store's temporal arithmetic function: SQLSTATE P0001."
+        failure:
+          store: "postgres"
+          carrier: "<graph>_temporal_arith"
+          text: "ERROR: 22G03>22N01|Cypher has no temporal arithmetic of the operator, kinds or values: +, date and date\n  Where: PL/pgSQL function drivine_temporal_arith(text,jsonb,jsonb) line 40 at RAISE"
+        code: "22G03>22N01"
+      - note: "The first code is the one: a bar in the message after it is the message's."
+        failure:
+          store: "postgres"
+          carrier: "<graph>_fail"
+          text: "ERROR: 22G03>22N01|A condition is a truth value or null, as in Neo4j, not a text: 25N13|x"
+        code: "22G03>22N01"
+      - note: "The store's own error carries no code: integer division by zero is Postgres's 22012, which `failures.native` maps."
+        failure:
+          store: "postgres"
+          carrier: "store"
+          text: "ERROR: division by zero"
+        code: null
+      - note: "Nor is a word of five capitals before a bar a code where it is none of `failures.codes`."
+        failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"ABCDE|x\""
+        code: null
+      - note: "Oracle's `<graph>_fail`, compiled with failStored: ORA-20419, the text as the message."
+        failure:
+          store: "oracle"
+          carrier: "<graph>_fail"
+          text: "ORA-20419: 22G03>22N01|A condition is a truth value or null, as in Neo4j, not a number\nORA-06512: at \"DRIVINE.DRIVINE_FAIL\", line 6"
+        code: "22G03>22N01"
+      - note: "A write's procedure raises ORA-20000."
+        failure:
+          store: "oracle"
+          carrier: "raise"
+          text: "ORA-20000: 22G03>22N39|A property is a number, a text, a truth value, a temporal value or a list of them, not a list that holds null, as in Neo4j.\nORA-06512: at line 21"
+        code: "22G03>22N39"
+      - note: "Pending (the change's other half): Oracle's cast of the text to a number, where the store keeps no `<graph>_fail`, names the first character it couldn't read, so the code is lost."
+        failure:
+          store: "oracle"
+          carrier: "cast"
+          text: "ORA-01722: unable to convert string value containing '2' to a number"
+        code: null
+      - note: "SQLite's `drivine_fail`, which each host raises with its argument."
+        failure:
+          store: "sqlite"
+          carrier: "drivine_fail"
+          text: "22N38>22N03|substring() takes a length from 0 to 2147483647, as in Neo4j. -1"
+        code: "22N38>22N03"

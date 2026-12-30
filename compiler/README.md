@@ -797,6 +797,19 @@ makes it where it is missing, as it does each function of another version, and P
 DDL, where the session finds none, so a store made before gains it when it is next ensured. A user who may not make a
 function leaves it unmade. Without the flag, every statement compiles as before, byte for byte, on every store.
 
+#### The failure's code
+
+Each such failure states Neo4j's code for it (`FailCode`, liberation-data/drivine-cypher-spec#1019): the GQLSTATE Neo4j
+2026.11.0 gives for the same statement over the same row, and the GQLSTATE of each cause beneath it, `22G03>22N01`, or
+`DRIVINE_NOT_HELD`, Drivine's own, where Neo4j answers the statement and the store can't hold it or the compiler can't
+work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`), so every carrier hands the code on at
+the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
+(P0001, ORA-20000) and SQLite's `drivine_fail`. A host reads it with `FailCode.PATTERN` anywhere in the store's error and
+raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern and what a host raises. Oracle's
+cast (ORA-01722) loses it with the message. A failure raised later in the statement than where it is found takes its
+site's number from the statement's `FailureSites`, which writes the `CASE` of each number's payload, byte for byte the
+eager failure's text.
+
 ### The parser's caches
 
 ANTLR keeps what it learns of the grammar as it parses, its DFA states and the prediction contexts they share, for the

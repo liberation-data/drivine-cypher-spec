@@ -22,8 +22,11 @@ sealed interface ProcedureStep {
     /** [body], where the SQL truth value [condition] holds. */
     data class If(val condition: String, val body: List<ProcedureStep>) : ProcedureStep
 
-    /** The procedure failed, with [message]: what it wrote is undone. */
-    data class Raise(val message: String) : ProcedureStep
+    /** The procedure failed, with [failure]: what it wrote is undone. */
+    data class Raise(val failure: Failure) : ProcedureStep {
+        /** What the store raises: the failure's code and message ([Failure.text]). */
+        val message: String get() = failure.text
+    }
 
     /** The statement [statement], which writes; with [into], the value of the column it returns set to that variable. */
     data class Execute(val statement: String, val into: String?) : ProcedureStep

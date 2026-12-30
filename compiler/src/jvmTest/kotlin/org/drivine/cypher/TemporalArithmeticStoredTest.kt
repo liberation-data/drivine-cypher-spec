@@ -183,7 +183,7 @@ class TemporalArithmeticStoredTest {
         // RAISE takes as many arguments as its format has places, and the message itself has none.
         assertTrue('%' !in TemporalArithmeticFunction.UNDEFINED)
         assertEquals(
-            "RAISE EXCEPTION ''${TemporalArithmeticFunction.UNDEFINED} %, % and %'', cy_op, COALESCE(kx, jsonb_typeof(cy_x)), COALESCE(ky, jsonb_typeof(cy_y));",
+            "RAISE EXCEPTION ''${org.drivine.cypher.sql.FailCode.TYPE_MISMATCH(TemporalArithmeticFunction.UNDEFINED).text} %, % and %'', cy_op, COALESCE(kx, jsonb_typeof(cy_x)), COALESCE(ky, jsonb_typeof(cy_y));",
             postgres.lines().single { "RAISE EXCEPTION" in it }.trim(),
         )
         val oracle = forms.getValue("oracle")

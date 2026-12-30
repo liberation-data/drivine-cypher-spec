@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.Temporals
@@ -20,13 +21,13 @@ class HeldFunctionTest {
     /** The message a function's body raises, its quotes as the body writes them taken out. */
     private fun raised(body: String, quote: String): String =
         Regex("""$quote([^']*(?:$quote$quote[^']*)*)$quote""").findAll(body).map { it.groupValues[1].replace(quote + quote, "'") }
-            .first { it.startsWith("A fraction") }
+            .first { it.startsWith("${FailCode.DRIVINE_NOT_HELD.code}|A fraction") }
 
     @Test
     fun `Postgres's function names the refusal word for word as the SQL's own test does`() {
         val function = PostgresDdl("g").ddl.single { "FUNCTION g_held(" in it }
         // In the body's quotes, a text's quote is written twice, and one in the text four times.
-        assertEquals(Temporals.SUB_MICRO, raised(function, "''"))
+        assertEquals(FailCode.DRIVINE_NOT_HELD(Temporals.SUB_MICRO).text, raised(function, "''"))
         assertTrue("strpos(t, ''.'')" in function && "FOR i IN 1 .. 9 LOOP" in function && "i > 6" in function, function)
         assertFalse("REGEXP" in function.uppercase(), function)
     }

@@ -220,7 +220,7 @@ class OracleCypherCompiler(
      * `a.name + '-' + b.name`, was merged as before.
      */
     override fun sortsApart(sql: String) =
-        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("$TEMPORAL_ARITHMETIC ") in sql
+        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("${FailCode.DRIVINE_NOT_HELD(TEMPORAL_ARITHMETIC).text} ") in sql
 
     override fun storedArithmetic(operator: String, x: String, y: String) =
         storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
@@ -430,7 +430,7 @@ class OracleCypherCompiler(
      * as nothing (drivine4j#420); an empty one, null as both, is empty (#416).
      */
     override fun wholeText(json: String) = shared(json) { (x) ->
-        "COALESCE(${text(x)}, CASE WHEN LENGTH(${longText(x)}) > 0 THEN TO_CHAR(${failure(LONG_ITEM_TEXT, "LENGTH(${longText(x)})")}) END)"
+        "COALESCE(${text(x)}, CASE WHEN LENGTH(${longText(x)}) > 0 THEN TO_CHAR(${failure(FailCode.DRIVINE_NOT_HELD(LONG_ITEM_TEXT), "LENGTH(${longText(x)})")}) END)"
     }
 
     /** The JSON [json] as a CLOB, where it is a string: a text of any length, slower to read than [text]'s `VARCHAR2`. */
@@ -2591,7 +2591,7 @@ class OracleCypherCompiler(
         // The NUMBER is put to the text as it is, not by TO_CHAR, which a sum's side written as toString writes it is counted by;
         // and written out where it is tested, in brackets, as Oracle's || binds as + and - do, left to right: `'…' || a + b`
         // added b to the message, and failed with ORA-01722 in place of the message.
-        "CASE WHEN $integral$r NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${failingText(LONG_OVERFLOW, if (r == result) "($r)" else r)} ELSE $r END"
+        "CASE WHEN $integral$r NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${failingText(FailCode.ARITHMETIC_OVERFLOW(LONG_OVERFLOW).text, if (r == result) "($r)" else r)} ELSE $r END"
     }
 
     /** A double as it is, NaN and the infinities among them, which [number], a `NUMBER`, reads as null. */
@@ -3117,7 +3117,7 @@ class OracleCypherCompiler(
                 "CASE WHEN REGEXP_LIKE(SUBSTR($d, $places + 1), '[1-9]') THEN '.5' END)"
             "CASE WHEN $d IS NULL OR $k < 1 THEN JSON_SCALAR(0) ELSE " + shared(cut) { (v) ->
                 "JSON_SCALAR(CASE WHEN $v NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} " +
-                    "THEN ${textFailure("integer,", "$s || ', is too large'")} ELSE TRUNC($v) END)"
+                    "THEN ${textFailure(FailCode.NUMBER_RANGE("integer,"), "$s || ', is too large'")} ELSE TRUNC($v) END)"
             } + " END"
         } + " END"
     }
@@ -4064,11 +4064,11 @@ class OracleCypherCompiler(
         val name = index.effectiveName
         val size = "JSON_VALUE($json, '$.size()' RETURNING NUMBER)"
         val noLength = if (index.similarity == org.drivine.schema.SimilarityFunction.COSINE) {
-            "WHEN NOT JSON_EXISTS($json, '$[*]?(@ != 0)') THEN TO_CLOB(TO_CHAR(${failure("The index '$name' measures by cosine, which a vector of no length has none of:", "JSON_SERIALIZE($json)")})) "
+            "WHEN NOT JSON_EXISTS($json, '$[*]?(@ != 0)') THEN TO_CLOB(TO_CHAR(${failure(FailCode.VECTOR_VALUE("The index '$name' measures by cosine, which a vector of no length has none of:"), "JSON_SERIALIZE($json)")})) "
         } else ""
-        return "CASE WHEN ${isJsonNull(json)} THEN TO_CLOB(TO_CHAR(${failure("db.index.vector.queryNodes() takes its vector as a list of numbers, not", "'null'")})) " +
-            "WHEN ${typeOf(json)} <> 'array' THEN TO_CLOB(TO_CHAR(${failure("db.index.vector.queryNodes() takes its vector as a list of numbers, not", "JSON_SERIALIZE($json)")})) " +
-            "WHEN $size <> ${index.dimensions} THEN TO_CLOB(TO_CHAR(${failure("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has", size)})) " +
+        return "CASE WHEN ${isJsonNull(json)} THEN TO_CLOB(TO_CHAR(${failure(FailCode.VECTOR_NULL("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), "'null'")})) " +
+            "WHEN ${typeOf(json)} <> 'array' THEN TO_CLOB(TO_CHAR(${failure(FailCode.VECTOR_TYPE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), "JSON_SERIALIZE($json)")})) " +
+            "WHEN $size <> ${index.dimensions} THEN TO_CLOB(TO_CHAR(${failure(FailCode.VECTOR_DIMENSIONS("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has"), size)})) " +
             noLength + "ELSE JSON_SERIALIZE($json RETURNING CLOB) END"
     }
 
@@ -4102,10 +4102,10 @@ class OracleCypherCompiler(
      * A text that is no number, read as one: Oracle fails with ORA-01722, whose ORA-03302 detail gives the text, or with
      * [failStored] the store's function, whose ORA-20419 gives the message.
      */
-    override fun failure(message: String, value: String) = failingText(message, "TO_CHAR($value)")
+    override fun carried(text: String, value: String) = failingText(text, "TO_CHAR($value)")
 
     /** A text is joined to the message as it is: `TO_CHAR` writes a number, which it isn't. */
-    override fun textFailure(message: String, text: String) = failingText(message, text)
+    override fun textCarried(text: String, value: String) = failingText(text, value)
 
     override fun raise(message: String) = "RAISE_APPLICATION_ERROR(-20000, ${literal(message)});"
 

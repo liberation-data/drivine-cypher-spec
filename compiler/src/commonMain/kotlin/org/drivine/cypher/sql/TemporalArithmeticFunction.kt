@@ -118,7 +118,7 @@ object TemporalArithmeticFunction {
                 appendLine("    IF cy_op = '$operator' THEN\n        RETURN ($read);\n    END IF;")
             }
             tests.forEach { (test, read) -> appendLine("    IF $test THEN\n        $read\n    END IF;") }
-            appendLine("    RAISE EXCEPTION '$UNDEFINED %, % and %', cy_op, COALESCE(kx, jsonb_typeof(cy_x)), COALESCE(ky, jsonb_typeof(cy_y));")
+            appendLine("    RAISE EXCEPTION '${FailCode.TYPE_MISMATCH(UNDEFINED).text} %, % and %', cy_op, COALESCE(kx, jsonb_typeof(cy_x)), COALESCE(ky, jsonb_typeof(cy_y));")
             append("END;")
         }
         return "CREATE OR REPLACE FUNCTION ${name(graph)}(cy_op text, cy_x jsonb, cy_y jsonb) RETURNS jsonb LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS '" +

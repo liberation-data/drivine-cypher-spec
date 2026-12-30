@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.oracle.OracleReads
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
@@ -265,7 +266,7 @@ class IndexKeyKindTest {
         listOf("MATCH (n:Doc) UNWIND ['long', 0] AS k RETURN n.x[k]", "MATCH (n:Doc) WITH n {.*} AS m UNWIND ['long', 0] AS k RETURN m[k]").forEach { cypher ->
             val sql = oracle.compile(cypher).sql
             assertEquals(emptyList(), OracleReads.unsafe(sql).map { "${it.source} ${it.path}" }, sql)
-            assertTrue(sql.contains("TO_NUMBER('$numberKeyOfMap ' || DECODE("), sql)
+            assertTrue(sql.contains("TO_NUMBER('${FailCode.TYPE_MISMATCH.code}|$numberKeyOfMap ' || DECODE("), sql)
             assertFalse(sql.contains("'$numberKeyOfMap ' || TO_CHAR("), sql)
         }
     }
@@ -293,7 +294,7 @@ class IndexKeyKindTest {
             listOf(mapOf("name" to "Apa"), listOf(10, 20)).forEach { subject ->
                 val parameters = mapOf("expr" to subject, "idx" to key)
                 each(read, parameters) { sql -> assertTrue(keyOfNoKind in sql) }
-                assertEquals("fails: [SQLITE_ERROR] SQL error or missing database ($keyOfNoKind $noun)", sqlite(read, parameters), "$subject[$key]")
+                assertEquals("fails: [SQLITE_ERROR] SQL error or missing database (${FailCode.TYPE_MISMATCH.code}|$keyOfNoKind $noun)", sqlite(read, parameters), "$subject[$key]")
                 compilers.forEach { compiler -> assertThrows<CompilerException>("$subject[$key]") { compiler.compile(carried, parameters) } }
             }
         }
