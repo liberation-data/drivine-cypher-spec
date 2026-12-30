@@ -7,7 +7,7 @@
 # store's error, wherever the store's own words put it, and raises the error Neo4j would have: by the code, not by the words.
 failures:
   format: "<code>|<message>"
-  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern`, the first match's group 1, anywhere in the error's text. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change."
+  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern` anywhere in the error's text: the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change."
   pattern: '(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)\|'
   raises: "A host raises, for a code of Neo4j's, the error its library raises for Neo4j's own failure: its GQLSTATE `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code `neo4j`, with the message after the bar. For DRIVINE_NOT_HELD it raises its error for a statement the store can't run as Neo4j would: this store can't hold or compute this; it is not a Neo4j error, and never one of Neo4j's codes. An error that carries no code is the store's own, raised as before, but for those `native` names."
   codes:
@@ -100,7 +100,7 @@ failures:
       gqlStatus: "22003"
       causes: ["22N03"]
       neo4j: "Neo.ClientError.Statement.ArgumentError"
-      meaning: "A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1."
+      meaning: "A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1. Neo4j reports `toInteger()` of a text past a long's range with the error code `Neo.ClientError.Statement.TypeError`, the rest with `ArgumentError`, beside the one GQLSTATE chain."
     - code: "22007>22N11"
       name: "TEMPORAL_FIELD_RANGE"
       gqlStatus: "22007"
@@ -2393,12 +2393,12 @@ cases:
           carrier: "raise"
           text: "ERROR: G1001|A node is deleted that still has relationships: delete them first, or DETACH DELETE it.\n  Where: PL/pgSQL function pg_temp_0.drivine_cypher_182c12507be79638b93fd1c5(jsonb) line 45 at RAISE"
         code: "G1001"
-      - note: "The store's temporal arithmetic function: SQLSTATE P0001."
+      - note: "Pending (the store layout's next change): the store's temporal arithmetic function raises its message alone, SQLSTATE P0001, as its body is part of the store layout, so it carries no code yet."
         failure:
           store: "postgres"
           carrier: "<graph>_temporal_arith"
-          text: "ERROR: 22G03>22N01|Cypher has no temporal arithmetic of the operator, kinds or values: +, date and date\n  Where: PL/pgSQL function drivine_temporal_arith(text,jsonb,jsonb) line 40 at RAISE"
-        code: "22G03>22N01"
+          text: "ERROR: Cypher has no temporal arithmetic of the operator, kinds or values: +, date and date\n  Where: PL/pgSQL function drivine_temporal_arith(text,jsonb,jsonb) line 40 at RAISE"
+        code: null
       - note: "The first code is the one: a bar in the message after it is the message's."
         failure:
           store: "postgres"
