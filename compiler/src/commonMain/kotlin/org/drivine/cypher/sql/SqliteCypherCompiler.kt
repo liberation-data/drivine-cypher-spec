@@ -358,6 +358,9 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * other's key (liberation-data/drivine-cypher-spec#917, drivine-cypher-spec#601).
      */
     override fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty?): String? {
+        // A list of no item but null holds nothing the comparison keeps: `x IN []` is false, `x IN [null]` null, which no
+        // condition keeps. So no node is read (drivine-cypher-spec#1025).
+        if (items.all { it == null }) return "0"
         val classes = items.filterNotNull().map { if (it is String) "text" else if (it is Boolean) "boolean" else "number" }.toSet()
         val kind = classes.singleOrNull() ?: return null
         return SqlText.arrowRead(property)?.let { (props, path) ->

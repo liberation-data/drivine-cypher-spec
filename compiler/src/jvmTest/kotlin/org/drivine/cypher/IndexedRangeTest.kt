@@ -107,6 +107,26 @@ class IndexedRangeTest {
         }
     }
 
+    /**
+     * `IN` a list of no item but null finds nothing, so its index test is false and the store reads no node, on SQLite and on
+     * Oracle, where it got no index test and read every node of the label to find none (drivine-cypher-spec#1025).
+     */
+    @Test
+    fun `IN an empty list or one of nulls reads no node`() {
+        val cypher = "MATCH (n:Msg) WHERE n.id IN \$l RETURN n.id"
+        for (list in listOf(emptyList<Any?>(), listOf(null), listOf(null, null))) {
+            val parameters = mapOf("l" to list)
+            assertTrue("(0 AND " in SqliteCypherCompiler(SqliteStore.GRAPH).compile(cypher, parameters).sql, "$list")
+            assertTrue("(1 = 0 AND " in org.drivine.cypher.sql.OracleCypherCompiler(SqliteStore.GRAPH).compile(cypher, parameters).sql, "$list")
+            SqliteStore().use { store ->
+                store.run("UNWIND range(1, 20) AS i CREATE (:Msg {id: 'm' + toString(i)})")
+                assertEquals(emptyList(), store.rows(cypher, parameters), "$list")
+            }
+        }
+        // Under NOT it is no conjunct the row must pass, so it has no index test, and every node is not in the list.
+        assertFalse("(0 AND " in SqliteCypherCompiler(SqliteStore.GRAPH).compile("MATCH (n:Msg) WHERE NOT n.id IN \$l RETURN n.id", mapOf("l" to emptyList<Any?>())).sql)
+    }
+
     @Test
     fun `a range is read from the index, and ordered by it where the condition fixes the property's kind`() {
         for ((cypher, parameters) in listOf(

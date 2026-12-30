@@ -343,7 +343,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
                 END
             """,
         )
-        return made + SqliteSql.fullTextCatchUp(nodes, side, spec.label, spec.keys)
+        return made + SqliteSql.fullTextCatchUp(nodes, side, spec.label, spec.keys, fromQueue = false)
     }
 
     /**

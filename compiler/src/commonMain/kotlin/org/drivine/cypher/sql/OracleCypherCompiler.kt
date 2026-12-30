@@ -2005,6 +2005,8 @@ class OracleCypherCompiler(
      * coalescing as each a condition reads is ([OracleSql.uncoalesced]) (liberation-data/drivine-cypher-spec#917).
      */
     override fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty?): String? {
+        // A list of no item but null holds nothing the comparison keeps, so no node is read (drivine-cypher-spec#1025).
+        if (items.all { it == null }) return "1 = 0"
         val kinds = items.filterNotNull().map { item ->
             when (item) { is String -> "string"; is Boolean -> "boolean"; is Number -> "number"; else -> return null }
         }.toSet()

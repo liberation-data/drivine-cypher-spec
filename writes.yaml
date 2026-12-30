@@ -216,6 +216,13 @@ cases:
       - cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.id ORDER BY n.id"
         parameters: {l: [null]}
         rows: []
+      - note: "An empty list holds nothing, so nothing is in it and everything is not in it, a node without the property too: null IN [] is false (drivine-cypher-spec#1025)."
+        cypher: "MATCH (n:CyWrite) WHERE n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: []}
+        rows: []
+      - cypher: "MATCH (n:CyWrite) WHERE NOT n.k IN $l RETURN n.id ORDER BY n.id"
+        parameters: {l: []}
+        rows: ["big", "bigf", "d", "e000", "emoji", "f1", "i1", "i2", "l", "none", "sB", "sa", "sab", "satop", "sb", "se", "t", "top", "topa"]
       - cypher: "MATCH (n:CyWrite) DETACH DELETE n"
         rows: []
 

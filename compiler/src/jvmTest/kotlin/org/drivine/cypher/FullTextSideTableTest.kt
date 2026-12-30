@@ -46,6 +46,22 @@ class FullTextSideTableTest {
         assertEquals(listOf(listOf("0")), store.sql(SqliteSql.fullTextBehind(side)), "the queue of $label.$key after $after")
     }
 
+    /**
+     * The catch-up reads the few nodes queued from the queue, each by its rowid, as the vector side table's does: written from
+     * the node table, a store with no statistics read every node of it to write the few queued (drivine-cypher-spec#1023).
+     */
+    @Test
+    fun `the catch-up reads the queued nodes by their rowid, not every node`() = store().use { store ->
+        store.run("UNWIND range(1, 3000) AS i CREATE (:Doc {id: toString(i), body: 'word ' + toString(i)})")
+        store.fullTextIndex("Doc", "body")
+        SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
+        store.run("UNWIND range(1, 3) AS i CREATE (:Doc {id: 'new' + toString(i), body: 'fresh'})")
+        val insert = SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).single { it.startsWith("INSERT") }
+        val plan = store.sql("EXPLAIN QUERY PLAN $insert").map { it.last() }
+        assertEquals(listOf("SCAN d", "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"), plan, insert)
+        assertIndexed(store, "three nodes made after the index was caught up")
+    }
+
     @Test
     fun `the side table is what a full reindex gives after each write, compiled or plain`() = store().use { store ->
         store.run("CREATE (:Doc {id: 'a', body: 'Alpha beta, ALPHA'}), (:Doc {id: 'b', body: 'gamma'}), (:Other {id: 'o', body: 'alpha delta'}), (:Doc {id: 'n'})")
