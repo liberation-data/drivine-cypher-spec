@@ -72,7 +72,7 @@ class FailCodeCarriedTest {
     fun `a pattern or a temporal text the store can't read fails with the store's own error, which failures_native maps, and a zone by name with Drivine's own`() {
         // Neo4j 2026.11.0 fails each with 22000>22N11: a pattern it can't read with the error code SemanticError, a text of a day
         // past its month's end and a time zone by no name a zone has with SyntaxError. The SQL hands the pattern and the text to
-        // the store, whose own error fails them (Postgres's 2201B and 22008, Oracle's ORA-1272x and ORA-01839, which host.yaml's
+        // the store, whose own error fails them (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, which host.yaml's
         // failures.native maps), as a test of either in SQL would need Java's regular expressions or grow every temporal text's
         // read. A zone read as it runs fails with DRIVINE_NOT_HELD whether it names a zone, which Neo4j answers, or none: telling
         // the two apart needs Java's zones, which the SQL has none of yet.
@@ -93,6 +93,8 @@ class FailCodeCarriedTest {
         "RETURN p.name =~ p.pat",
         "RETURN date(p.bad)",
         "RETURN localdatetime(p.bad + 'T10:00')",
+        "RETURN datetime(p.bad + 'T10:00Z')",
+        "RETURN localtime(p.bad)",
     )
 
     @Test
