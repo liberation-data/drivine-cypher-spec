@@ -10822,7 +10822,8 @@ abstract class SqlCypherCompiler(
                     }
                     return of(guard(temporals.ofCalendar(numbers, timezone, kind)))
                 }
-                return of(guard(temporals.of(numbers, timezone, kind, dayGiven = pastMonthEnd(function.name, written))))
+                // A time's day is no date's: its fields of a date are taken as they were, untested here or as the row reaches it ([Temporals.of]).
+                return of(guard(temporals.of(numbers, timezone, kind, dayGiven = dated && pastMonthEnd(function.name, written))))
             }
             fun refused(noun: String): Nothing = throw CompilerException("${function.name}() takes a text or a map of its fields, not $noun, as in Neo4j.")
             val given = when (val argument = arguments.single()) {
