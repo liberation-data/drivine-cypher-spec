@@ -112,6 +112,7 @@ class IndexedRangeTest {
      * Oracle, where it got no index test and read every node of the label to find none (drivine-cypher-spec#1025).
      */
     @Test
+    @OptIn(org.drivine.DrivineInternalApi::class)
     fun `IN an empty list or one of nulls reads no node`() {
         val cypher = "MATCH (n:Msg) WHERE n.id IN \$l RETURN n.id"
         for (list in listOf(emptyList<Any?>(), listOf(null), listOf(null, null))) {
@@ -123,6 +124,22 @@ class IndexedRangeTest {
                 assertEquals(emptyList(), store.rows(cypher, parameters), "$list")
             }
         }
+        // Where a row is kept, or a value given, as Neo4j gives them: x IN [] is false, x IN [null] null.
+        SqliteStore().use { store ->
+            store.run("UNWIND range(1, 3) AS i CREATE (:Msg {id: 'm' + toString(i)})")
+            store.rangeIndex("Msg", "id")
+            for ((cypher, rows) in listOf(
+                "OPTIONAL MATCH (n:Msg) WHERE n.id IN \$l RETURN n.id" to (listOf("null") to listOf("null")),
+                "MATCH (n:Msg {id: 'm1'}) RETURN n.id IN \$l" to (listOf("false") to listOf("null")),
+                "MATCH (n:Msg) WHERE none(x IN [1] WHERE n.id IN \$l) RETURN count(n)" to (listOf("3") to listOf("0")),
+            )) {
+                assertEquals(rows.first, store.rows(cypher, mapOf("l" to emptyList<Any?>())), "$cypher, []")
+                assertEquals(rows.second, store.rows(cypher, mapOf("l" to listOf(null))), "$cypher, [null]")
+            }
+        }
+        // A fragment's condition, as the object manager writes one, has the false test too.
+        val node = mapOf("n" to org.drivine.cypher.sql.FragmentVariable.Node("n_", listOf("Msg")))
+        assertTrue(SqliteCypherCompiler(SqliteStore.GRAPH).condition("n.id IN \$l", node, mapOf("l" to emptyList<Any?>())).terms.single().startsWith("(0 AND "))
         // Under NOT it is no conjunct the row must pass, so it has no index test, and every node is not in the list.
         assertFalse("(0 AND " in SqliteCypherCompiler(SqliteStore.GRAPH).compile("MATCH (n:Msg) WHERE NOT n.id IN \$l RETURN n.id", mapOf("l" to emptyList<Any?>())).sql)
     }
