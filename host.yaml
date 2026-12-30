@@ -7,7 +7,7 @@
 # store's error, wherever the store's own words put it, and raises the error Neo4j would have: by the code, not by the words.
 failures:
   format: "<code>[;<neo4j>]|<message>"
-  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names; or `<code>;<neo4j>|<message> <value>` where Neo4j gives the failure another error code than its code's `neo4j` beside the same GQLSTATE chain (`22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large`, `toInteger()` of a text past a long's range, where the chain's other failures are `ArgumentError`), so the error code travels with the failure and a host need not know the site. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern` anywhere in the error's text: the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes: that raise carries `22G03>22N01` whichever test held, where Neo4j gives some of them another code: `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`, so a host takes its code as the failure's kind, not as Neo4j's exact code, until each test raises its own (liberation-data/drivine-cypher-spec#1028)."
+  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names; or `<code>;<neo4j>|<message> <value>` where Neo4j gives the failure another error code than its code's `neo4j` beside the same GQLSTATE chain (`22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large`, `toInteger()` of a text past a long's range, where the chain's other failures are `ArgumentError`), so the error code travels with the failure and a host need not know the site. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern` anywhere in the error's text: the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes: that raise carries `22G03>22N01` whichever test held, where Neo4j gives some of them another code: `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`, so a host takes its code as the failure's kind, not as Neo4j's exact code, until each test raises its own (liberation-data/drivine-cypher-spec#1028). On Postgres and Oracle a regular expression the store can't read and a temporal value's text of a field past its range fail with the store's own error, which `native` maps, with Neo4j's error code for each. Not carried yet there, as measured against Neo4j 2026.11.0: a time zone read as it runs by no name a zone has (`timezone: 'abc'`, 22000>22N11, SyntaxError) fails as one by name does, with DRIVINE_NOT_HELD, as telling the two apart needs Java's zones, which the SQL has none of; on Postgres such a name is read into the value before the zone is tested, and its cast fails first (22007, `invalid input syntax for type timestamp`), which maps to nothing. And Oracle fails a pattern of its own syntax, `(?<`, which Neo4j can't read, with DRIVINE_NOT_HELD, as it can't tell it from one Java reads."
   pattern: '(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;(Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+))?\|'
   raises: "A host raises, for a code of Neo4j's, the error its library raises for Neo4j's own failure: its GQLSTATE `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code: group 2 of `pattern` where the text carries one after the chain, else the code's `neo4j`, with the message after the bar. For DRIVINE_NOT_HELD it raises its error for a statement the store can't run as Neo4j would: this store can't hold or compute this; it is not a Neo4j error, and never one of Neo4j's codes. An error that carries no code is the store's own, raised as before, but for those `native` names, each raised with its entry's `neo4j` where it has one, else its code's."
   codes:
@@ -180,7 +180,7 @@ failures:
       neo4j: null
       meaning: "Drivine's own: the statement is Cypher that Neo4j answers, and this store can't hold the value or the compiler can't work it out on it yet: a year past 9999, a time zone by name read as it runs, NaN stored on SQLite, `toString()` of a map read as it runs. Never one of Neo4j's errors."
   native:
-    - note: "Each an error a store raises itself, by its SQLSTATE, ORA- number or SQLite result code, which a host maps to the code beside it. Integer division by zero, which Postgres and Oracle raise themselves."
+    - note: "Each an error a store raises itself, by its SQLSTATE, ORA- number or SQLite result code, `error`, which a host maps to the code beside it: `error` names one, or several apart by spaces, and `message`, where an entry has it, is words the error's text holds too, as some SQLSTATEs name more than one failure. `neo4j`, where an entry has it, is Neo4j's error code for the failure, where it is not the code's own. Integer division by zero, which Postgres and Oracle raise themselves."
       store: "postgres"
       error: "22012"
       code: "22012>22N28"
@@ -197,6 +197,27 @@ failures:
     - store: "sqlite"
       error: "SQLITE_CONSTRAINT_UNIQUE"
       code: "22N79>22N80"
+    - note: "A regular expression worked out as the statement runs that the store can't read, which `=~` hands it as it is, and Neo4j fails as it reads the row: 22000>22N11 with the error code SemanticError (`'a' =~ '['`, `'(a'`, `'a{2,1}'`, Neo4j 2026.11.0). Postgres raises 2201B, invalid_regular_expression, for each. The store reads a pattern otherwise than Java in places, and the compiler fails those it knows by name first (DRIVINE_NOT_HELD), but a pattern Java reads and the store can't, should one reach it, is mapped too, though Neo4j answers it: the code is the failure's kind there, not Neo4j's exact one."
+      store: "postgres"
+      error: "2201B"
+      code: "22000>22N11"
+      neo4j: "Neo.ClientError.Statement.SemanticError"
+    - note: "Oracle's own errors of a regular expression it can't read, ORA-12725 to ORA-12733 (unmatched parentheses or bracket, a back reference, a range, a class, an interval, a pattern too long), as Postgres's 2201B. Oracle reads some patterns Neo4j fails, `'*a'` and `'a**'`, and gives their answer; it can't fail them."
+      store: "oracle"
+      error: "ORA-12725 ORA-12726 ORA-12727 ORA-12728 ORA-12729 ORA-12730 ORA-12731 ORA-12732 ORA-12733"
+      code: "22000>22N11"
+      neo4j: "Neo.ClientError.Statement.SemanticError"
+    - note: "A temporal value's text of a date or a time whose field is past its range, a day past its month's end, a month of 13, an hour of 25, a minute of 61, which Neo4j fails as it reads the row: 22000>22N11 with the error code SyntaxError (`date('2021-02-30')`, `localtime('25:00')`). The compiled SQL reads a text of a temporal value's shape with the store's cast, which fails it: Postgres's 22008 with the words `message` names, where its 22008 of a timestamp past its range (`timestamp out of range`) is none of these."
+      store: "postgres"
+      error: "22008"
+      message: "date/time field value out of range"
+      code: "22000>22N11"
+      neo4j: "Neo.ClientError.Statement.SyntaxError"
+    - note: "Oracle's cast of a date's text fails a day past its month's end (ORA-01839), a month past 12 (ORA-01843) and a day past 31 (ORA-01847). A local date and time's or a moment's text of such a day, and a time's of an hour or a minute past its range, Oracle reads as null, where Neo4j fails them: those give no failure to map."
+      store: "oracle"
+      error: "ORA-01839 ORA-01843 ORA-01847"
+      code: "22000>22N11"
+      neo4j: "Neo.ClientError.Statement.SyntaxError"
 
 cases:
   - name: "drivine_equal"
@@ -2431,6 +2452,18 @@ cases:
           carrier: "store"
           text: "ERROR: division by zero"
         code: null
+      - note: "The store's own error of a regular expression it can't read carries no code: Postgres's 2201B, which `failures.native` maps (measured, Postgres 17, `p.name =~ p.pat` of `'(a'`)."
+        failure:
+          store: "postgres"
+          carrier: "store"
+          text: "ERROR: invalid regular expression: parentheses () not balanced"
+        code: null
+      - note: "Nor a date's text of a day past its month's end, Postgres's 22008 of the words `failures.native` names (`date(p.bad)` of `'2021-02-30'`)."
+        failure:
+          store: "postgres"
+          carrier: "store"
+          text: "ERROR: date/time field value out of range: \"2021-02-30\""
+        code: null
       - note: "Nor is a word of five capitals before a bar a code where it is none of `failures.codes`."
         failure:
           store: "postgres"
@@ -2461,6 +2494,17 @@ cases:
           store: "oracle"
           carrier: "cast"
           text: "ORA-01722: unable to convert string value containing '2' to a number"
+        code: null
+      - note: "Oracle's own errors of a regular expression it can't read and of a date's text of a day past its month's end carry no code: `failures.native` maps them (measured, Oracle 23ai)."
+        failure:
+          store: "oracle"
+          carrier: "store"
+          text: "ORA-12726: unmatched bracket in regular expression"
+        code: null
+      - failure:
+          store: "oracle"
+          carrier: "store"
+          text: "ORA-01839: date not valid for month specified"
         code: null
       - note: "SQLite's `drivine_fail`, which each host raises with its argument."
         failure:

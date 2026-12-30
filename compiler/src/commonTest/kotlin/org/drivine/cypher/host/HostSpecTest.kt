@@ -87,13 +87,26 @@ class HostSpecTest {
             assertEquals(entry.neo4j, code["neo4j"]!!.textValue(), entry.code)
             assertTrue(code["meaning"]!!.textValue()!!.isNotBlank(), entry.code)
         }
-        for (native in failures["native"]!!) {
-            assertTrue(FailCode.entries.any { it.code == native["code"]!!.textValue() }, "native ${native["error"]}")
-            // An entry's own error code, where Neo4j gives the store's error another than its code's, is of Neo4j's form.
-            native["neo4j"]?.let { assertTrue(Regex(FailCode.NEO4J).matches(it.textValue()!!), "native ${native["error"]}: ${it.textValue()}") }
-        }
         val steps = cases.flatMap { case -> case["steps"]!!.filter { it.has("failure") } }
         assertTrue(steps.isNotEmpty(), "No failure step")
+        val stores = mapOf("postgres" to Regex("[0-9A-Z]{5}"), "oracle" to Regex("ORA-[0-9]{5}"), "sqlite" to Regex("SQLITE_[A-Z_]+"))
+        for (native in failures["native"]!!) {
+            val where = "native ${native["error"]}"
+            assertTrue(native.keys() - "note" in setOf(setOf("store", "error", "code"), setOf("store", "error", "code", "neo4j"), setOf("store", "error", "message", "code", "neo4j")), "$where: ${native.keys()}")
+            assertTrue(FailCode.entries.any { it.code == native["code"]!!.textValue() }, where)
+            val store = native["store"]!!.textValue()!!
+            for (error in native["error"]!!.textValue()!!.split(' ')) assertTrue(stores.getValue(store).matches(error), "$where: $error")
+            // An entry's own error code, where Neo4j gives the store's error another than its code's, is of Neo4j's form and not the code's.
+            native["neo4j"]?.let { own ->
+                assertTrue(Regex(FailCode.NEO4J).matches(own.textValue()!!), "$where: ${own.textValue()}")
+                assertTrue(FailCode.entries.single { it.code == native["code"]!!.textValue() }.neo4j != own.textValue(), "$where: the code's own needs no neo4j")
+            }
+            // An entry's words are those of a store's error a step pins, which carries no code of its own.
+            native["message"]?.let { words ->
+                val pinned = steps.filter { it["failure"]!!["store"]!!.textValue() == store && words.textValue()!! in it["failure"]!!["text"]!!.textValue()!! }
+                assertTrue(pinned.isNotEmpty() && pinned.all { it["code"]!!.isNull }, "$where: a step of the store's error with the words ${words.textValue()}")
+            }
+        }
     }
 
     @Test

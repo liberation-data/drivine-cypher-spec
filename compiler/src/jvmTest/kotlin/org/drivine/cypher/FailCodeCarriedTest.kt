@@ -69,6 +69,33 @@ class FailCodeCarriedTest {
     private val storesOwn = setOf(FailCode.DIVISION_BY_ZERO, FailCode.TEMPORAL_FIELD_RANGE, FailCode.DURATION_OVERFLOW)
 
     @Test
+    fun `a pattern or a temporal text the store can't read fails with the store's own error, which failures_native maps, and a zone by name with Drivine's own`() {
+        // Neo4j 2026.11.0 fails each with 22000>22N11: a pattern it can't read with the error code SemanticError, a text of a day
+        // past its month's end and a time zone by no name a zone has with SyntaxError. The SQL hands the pattern and the text to
+        // the store, whose own error fails them (Postgres's 2201B and 22008, Oracle's ORA-1272x and ORA-01839, which host.yaml's
+        // failures.native maps), as a test of either in SQL would need Java's regular expressions or grow every temporal text's
+        // read. A zone read as it runs fails with DRIVINE_NOT_HELD whether it names a zone, which Neo4j answers, or none: telling
+        // the two apart needs Java's zones, which the SQL has none of yet.
+        val wrong = mutableListOf<String>()
+        for ((name, compiler) in compilers) {
+            for (statement in storesOwnNative) {
+                val sql = compiler().compile(FailCodeSqliteTest.written(statement)).sql
+                if (listOf("'${FailCode.INVALID_VALUE.code}|", "'${FailCode.INVALID_VALUE.code};").any { it in sql }) wrong += "$name: $statement: carried, where the store fails it itself"
+            }
+            val zone = compiler().compile(FailCodeSqliteTest.written("RETURN datetime({year: 2020, timezone: p.name})")).sql
+            if (quoted(FailCode.DRIVINE_NOT_HELD) + "A time zone" !in zone) wrong += "$name: a zone read as it runs: DRIVINE_NOT_HELD wanted"
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    /** Those Postgres and Oracle fail with their own error, which host.yaml's failures.native maps to Neo4j's code. */
+    private val storesOwnNative = listOf(
+        "RETURN p.name =~ p.pat",
+        "RETURN date(p.bad)",
+        "RETURN localdatetime(p.bad + 'T10:00')",
+    )
+
+    @Test
     fun `a vector query read as it runs carries Neo4j's code for each failure on every SQL store`() {
         // Neo4j 2026.11.0: null 52N37>22N06; a number, a text, a map or a truth value 52N37>22N38>22N01; a list holding other than
         // numbers, null or lists among them, and one of no length by cosine 52N37>22NBG; of other dimensions 52N37>51N65.
