@@ -24,7 +24,10 @@ enum class FailCode(chain: String, val neo4j: String?) {
      */
     ENTITY_TYPE("22G03>22N27", "Neo.ClientError.Statement.SyntaxError"),
 
-    /** A value that can't be coerced to the number a function reads: `datetime.fromepoch('a', 0)`. */
+    /**
+     * A value that can't be coerced to the number a function reads: `datetime.fromepoch('a', 0)`, and of a list, a map, a truth
+     * value or a temporal value read as it runs.
+     */
     COERCION("22G03>22N37", "Neo.ClientError.Statement.TypeError"),
 
     /** A `MERGE` of a property that is null or NaN, which is equal to nothing, so nothing merges: `MERGE (:Q {k: null})`. */
@@ -54,10 +57,16 @@ enum class FailCode(chain: String, val neo4j: String?) {
     /** A temporal value made of a map whose fields are all null: `duration({days: null})`. */
     TEMPORAL_FIELD_NULL("22007>22N30", "Neo.ClientError.Statement.ArgumentError"),
 
-    /** A temporal value Neo4j can't make or measure from what it is given: `duration.inDays(localtime(), localtime())`. */
+    /**
+     * A temporal value Neo4j can't make or measure from what it is given, or a field of a date or a time that its kind has none
+     * of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`.
+     */
     TEMPORAL_VALUE("22000>22N11", "Neo.ClientError.Statement.TypeError"),
 
-    /** A field read of a temporal value that has none of the name: `date('2020-01-01').foo`. */
+    /**
+     * A field read of a temporal value that has none of the name, of a duration, an epoch, a time zone or an offset among them:
+     * `date('2020-01-01').foo`, `date().timezone`, `duration('P1D').hour`.
+     */
     TEMPORAL_FIELD_NAME("22G05>22N15", "Neo.ClientError.Statement.TypeError"),
 
     /** Integer arithmetic past a long's range: `9223372036854775807 + 1`. */
@@ -70,7 +79,10 @@ enum class FailCode(chain: String, val neo4j: String?) {
      */
     NUMBER_RANGE("22003>22N03", "Neo.ClientError.Statement.ArgumentError"),
 
-    /** A field of a temporal value given out of its range, or a day past its month's end: `date({month: 13})`. */
+    /**
+     * A field of a temporal value given out of its range, a day past its month's end, or a year past Neo4j's, from -999999999 to
+     * 999999999: `date({month: 13})`.
+     */
     TEMPORAL_FIELD_RANGE("22007>22N11", "Neo.ClientError.Statement.ArgumentError"),
 
     /** A fraction of a second out of its range: `datetime.fromepoch(0, 1000000000)`, `localtime({hour: 1, millisecond: 1000})`. */

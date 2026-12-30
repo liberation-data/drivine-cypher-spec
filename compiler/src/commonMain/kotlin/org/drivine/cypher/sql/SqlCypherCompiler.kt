@@ -8305,11 +8305,16 @@ abstract class SqlCypherCompiler(
                 val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
                 return truly("NOT ${isJsonNull(of)} AND (NOT ${typeOf(of)} = 'object' OR $temporalKey)")
             }
+            // Neo4j fails a field of a date or a time that another of those kinds has (`date().hour`) as one it can't process (22000),
+            // and any other key of a temporal value, of a duration, an epoch, a time zone or an offset among them, as a field by no
+            // name it has (22G05); a key of any other kind as a value of the wrong type.
+            val ofAnother = kinds.any { it != Temporal.DURATION.function } && temporals.fieldName(key) !in UNREAD_FIELDS
             return read.copy(sql = kindTested(test(map), read.sql) {
-                // Neo4j fails a key of a temporal value that has no field of the name (22G05), and of any other kind as a value of the wrong type.
                 shared(map) { (m) ->
-                    val failing = "CASE WHEN ${tagKind(m)} IS NOT NULL THEN ${failureOf(FailCode.TEMPORAL_FIELD_NAME(KEY_OF_KIND), kindNoun(m), m)} " +
-                        "ELSE ${failureOf(FailCode.TYPE_MISMATCH(KEY_OF_KIND), kindNoun(m), m)} END"
+                    val named = "WHEN ${tagKind(m)} IS NOT NULL THEN ${failureOf(FailCode.TEMPORAL_FIELD_NAME(KEY_OF_KIND), kindNoun(m), m)} "
+                    val another = if (!ofAnother) "" else
+                        "WHEN ${tagKind(m)} <> '${Temporal.DURATION.function}' THEN ${failureOf(FailCode.TEMPORAL_VALUE(KEY_OF_KIND), kindNoun(m), m)} "
+                    val failing = "CASE $another${named}ELSE ${failureOf(FailCode.TYPE_MISMATCH(KEY_OF_KIND), kindNoun(m), m)} END"
                     "CASE WHEN ${test(m)} THEN ${failed(failing)} ELSE ${readOf(m)} END"
                 }
             })
@@ -11230,8 +11235,9 @@ abstract class SqlCypherCompiler(
                         "CASE WHEN ${isJsonNull(x)} THEN ${failureOf(FailCode.TEMPORAL_CALL(FROM_EPOCH_KIND), "'$name() of null'", x)} ELSE ${number(x)} END"
                     } else {
                         val kind = "CASE WHEN ${isJsonNull(x)} THEN 'null' WHEN ${typeOf(x)} = 'number' THEN 'a float' ELSE 'a ' || ${kindNoun(x)} END"
-                        // Neo4j fails a text as one it can't coerce to a number (22N37), and any other value as no argument the function takes (42I51).
-                        "CASE WHEN ${integral(x)} THEN ${number(x)} WHEN ${typeOf(x)} = 'string' THEN ${failureOf(FailCode.COERCION(FROM_EPOCH_KIND), "'$name() of ' || $kind", x)} " +
+                        // Neo4j fails null and a float as no argument the function takes (42I51), and any other value, a text, a list, a
+                        // map, a truth value or a temporal value, as one it can't coerce to a number (22N37).
+                        "CASE WHEN ${integral(x)} THEN ${number(x)} WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ${failureOf(FailCode.COERCION(FROM_EPOCH_KIND), "'$name() of ' || $kind", x)} " +
                             "ELSE ${failureOf(FailCode.TEMPORAL_CALL(FROM_EPOCH_KIND), "'$name() of ' || $kind", x)} END"
                     }
                 }
@@ -14864,6 +14870,12 @@ abstract class SqlCypherCompiler(
 
         /** A statement that writes [notProperty] of [what] failing as it runs, with Neo4j's code: a map is of the wrong type, a list one no property holds. */
         fun propertyRefusal(what: String) = (if (what == "a map") FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST)(notProperty(what))
+
+        /**
+         * The fields of a temporal value that Neo4j reads apart from a date's and a time's fields: of one that has none of them, it
+         * fails the key as a field by no name it has (22G05), not as one of another kind it can't process (22000).
+         */
+        val UNREAD_FIELDS = setOf("epochSeconds", "epochMillis", "timezone", "offset", "offsetMinutes", "offsetSeconds")
 
         /** What a field [key] of a temporal value out of its range fails with, as Neo4j fails it: a fraction of a second (22N03), any other field (22N11). */
         fun rangeCode(key: String) = if (key == "millisecond" || key == "microsecond" || key == "nanosecond") FailCode.FRACTION_RANGE else FailCode.TEMPORAL_FIELD_RANGE

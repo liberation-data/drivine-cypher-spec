@@ -28,7 +28,7 @@ failures:
       gqlStatus: "22G03"
       causes: ["22N37"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "A value that can't be coerced to the number a function reads: `datetime.fromepoch('a', 0)`."
+      meaning: "A value that can't be coerced to the number a function reads: `datetime.fromepoch('a', 0)`, and of a list, a map, a truth value or a temporal value read as it runs."
     - code: "22G03>22N31"
       name: "MERGE_NULL"
       gqlStatus: "22G03"
@@ -82,13 +82,13 @@ failures:
       gqlStatus: "22000"
       causes: ["22N11"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "A temporal value Neo4j can't make or measure from what it is given: `duration.inDays(localtime(), localtime())`."
+      meaning: "A temporal value Neo4j can't make or measure from what it is given, or a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
     - code: "22G05>22N15"
       name: "TEMPORAL_FIELD_NAME"
       gqlStatus: "22G05"
       causes: ["22N15"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "A field read of a temporal value that has none of the name: `date('2020-01-01').foo`."
+      meaning: "A field read of a temporal value that has none of the name, of a duration, an epoch, a time zone or an offset among them: `date('2020-01-01').foo`, `date().timezone`, `duration('P1D').hour`."
     - code: "22003>22N28"
       name: "ARITHMETIC_OVERFLOW"
       gqlStatus: "22003"
@@ -106,7 +106,7 @@ failures:
       gqlStatus: "22007"
       causes: ["22N11"]
       neo4j: "Neo.ClientError.Statement.ArgumentError"
-      meaning: "A field of a temporal value given out of its range, or a day past its month's end: `date({month: 13})`."
+      meaning: "A field of a temporal value given out of its range, a day past its month's end, or a year past Neo4j's, from -999999999 to 999999999: `date({month: 13})`."
     - code: "22007>22N03"
       name: "FRACTION_RANGE"
       gqlStatus: "22007"
