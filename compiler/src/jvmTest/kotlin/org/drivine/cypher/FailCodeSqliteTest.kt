@@ -28,6 +28,28 @@ class FailCodeSqliteTest {
     }
 
     @Test
+    fun `a year past Neo4j's given by a parameter fails with Neo4j's code, and Neo4j's last year with Drivine's own`() {
+        // Neo4j 2026.11.0 fails a year past 999999999 or before -999999999 as out of its range (22007>22N11), the week-based
+        // year too; it makes a date of 999999999, which no store holds.
+        val wrong = mutableListOf<String>()
+        val cases = listOf(
+            Triple("RETURN date({year: ${'$'}y})", 1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+            Triple("RETURN date({year: ${'$'}y})", -1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+            Triple("RETURN date({year: ${'$'}y})", 999999999L, FailCode.DRIVINE_NOT_HELD),
+            Triple("RETURN date({year: ${'$'}y})", -999999999L, FailCode.DRIVINE_NOT_HELD),
+            Triple("RETURN date({year: ${'$'}y, week: 1})", 1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+            Triple("RETURN localdatetime({year: ${'$'}y, ordinalDay: 1})", -1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+        )
+        for ((statement, year, code) in cases) SqliteStore().use { store ->
+            store.run(seed)
+            val outcome = store.run(written(statement), mapOf("y" to year))
+            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
+            if (read != code) wrong += "$statement, ${'$'}y = $year: ${code.code} wanted, ${read?.code} read, of $outcome"
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
@@ -89,6 +111,27 @@ class FailCodeSqliteTest {
             "RETURN date({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN date({year: -999999999 - p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN localdatetime({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            // Neo4j's own last years, which the store holds none of, and the week, quarter and ordinal forms past them.
+            "RETURN date({year: 999999998 + p.n})" to FailCode.DRIVINE_NOT_HELD,
+            "RETURN datetime({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 999999999 + p.n, week: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 999999999 + p.n, quarter: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 999999999 + p.n, ordinalDay: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: -999999999 - p.n, ordinalDay: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: -999999998 - p.n, week: 1})" to FailCode.DRIVINE_NOT_HELD,
+            // A field of each kind read in reduce()'s step, as Neo4j 2026.11.0 failed each: one only another kind of date or time
+            // has 22000>22N11, an epoch, a time zone, an offset or a duration's field 22G05>22N15.
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.epochSeconds)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.offsetMinutes)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.days)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.nanosecond)" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.HOUR)" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.year)" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.week)" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.epochSeconds)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hours)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
         )
 
