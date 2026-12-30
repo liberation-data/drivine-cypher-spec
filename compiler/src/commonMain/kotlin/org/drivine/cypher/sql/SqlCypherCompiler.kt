@@ -13817,7 +13817,7 @@ abstract class SqlCypherCompiler(
          * one does, which a value made of it takes in: its own, `(SELECT bad …) = 1`, or where it tests nothing itself, those of
          * its parts. A function of texts makes its own ([besideGathered]), as #1004 did, and any other value its own of its parts
          * ([chainedIn]), a `CASE` of its results ([caseChained]); each takes in the others', so a nesting is bound level by level
-         * whatever joins its levels (#1013).
+         * whatever value joins its levels (#1013), but a truth value, which none is ([chainedIn]).
          */
         private val gatheredChains = mutableMapOf<String, Pair<String, List<String>>>()
 
@@ -13901,8 +13901,11 @@ abstract class SqlCypherCompiler(
          * are bound by [caseChained]. None within an expression that aggregates, whose tests are of its rows read, nor one that
          * calls `rand()` or `randomUUID()` ([isAnew]), nor within a side of `AND` or `OR` or a list comprehension's body
          * ([unchained]), nor where SQL is only probed or values are not bound here ([bindsHere]); none of a temporal value a store
-         * binds in two steps ([TemporalSql.stepped]); and on Oracle, of a function of texts' arguments, only its first, as its
-         * texts bind a property beside a long value themselves ([bindsBesideTexts], #370).
+         * binds in two steps ([TemporalSql.stepped]), nor of a truth value, a comparison's, `NOT`'s, `XOR`'s or a predicate's,
+         * which is no JSON value: it is not bound, nor does it bind its parts, so a nesting a truth value joins,
+         * `toInteger(round(…) > 0)`, still reads each level below it whole in its test, as before; and on Oracle, of a function
+         * of texts' arguments, only its first, as its texts bind a property beside a long value themselves ([bindsBesideTexts],
+         * #370).
          */
         private fun chainedIn(expression: Expression, value: Value, parts: List<Value>, gathering: MutableList<String>, mark: Int) {
             if (!checking || probing || !bindsHere || unchainedDepth > 0 || value !is Value.Json || mark >= gathering.size || parts.isEmpty()) return
@@ -15816,7 +15819,11 @@ abstract class SqlCypherCompiler(
         /** Where a part of an expression is reached whatever the row, as a `CASE`'s first condition is: see `reachedWhere`. */
         private const val ALWAYS_REACHED = "1 = 1"
 
-        /** The operators whose sides `chainedIn` binds none of: Neo4j may work out one alone. */
+        /**
+         * The operators whose sides `chainedIn` binds none of: of `AND` and `OR`, Neo4j may work out one alone (`unchained`);
+         * `XOR`, whose value needs both sides, so they stay in the chain beneath it, gives a truth value, as they do, which
+         * `chainedIn` binds nothing of.
+         */
         private val UNBOUND_SIDES = setOf(Operator.AND, Operator.OR, Operator.XOR)
 
         /**

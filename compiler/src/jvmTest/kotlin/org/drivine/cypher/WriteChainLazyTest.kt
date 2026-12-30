@@ -126,4 +126,28 @@ class WriteChainLazyTest {
             }
         }
     }
+
+    @Test
+    fun `each level joined by an operator, a map's key or a slice reads the one below it once, and so does a side of XOR`() {
+        // The joins `chainedIn` binds that NestingSizeTest's connectors don't reach: a negation, an arithmetic operator, a key of a
+        // map written and an item of a slice, each between two levels of round() by a precision read from the row. And beneath a
+        // side of XOR, whose value needs both sides, so it stays in the chain, as a side of AND or OR doesn't.
+        val joins = mapOf<String, (String) -> String>(
+            "negation" to { e -> "-$e" },
+            "plus" to { e -> "$e + n.z" },
+            "key" to { e -> "{v: $e}.v" },
+            "slice" to { e -> "[$e, 1][0..1][0]" },
+        )
+        listOf(SqliteCypherCompiler("g"), PostgresCypherCompiler("g"), OracleCypherCompiler("g")).forEach { compiler ->
+            fun grows(name: String, statement: (Int) -> String) {
+                val lengths = (2..5).map { depth -> compiler.compile(statement(depth)).sql.length }
+                val increments = lengths.zipWithNext { a, b -> b - a }
+                assertTrue(increments.last() < increments.first() * 11 / 10 + 200, "${compiler::class.simpleName}: $name: $lengths")
+            }
+            joins.forEach { (name, join) ->
+                grows(name) { depth -> "MATCH (n:T) SET n.r = " + (2..depth).fold("round(n.x, n.k)") { e, _ -> "round(${join(e)}, n.k)" } }
+            }
+            grows("XOR") { depth -> "MATCH (n:T) SET n.r = n.c XOR ${nested("n.s", depth)} > 0" }
+        }
+    }
 }
