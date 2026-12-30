@@ -63,7 +63,11 @@ enum class FailCode(chain: String, val neo4j: String?) {
     /** Integer arithmetic past a long's range: `9223372036854775807 + 1`. */
     ARITHMETIC_OVERFLOW("22003>22N28", "Neo.ClientError.Statement.ArithmeticError"),
 
-    /** A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1. */
+    /**
+     * A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1.
+     * Neo4j reports `toInteger()` of a text past a long's range with the error code `Neo.ClientError.Statement.TypeError`, the
+     * rest with [neo4j]'s `ArgumentError`, beside the one GQLSTATE chain.
+     */
     NUMBER_RANGE("22003>22N03", "Neo.ClientError.Statement.ArgumentError"),
 
     /** A field of a temporal value given out of its range, or a day past its month's end: `date({month: 13})`. */
@@ -162,7 +166,9 @@ data class Failure(val code: FailCode, val message: String) {
  * The failures one statement defers, each at a site of its own: where a statement tests rows first and raises once after, as a
  * write that sets a flag in a lazy branch and fails at the end, it numbers each failure by [site], keeps the number in an
  * integer column or variable, and raises [payloads] of it, the [Failure.payload] of the site the number names, so a deferred
- * failure carries the code and message its eager form would. One per statement: the numbers are its own.
+ * failure carries the code and message its eager form would. One per statement: the numbers are its own. Nothing calls it
+ * yet: a statement that writes raises its gathered tests of kinds only the row tells as one failure, `22G03>22N01`
+ * (`SqlCypherCompiler.KIND_ONLY_THE_ROW_TELLS`), whichever test held.
  */
 class FailureSites {
 

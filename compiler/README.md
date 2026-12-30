@@ -810,9 +810,12 @@ cast (ORA-01722) loses it with the message. A failure raised inside a function t
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where
-the store keeps no such function, carries it. A failure raised later in the statement than where it is found takes its
-site's number from the statement's `FailureSites`, which writes the `CASE` of each number's payload, byte for byte the
-eager failure's text.
+the store keeps no such function, carries it. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes
+(`KIND_ONLY_THE_ROW_TELLS`): that raise carries `22G03>22N01`, the code of the operators, conditions, indexes and keys
+among them, whichever test held, where Neo4j gives a function's argument of the wrong kind `22N38>22N01`, a temporal value
+made of a number `42001>42I51` and a temporal value's field by no name it has `22G05>22N15`. `FailureSites` numbers the
+failures a statement defers and writes the `CASE` of each number's payload, byte for byte the eager failure's text, for the
+raise to give each test's own; nothing calls it yet.
 
 ### The parser's caches
 
