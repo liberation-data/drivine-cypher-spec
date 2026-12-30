@@ -3117,7 +3117,7 @@ class OracleCypherCompiler(
                 "CASE WHEN REGEXP_LIKE(SUBSTR($d, $places + 1), '[1-9]') THEN '.5' END)"
             "CASE WHEN $d IS NULL OR $k < 1 THEN JSON_SCALAR(0) ELSE " + shared(cut) { (v) ->
                 "JSON_SCALAR(CASE WHEN $v NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} " +
-                    "THEN ${textFailure(FailCode.NUMBER_RANGE("integer,"), "$s || ', is too large'")} ELSE TRUNC($v) END)"
+                    "THEN ${textFailure(FailCode.NUMBER_RANGE("integer,", FailCode.TO_INTEGER_RANGE), "$s || ', is too large'")} ELSE TRUNC($v) END)"
             } + " END"
         } + " END"
     }

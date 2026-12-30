@@ -1,6 +1,7 @@
 package org.drivine.cypher
 
 import org.drivine.cypher.sql.FailCode
+import org.drivine.cypher.sql.Failure
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqlCypherCompiler
@@ -24,8 +25,15 @@ class FailCodeCarriedTest {
         "Oracle, g_fail" to { OracleCypherCompiler("g").also { it.failStored = true } },
     )
 
-    /** The code as the compiled SQL writes it, at the start of a text its carrier raises. */
-    private fun quoted(code: FailCode) = "'${code.code}|"
+    /**
+     * The code as the compiled SQL writes it, at the start of a text its carrier raises, of [statement]: with Neo4j's error code
+     * after it where Neo4j gives the statement's failure another than its code's ([neo4jOwn]).
+     */
+    private fun quoted(code: FailCode, statement: String = "") =
+        "'" + Failure(code, "", neo4jOwn.entries.firstOrNull { it.key in statement }?.value ?: code.neo4j).payload()
+
+    /** The statements whose failure Neo4j reports with another error code than its code's, beside the same chain, and that code. */
+    private val neo4jOwn = mapOf("toInteger(p.big)" to FailCode.TO_INTEGER_RANGE)
 
     @Test
     fun `each statement Neo4j fails as it runs carries Neo4j's code in its SQL on Postgres and Oracle`() {
@@ -41,9 +49,9 @@ class FailCodeCarriedTest {
             // Oracle refuses reduce() in a statement that writes.
             if (compiler() is OracleCypherCompiler && "reduce(" in statement) continue
             val sql = compiler().compile(statement).sql
-            if (quoted(code) !in sql) {
-                val carried = Regex("'([0-9A-Z_>]+)\\|").findAll(sql).map { it.groupValues[1] }.toSet()
-                wrong += "$name: $statement: ${code.code} wanted, $carried carried"
+            if (quoted(code, statement) !in sql) {
+                val carried = Regex("'([0-9A-Z_>]+(;[A-Za-z.]+)?)\\|").findAll(sql).map { it.groupValues[1] }.toSet()
+                wrong += "$name: $statement: ${quoted(code, statement)} wanted, $carried carried"
             }
         }
         // The rest carry no code: integer division by zero the store fails itself (22012, ORA-01476), which failures.native maps;
@@ -52,7 +60,7 @@ class FailCodeCarriedTest {
         // midnight (`localtime({hour: 24})` gives 00:00:00, a datetime's the next day's), where Neo4j fails it (22007>22N11).
         for ((name, compiler) in compilers) for ((statement, code) in FailCodeSqliteTest.pending.filter { it.second in storesOwn }) {
             val sql = compiler().compile(FailCodeSqliteTest.written(statement)).sql
-            if (quoted(code) in sql) wrong += "$name: $statement: ${code.code} carried, where the store fails it itself: move it to those carried"
+            if (listOf("'${code.code}|", "'${code.code};").any { it in sql }) wrong += "$name: $statement: ${code.code} carried, where the store fails it itself: move it to those carried"
         }
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }

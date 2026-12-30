@@ -7,6 +7,7 @@ import org.drivine.cypher.store.ddl.PostgresDdl
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -32,6 +33,27 @@ class FailCodeTest {
         assertNull(FailCode.of("ERROR: division by zero"))
         assertNull(FailCode.of("ERROR: \"ABCDE|x\""))
         assertNull(FailCode.of("ERROR: 22G03>22N01 without a bar"))
+    }
+
+    @Test
+    fun `a failure whose Neo4j error code is not its code's carries it after the chain and a host reads it out`() {
+        val toInteger = FailCode.NUMBER_RANGE("integer, 1e20, is too large", FailCode.TO_INTEGER_RANGE)
+        assertEquals("22003>22N03;Neo.ClientError.Statement.TypeError|integer, 1e20, is too large", toInteger.text)
+        // The code's own is written as before, the chain alone.
+        assertEquals("22003>22N03|x", FailCode.NUMBER_RANGE("x", "Neo.ClientError.Statement.ArgumentError").text)
+        assertEquals(Carried(FailCode.NUMBER_RANGE, FailCode.TO_INTEGER_RANGE), FailCode.carried("ERROR: invalid input syntax for type integer: \"${toInteger.text}\""))
+        assertEquals(Carried(FailCode.NUMBER_RANGE, "Neo.ClientError.Statement.ArgumentError"), FailCode.carried("ORA-20419: 22003>22N03|x"))
+        assertEquals(Carried(FailCode.DRIVINE_NOT_HELD, null), FailCode.carried("DRIVINE_NOT_HELD|A year"))
+        assertEquals(FailCode.INVALID_VALUE, FailCode.of("22000>22N11;${FailCode.REGEX_INVALID}|Invalid Regex: ["))
+        // An error code of no form of Neo4j's carries no code; Drivine's own takes none, and another is of Neo4j's form.
+        assertNull(FailCode.of("22003>22N03;TypeError|x"))
+        assertFails { FailCode.DRIVINE_NOT_HELD("x", FailCode.TO_INTEGER_RANGE) }
+        assertFails { FailCode.NUMBER_RANGE("x", "TypeError") }
+        assertFails { FailCode.NUMBER_RANGE("x", null) }
+        // A deferred site of its own error code is another site.
+        val sites = FailureSites()
+        assertEquals(1, sites.site(FailCode.NUMBER_RANGE("x")))
+        assertEquals(2, sites.site(FailCode.NUMBER_RANGE("x", FailCode.TO_INTEGER_RANGE)))
     }
 
     @Test

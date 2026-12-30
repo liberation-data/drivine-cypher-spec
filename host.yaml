@@ -6,10 +6,10 @@
 # the same statement over the same row, fails with Neo4j's code at the start of its message. A host reads the code out of the
 # store's error, wherever the store's own words put it, and raises the error Neo4j would have: by the code, not by the words.
 failures:
-  format: "<code>|<message>"
-  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern` anywhere in the error's text: the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes: that raise carries `22G03>22N01` whichever test held, where Neo4j gives some of them another code: `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`, so a host takes its code as the failure's kind, not as Neo4j's exact code, until each test raises its own (liberation-data/drivine-cypher-spec#1028)."
-  pattern: '(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)\|'
-  raises: "A host raises, for a code of Neo4j's, the error its library raises for Neo4j's own failure: its GQLSTATE `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code `neo4j`, with the message after the bar. For DRIVINE_NOT_HELD it raises its error for a statement the store can't run as Neo4j would: this store can't hold or compute this; it is not a Neo4j error, and never one of Neo4j's codes. An error that carries no code is the store's own, raised as before, but for those `native` names."
+  format: "<code>[;<neo4j>]|<message>"
+  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names; or `<code>;<neo4j>|<message> <value>` where Neo4j gives the failure another error code than its code's `neo4j` beside the same GQLSTATE chain (`22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large`, `toInteger()` of a text past a long's range, where the chain's other failures are `ArgumentError`), so the error code travels with the failure and a host need not know the site. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern` anywhere in the error's text: the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes: that raise carries `22G03>22N01` whichever test held, where Neo4j gives some of them another code: `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`, so a host takes its code as the failure's kind, not as Neo4j's exact code, until each test raises its own (liberation-data/drivine-cypher-spec#1028)."
+  pattern: '(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;(Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+))?\|'
+  raises: "A host raises, for a code of Neo4j's, the error its library raises for Neo4j's own failure: its GQLSTATE `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code: group 2 of `pattern` where the text carries one after the chain, else the code's `neo4j`, with the message after the bar. For DRIVINE_NOT_HELD it raises its error for a statement the store can't run as Neo4j would: this store can't hold or compute this; it is not a Neo4j error, and never one of Neo4j's codes. An error that carries no code is the store's own, raised as before, but for those `native` names, each raised with its entry's `neo4j` where it has one, else its code's."
   codes:
     - code: "22G03>22N01"
       name: "TYPE_MISMATCH"
@@ -82,7 +82,7 @@ failures:
       gqlStatus: "22000"
       causes: ["22N11"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with, as a regular expression it can't read fails with too. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
+      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code `TypeError` but for two: a regular expression it can't read, `'a' =~ '['`, `SemanticError`, and a temporal value's text that names no day, `date('2021-02-30')`, or a time zone by no name a zone has, `SyntaxError`, which each carries after the chain. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
     - code: "22G05>22N15"
       name: "TEMPORAL_FIELD_NAME"
       gqlStatus: "22G05"
@@ -100,7 +100,7 @@ failures:
       gqlStatus: "22003"
       causes: ["22N03"]
       neo4j: "Neo.ClientError.Statement.ArgumentError"
-      meaning: "A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1. Neo4j reports `toInteger()` of a text past a long's range with the error code `Neo.ClientError.Statement.TypeError`, the rest with `ArgumentError`, beside the one GQLSTATE chain."
+      meaning: "A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1. Neo4j reports `toInteger()` of a text past a long's range with the error code `Neo.ClientError.Statement.TypeError`, which its failure carries after the chain, the rest with `ArgumentError`, beside the one GQLSTATE chain."
     - code: "22007>22N11"
       name: "TEMPORAL_FIELD_RANGE"
       gqlStatus: "22007"
@@ -2370,6 +2370,26 @@ cases:
           carrier: "cast"
           text: "ERROR: invalid input syntax for type integer: \"22003>22N28|Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): 9223372036854775808\""
         code: "22003>22N28"
+      - note: "A failure whose error code is not its code's carries Neo4j's after the chain: `toInteger()` of a text past a long's range, which Neo4j reports as a TypeError where the chain's other failures are ArgumentErrors. `neo4j` is the error code a host raises it with."
+        failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large\""
+        code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.TypeError"
+      - note: "Where the text carries none after the chain, the error code is the code's `neo4j`."
+        failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"22003>22N03|SKIP and LIMIT take a whole number of 0 or more, not -1\""
+        code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.ArgumentError"
+      - note: "An error code after the chain that is none of Neo4j's form, `Neo.<classification>.<category>.<title>`, makes the text carry no code."
+        failure:
+          store: "postgres"
+          carrier: "cast"
+          text: "ERROR: invalid input syntax for type integer: \"22003>22N03;TypeError|integer, 99999999999999999999, is too large\""
+        code: null
       - note: "A code of three: Neo4j's vector query of a text."
         failure:
           store: "postgres"
@@ -2423,6 +2443,13 @@ cases:
           carrier: "<graph>_fail"
           text: "ORA-20419: 22G03>22N01|A condition is a truth value or null, as in Neo4j, not a number\nORA-06512: at \"DRIVINE.DRIVINE_FAIL\", line 6"
         code: "22G03>22N01"
+      - note: "Oracle's `<graph>_fail` hands on the error code after the chain too."
+        failure:
+          store: "oracle"
+          carrier: "<graph>_fail"
+          text: "ORA-20419: 22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large\nORA-06512: at \"DRIVINE.DRIVINE_FAIL\", line 6"
+        code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.TypeError"
       - note: "A write's procedure raises ORA-20000."
         failure:
           store: "oracle"
