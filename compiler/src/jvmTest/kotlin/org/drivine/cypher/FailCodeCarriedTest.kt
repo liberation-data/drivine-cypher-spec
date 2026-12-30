@@ -47,7 +47,9 @@ class FailCodeCarriedTest {
             }
         }
         // The rest carry no code: integer division by zero the store fails itself (22012, ORA-01476), which failures.native maps;
-        // a time's hour past 23 and a duration scaled by NaN the SQL tests for nowhere yet, so the store's own reading decides.
+        // a duration scaled by NaN fails inside the store's temporal arithmetic function, whose body keeps its message alone until
+        // the store layout's next change; and a time's hour of 24 the SQL doesn't test, which Postgres and Oracle both read as
+        // midnight (`localtime({hour: 24})` gives 00:00:00, a datetime's the next day's), where Neo4j fails it (22007>22N11).
         for ((name, compiler) in compilers) for ((statement, code) in (FailCodeSqliteTest.hosted + FailCodeSqliteTest.pending).filter { it.first in storesOwn }) {
             val sql = compiler().compile(FailCodeSqliteTest.written(statement)).sql
             if (quoted(code) in sql) wrong += "$name: $statement: ${code.code} carried, where the store fails it itself: move it to those carried"

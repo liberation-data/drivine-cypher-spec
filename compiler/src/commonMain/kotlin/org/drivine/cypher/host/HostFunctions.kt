@@ -238,7 +238,7 @@ object HostFunctions {
             return@HostFunction result.error(FailCode.DRIVINE_NOT_HELD(e.message!!).text)
         } catch (e: IllegalArgumentException) {
             // A pattern Java refuses, which Neo4j fails `=~` of with 22000>22N11 ("Invalid Regex: …").
-            return@HostFunction result.error(FailCode.TEMPORAL_VALUE("Invalid Regex: ${e.message ?: pattern}").text)
+            return@HostFunction result.error(FailCode.INVALID_VALUE("Invalid Regex: ${e.message ?: pattern}").text)
         }
         result.int(if (compiled.find(text) != null) 1 else 0)
     }

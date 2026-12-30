@@ -28,6 +28,28 @@ class FailCodeSqliteTest {
     }
 
     @Test
+    fun `a year past Neo4j's given by a parameter fails with Neo4j's code, and Neo4j's last year with Drivine's own`() {
+        // Neo4j 2026.11.0 fails a year past 999999999 or before -999999999 as out of its range (22007>22N11), the week-based
+        // year too; it makes a date of 999999999, which no store holds.
+        val wrong = mutableListOf<String>()
+        val cases = listOf(
+            Triple("RETURN date({year: ${'$'}y})", 1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+            Triple("RETURN date({year: ${'$'}y})", -1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+            Triple("RETURN date({year: ${'$'}y})", 999999999L, FailCode.DRIVINE_NOT_HELD),
+            Triple("RETURN date({year: ${'$'}y})", -999999999L, FailCode.DRIVINE_NOT_HELD),
+            Triple("RETURN date({year: ${'$'}y, week: 1})", 1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+            Triple("RETURN localdatetime({year: ${'$'}y, ordinalDay: 1})", -1000000000L, FailCode.TEMPORAL_FIELD_RANGE),
+        )
+        for ((statement, year, code) in cases) SqliteStore().use { store ->
+            store.run(seed)
+            val outcome = store.run(written(statement), mapOf("y" to year))
+            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
+            if (read != code) wrong += "$statement, ${'$'}y = $year: ${code.code} wanted, ${read?.code} read, of $outcome"
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
@@ -73,7 +95,7 @@ class FailCodeSqliteTest {
             "RETURN datetime({year: 2020, month: 12 + p.n, day: 1, time: localtime('10:00')})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 999 + p.n})" to FailCode.FRACTION_RANGE,
             "RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: -p.n})" to FailCode.FRACTION_RANGE,
-            "RETURN duration.inDays(localtime({hour: p.n}), localtime({hour: 2}))" to FailCode.TEMPORAL_VALUE,
+            "RETURN duration.inDays(localtime({hour: p.n}), localtime({hour: 2}))" to FailCode.INVALID_VALUE,
             "RETURN duration({days: p.f / 0.0})" to FailCode.DURATION_OVERFLOW,
             "RETURN datetime.fromepoch(p.xs, 0)" to FailCode.COERCION,
             "RETURN datetime.fromepoch(p.flag, 0)" to FailCode.COERCION,
@@ -81,7 +103,7 @@ class FailCodeSqliteTest {
             "RETURN datetime.fromepochmillis(p.xs)" to FailCode.COERCION,
             "WITH p, [{a: 1}, 1][p.n - 1] AS x RETURN datetime.fromepochmillis(x)" to FailCode.COERCION,
             // A key read in reduce()'s step fails as it runs, not gathered.
-            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.INVALID_VALUE,
             "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [p.n, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.TYPE_MISMATCH,
@@ -90,6 +112,27 @@ class FailCodeSqliteTest {
             "RETURN date({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN date({year: -999999999 - p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN localdatetime({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            // Neo4j's own last years, which the store holds none of, and the week, quarter and ordinal forms past them.
+            "RETURN date({year: 999999998 + p.n})" to FailCode.DRIVINE_NOT_HELD,
+            "RETURN datetime({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 999999999 + p.n, week: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 999999999 + p.n, quarter: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 999999999 + p.n, ordinalDay: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: -999999999 - p.n, ordinalDay: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: -999999998 - p.n, week: 1})" to FailCode.DRIVINE_NOT_HELD,
+            // A field of each kind read in reduce()'s step, as Neo4j 2026.11.0 failed each: one only another kind of date or time
+            // has 22000>22N11, an epoch, a time zone, an offset or a duration's field 22G05>22N15.
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.epochSeconds)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.offsetMinutes)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.days)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.nanosecond)" to FailCode.INVALID_VALUE,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.HOUR)" to FailCode.INVALID_VALUE,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.year)" to FailCode.INVALID_VALUE,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.week)" to FailCode.INVALID_VALUE,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.epochSeconds)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hours)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
         )
 
@@ -103,7 +146,7 @@ class FailCodeSqliteTest {
             "RETURN p.n % 0" to FailCode.DIVISION_BY_ZERO,
             "RETURN p.n / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
             "RETURN p.dur / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
-            "RETURN p.name =~ p.pat" to FailCode.TEMPORAL_VALUE,
+            "RETURN p.name =~ p.pat" to FailCode.INVALID_VALUE,
             "RETURN date('9999-12-31') + duration({days: p.n})" to FailCode.DRIVINE_NOT_HELD,
             "RETURN p.d + duration({years: 9000 * p.n})" to FailCode.DRIVINE_NOT_HELD,
         )
@@ -121,7 +164,7 @@ class FailCodeSqliteTest {
          */
         internal val gathered = listOf(
             "RETURN p.d.foo" to FailCode.TEMPORAL_FIELD_NAME,
-            "RETURN p.d.hour" to FailCode.TEMPORAL_VALUE,
+            "RETURN p.d.hour" to FailCode.INVALID_VALUE,
             "WITH p, [p.d, 1][p.n - 1] AS x RETURN x.timezone" to FailCode.TEMPORAL_FIELD_NAME,
             "RETURN abs(p.name)" to FailCode.ARGUMENT_TYPE,
             "RETURN head(p.n)" to FailCode.ARGUMENT_TYPE,
@@ -139,8 +182,8 @@ class FailCodeSqliteTest {
         internal val pending = listOf(
             "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
             "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-            "RETURN date(p.bad)" to FailCode.TEMPORAL_VALUE,
-            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.TEMPORAL_VALUE,
+            "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
+            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.INVALID_VALUE,
         )
 
         /** Each statement that writes, and the code Neo4j failed it with. */
