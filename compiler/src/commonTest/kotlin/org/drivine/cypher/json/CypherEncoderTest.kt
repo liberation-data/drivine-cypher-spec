@@ -1,5 +1,6 @@
 package org.drivine.cypher.json
 
+import org.drivine.cypher.number.target
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
@@ -197,6 +198,45 @@ class CypherEncoderTest {
         val sql = SqliteCypherCompiler("g", encoder).compile("CREATE (n:N {a: 1})").sql
         assertTrue(encoder.textsAsked.any { it is Map<*, *> && it.keys == setOf("steps") }, "Not asked of the steps: ${encoder.textsAsked}")
         assertTrue("MARK" in sql, sql)
+    }
+
+    @Test
+    fun theEncodersTextIsTakenWhereItHoldsNoKeyThatBeginsWithADollarAndItsTreeWhereItDoes() {
+        // Text the encoder writes, spaced so it is told from the compact text its tree is written as: taken as it is where no map in
+        // it has a key that begins with `$`, written `$` or `\u0024`, whatever its texts hold; else its tree, each such key held with
+        // one more `$`, as a user's is. A JSON reader, not the scan of the text, tells which here.
+        val random = kotlin.random.Random(1013)
+        // Texts, each a key or a text value: begun with `$` or `\u0024`, holding one past their start, or holding `"$k":` escaped.
+        val strings = listOf("\"k\"", "\"\$k\"", "\"\\u0024k\"", "\"\\u0024\"", "\"k\$\"", "\"\\\\u0024k\"", "\"\\\"\$k\\\":\"", "\"\\\\\"", "\"\$\"", "\"\\u0041\$\"")
+        fun space() = listOf("", " ", "\n ").random(random)
+        fun json(depth: Int): String = when (if (depth > 3) 0 else random.nextInt(4)) {
+            0 -> (strings + listOf("1", "true", "null")).random(random)
+            1 -> (0 until random.nextInt(3)).joinToString(",", "[", "]") { space() + json(depth + 1) + space() }
+            // Each key once: a key given twice is read as its last, as the text's scan doesn't.
+            else -> strings.shuffled(random).take(random.nextInt(3)).joinToString(",", "{", "}") { key -> space() + key + space() + ":" + space() + json(depth + 1) }
+        }
+        fun dollarKeyed(node: JsonNode, held: Boolean = false): Boolean =
+            (node is ObjectNode && node.fieldNames().asSequence().any { it.startsWith('$') && !(held && it.startsWith("$$")) }) || node.any { dollarKeyed(it, held) }
+        var checked = 0
+        var keyed = 0
+        repeat(if (target == "jvm") 20_000 else 2_000) {
+            val text = space() + json(0) + space()
+            val tree = CypherJson.readTree(text)
+            val encoder = object : CypherEncoder {
+                override fun tree(value: Any?) = if (value is Point) tree else null
+                override fun text(value: Any?) = if (value is Point) text else null
+            }
+            val written = CypherJson.writeValueAsString(Point(0, 0), encoder = encoder)
+            if (dollarKeyed(tree)) {
+                keyed++
+                assertEquals(CypherJson.writeValueAsString(CypherJson.valueToTree(Point(0, 0), encoder)), written, "on $target: $text")
+                assertTrue(!dollarKeyed(CypherJson.readTree(written), held = true), "on $target: $text as $written")
+            } else {
+                assertEquals(text, written, "on $target: $text")
+            }
+            checked++
+        }
+        assertTrue(checked == (if (target == "jvm") 20_000 else 2_000) && keyed > checked / 10 && checked - keyed > checked / 10, "on $target: $checked texts, $keyed keyed")
     }
 
     @Test
