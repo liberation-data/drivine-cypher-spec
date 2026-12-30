@@ -806,7 +806,11 @@ work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`
 the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
 (P0001, ORA-20000) and SQLite's `drivine_fail`. A host reads it with `FailCode.PATTERN` anywhere in the store's error and
 raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern and what a host raises. Oracle's
-cast (ORA-01722) loses it with the message. A failure raised later in the statement than where it is found takes its
+cast (ORA-01722) loses it with the message. A failure raised inside a function the store keeps has no code yet: the
+bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
+with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
+Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where
+the store keeps no such function, carries it. A failure raised later in the statement than where it is found takes its
 site's number from the statement's `FailureSites`, which writes the `CASE` of each number's payload, byte for byte the
 eager failure's text.
 

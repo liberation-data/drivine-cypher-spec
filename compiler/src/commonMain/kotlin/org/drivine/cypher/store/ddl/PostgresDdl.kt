@@ -156,7 +156,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * eighth or ninth digit that isn't 0, which a timestamp's microseconds would round away (drivine4j#421). The digits are
      * read one by one from the point, to the first that is none, an offset's sign or `Z`, or the text's end: no regular
      * expression, whose `REGEXP_REPLACE` cost Postgres some 60 µs a row, and a text with no point is given back at once. Its
-     * message is [org.drivine.cypher.sql.Temporals.SUB_MICRO], with its code, `DRIVINE_NOT_HELD`, as the test the SQL writes where the store keeps no such function.
+     * message is [org.drivine.cypher.sql.Temporals.SUB_MICRO], as the test the SQL writes where the store keeps no such function.
      */
     private fun heldFunction(): String = quotedBody("""
         CREATE OR REPLACE FUNCTION ${heldName(name)}(t text) RETURNS text LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS '
@@ -171,7 +171,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
                 c := substr(t, p + i, 1);
                 EXIT WHEN c = '' OR c < '0' OR c > '9';
                 IF i > 6 AND c <> '0' THEN
-                    RAISE EXCEPTION '% %', '${org.drivine.cypher.sql.FailCode.DRIVINE_NOT_HELD(org.drivine.cypher.sql.Temporals.SUB_MICRO).text.replace("'", "''")}', t;
+                    RAISE EXCEPTION '% %', '${org.drivine.cypher.sql.Temporals.SUB_MICRO.replace("'", "''")}', t;
                 END IF;
             END LOOP;
             RETURN t;
@@ -230,7 +230,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     private fun listTextFunction(): String =
         "CREATE OR REPLACE FUNCTION $listText(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '" +
-            "SELECT ${PostgresCypherCompiler(name).listTextBody("cy_list")}".replace("'", "''") + "'"
+            "SELECT ${PostgresCypherCompiler(name).apply { storedBody = true }.listTextBody("cy_list")}".replace("'", "''") + "'"
 
     /** The function compiled Cypher reads a text by in `toFloat()`, as Neo4j reads it: see [toFloatFunction]. */
     val toFloat: String = toFloatName(name)
@@ -855,11 +855,9 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
          * where it is no identifier, as Neo4j writes it (#966), and, among others, the `_lower` function, compiled `toLower()`'s
          * lowering, Java's `Locale.ROOT` one, which `_lowered` writes each lowercased copy by, where it wrote them by Postgres's
          * own `lower`, and takes the lowering off every record of the copies where it finds the store at another layout, so the
-         * next ensure fills them in again (#953); 24 starts each failure its functions raise, `_held`'s, the temporal arithmetic
-         * function's and those of the compiled SQL its bodies hold, with Neo4j's code for it, `<code>|<message>`, as every failure
-         * a statement compiled now writes does (drivine-cypher-spec#1019).
+         * next ensure fills them in again (#953).
          */
-        const val VERSION = "drivine:24"
+        const val VERSION = "drivine:23"
 
         /** The function the store of the graph [graph] keeps that works out a temporal value's sort key: see [temporalKey]. */
         fun temporalKeyName(graph: String) = "${graph}_temporal_key"

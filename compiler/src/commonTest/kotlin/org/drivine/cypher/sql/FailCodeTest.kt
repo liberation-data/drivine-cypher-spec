@@ -1,8 +1,14 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.json.TemporalValue
+import org.drivine.cypher.store.SqliteCypherValues
+import org.drivine.cypher.store.ddl.OracleDdl
+import org.drivine.cypher.store.ddl.PostgresDdl
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /** The fail channel's code (liberation-data/drivine-cypher-spec#1019): its text, its reading out of a store's error, and deferred sites. */
@@ -39,5 +45,38 @@ class FailCodeTest {
         val case = sites.payloads("cy_bad") { "'${it.replace("'", "''")}'" }!!
         assertEquals("CASE cy_bad WHEN 1 THEN '22G03>22N31|Cannot merge' WHEN 2 THEN 'G1001|A node is deleted' END", case)
         assertContains(case, merge.text)
+    }
+
+    @Test
+    fun `a failure in a function the store keeps has no code, and the same failure written out in a statement has`() {
+        // The functions' bodies are the store layout the three libraries share: a code in them moves PostgresDdl.VERSION and
+        // Oracle's function versions, so they keep the text they had until the store layout next changes.
+        val postgres = PostgresDdl("g").ddl
+        val oracle = OracleDdl("g").functions
+        val bodies = mapOf(
+            "postgres list_text" to postgres.single { "FUNCTION g_list_text(" in it },
+            "postgres temporal_arith" to postgres.single { "FUNCTION g_temporal_arith(" in it },
+            "postgres held" to postgres.single { "FUNCTION g_held(" in it },
+            "oracle list_text" to oracle.single { "FUNCTION g_list_text(" in it },
+            "oracle temporal_arith" to oracle.single { "FUNCTION g_temporal_arith(" in it },
+        )
+        for ((name, body) in bodies) assertNull(FailCode.of(body), name)
+        // Each fails with its message, as it did.
+        assertContains(bodies.getValue("postgres list_text"), SqliteCypherValues.LIST_TEXT_HELD)
+        assertContains(bodies.getValue("oracle list_text"), SqliteCypherValues.LIST_TEXT_HELD)
+        assertContains(bodies.getValue("postgres temporal_arith"), "RAISE EXCEPTION ''${TemporalArithmeticFunction.UNDEFINED} %")
+        assertContains(bodies.getValue("postgres held"), Temporals.SUB_MICRO.replace("'", "''''"))
+        // A statement where the store keeps none of them writes the same SQL out, each failure with its code.
+        val coded = FailCode.DRIVINE_NOT_HELD(SqliteCypherValues.LIST_TEXT_HELD).text
+        for (compiler in listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g", true, true, emptySet(), null, false, false, false, temporalArithmeticStored = false))) {
+            val sql = compiler.compile("MATCH (n) RETURN toString(n.x)").sql
+            assertFalse("g_list_text(" in sql, sql)
+            assertContains(sql, coded, message = compiler::class.simpleName)
+        }
+        val parameters = mapOf("x" to TemporalValue(Temporal.DATE, "2024-01-31"), "y" to TemporalValue(Temporal.DURATION, "P1D"))
+        for (compiler in listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g", true, true))) {
+            val inline = compiler.apply { inlineTemporalArithmetic = true }.compile("RETURN \$x + \$y AS r", parameters).sql
+            assertNotNull(FailCode.of(inline), inline)
+        }
     }
 }

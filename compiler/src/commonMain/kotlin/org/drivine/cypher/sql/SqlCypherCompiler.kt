@@ -541,6 +541,18 @@ abstract class SqlCypherCompiler(
     internal var inlineTemporalArithmetic = false
 
     /**
+     * Whether what is compiled is the body of a function the store keeps, `<graph>_list_text` or the temporal arithmetic
+     * function ([TemporalArithmeticFunction]), not a statement: each failure in it is written as it was before the fail
+     * channel's code ([failureText]), its message alone, as the store's other functions' are (`_held`, `_era`). The bodies are
+     * part of the store layout the three libraries share, which a code moves; they take it with the store layout's next change
+     * (liberation-data/drivine-cypher-spec#1019). A statement written out where the store keeps no such function carries the code.
+     */
+    internal var storedBody = false
+
+    /** What [failure] is written as: its code and message ([Failure.text]), or its message alone in a [storedBody]. */
+    protected fun failureText(failure: Failure): String = if (storedBody) failure.message else failure.text
+
+    /**
      * Whether a `+` or `-` of temporal values whose kinds the statement knows is worked out by the store's function
      * ([storedArithmetic]) rather than inline: on Postgres, whose planner costs the inline SQL high enough to compile it with JIT,
      * which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448). The function's body is that same SQL, so
@@ -2271,7 +2283,7 @@ abstract class SqlCypherCompiler(
      * once, first: as it does any expression that fails, such as `1 / 0`. [failure] states its code ([FailCode]), which the
      * store's carrier, [carried], passes on at the start of its message ([Failure.text]).
      */
-    protected fun failure(failure: Failure, value: String): String = carried(failure.text, value)
+    protected fun failure(failure: Failure, value: String): String = carried(failureText(failure), value)
 
     /**
      * The store's carrier of a failure: [failure]'s whole number, given [text], the failure's code and message ([Failure.text]),
@@ -2289,7 +2301,7 @@ abstract class SqlCypherCompiler(
     protected open fun failed(failure: String): String = scalar(failure)
 
     /** [failure] of a [text] that is a SQL text already, which a store need not write as text again: see Oracle's. */
-    protected fun textFailure(failure: Failure, text: String): String = textCarried(failure.text, text)
+    protected fun textFailure(failure: Failure, text: String): String = textCarried(failureText(failure), text)
 
     /** The store's carrier of a [textFailure]: [carried], of a [value] that is a SQL text already. */
     protected open fun textCarried(text: String, value: String): String = carried(text, value)
@@ -2300,7 +2312,7 @@ abstract class SqlCypherCompiler(
      * before any row, as Postgres's does of one in a comparison it estimates, makes it read [of] too, so it is worked out
      * only for a row that takes it (drivine-cypher-spec#399).
      */
-    protected fun failureOf(failure: Failure, text: String, of: String): String = carriedOf(failure.text, text, of)
+    protected fun failureOf(failure: Failure, text: String, of: String): String = carriedOf(failureText(failure), text, of)
 
     /** The store's carrier of a [failureOf]: [textCarried], reading [of] where its planner needs it to. */
     protected open fun carriedOf(text: String, value: String, of: String): String = textCarried(text, value)

@@ -185,7 +185,8 @@ class ListTextStoredTest {
         // Its lines are short, as user_source keeps a line of 4,000 bytes at most, and its words are the body's.
         assertTrue(oracle.lines().all { it.length < 1_000 }, oracle.lines().maxOf { it.length }.toString())
         val words = { text: String -> text.split(Regex("\\s+")).filter(String::isNotEmpty) }
-        assertEquals(words(OracleCypherCompiler("g").let { "SELECT " + listTextBodyOf(it) + " INTO r FROM DUAL;" }), words(oracle.lines().drop(3).dropLast(2).joinToString(" ")))
+        // As the compiler writes a store's function's body: its failures without their code, as the store layout keeps them (#1019).
+        assertEquals(words(OracleCypherCompiler("g").apply { storedBody = true }.let { "SELECT " + listTextBodyOf(it) + " INTO r FROM DUAL;" }), words(oracle.lines().drop(3).dropLast(2).joinToString(" ")))
     }
 
     /** The store's function's body, as the compiler writes it ([SqlCypherCompiler.listTextBody], internal to the module). */

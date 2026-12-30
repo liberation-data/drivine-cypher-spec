@@ -220,7 +220,7 @@ class OracleCypherCompiler(
      * `a.name + '-' + b.name`, was merged as before.
      */
     override fun sortsApart(sql: String) =
-        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("${FailCode.DRIVINE_NOT_HELD(TEMPORAL_ARITHMETIC).text} ") in sql
+        storedTemporalArithmetic?.let { "$it(" in sql } == true || literal("${failureText(FailCode.DRIVINE_NOT_HELD(TEMPORAL_ARITHMETIC))} ") in sql
 
     override fun storedArithmetic(operator: String, x: String, y: String) =
         storedTemporalArithmetic?.let { name -> callsStoredTemporalArithmetic = true; "$name('$operator', $x, $y)" }
@@ -2591,7 +2591,7 @@ class OracleCypherCompiler(
         // The NUMBER is put to the text as it is, not by TO_CHAR, which a sum's side written as toString writes it is counted by;
         // and written out where it is tested, in brackets, as Oracle's || binds as + and - do, left to right: `'…' || a + b`
         // added b to the message, and failed with ORA-01722 in place of the message.
-        "CASE WHEN $integral$r NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${failingText(FailCode.ARITHMETIC_OVERFLOW(LONG_OVERFLOW).text, if (r == result) "($r)" else r)} ELSE $r END"
+        "CASE WHEN $integral$r NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN ${failingText(failureText(FailCode.ARITHMETIC_OVERFLOW(LONG_OVERFLOW)), if (r == result) "($r)" else r)} ELSE $r END"
     }
 
     /** A double as it is, NaN and the infinities among them, which [number], a `NUMBER`, reads as null. */
@@ -4665,7 +4665,7 @@ class OracleCypherCompiler(
             "FUNCTION ${listTextName(graph)}(cy_list JSON) RETURN VARCHAR2 IS",
             "    r VARCHAR2(32767);",
             "BEGIN",
-            "    SELECT ${lines(OracleCypherCompiler(graph).listTextBody("cy_list"), "        ")}",
+            "    SELECT ${lines(OracleCypherCompiler(graph).apply { storedBody = true }.listTextBody("cy_list"), "        ")}",
             "        INTO r FROM DUAL;",
             "    RETURN r;",
             "END;",
