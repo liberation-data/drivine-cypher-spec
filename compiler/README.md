@@ -814,7 +814,7 @@ and what a host raises. SQLite's `drivine_fail` of a full-text index's figures m
 read: it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 where a
 field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
 value made of fields fails such a field itself, before it reaches the function (#885). A moment moved
-past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time` with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
+past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time`, and in `drivine_temporal_arithmetic`, with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where

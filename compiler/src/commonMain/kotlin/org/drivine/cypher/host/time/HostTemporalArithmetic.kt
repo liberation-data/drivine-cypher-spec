@@ -130,7 +130,8 @@ internal object HostTemporalArithmetic {
         val total = if (kind == Temporal.DATE) 0L else clock.nanosecond % 1000 + nanos % 1000
         val carry = if (total >= 1000) 1L else if (total < 0) -1L else 0L
         val past = total - 1000 * carry
-        clock = timestamp(LocalDateTime(JavaTime.plusMonths(timestamp(clock).date, months), timestamp(clock).time))
+        // A moment moved past java.time's year fails as Neo4j's arithmetic fails it ([HostTemporal.pastJavaYear]).
+        clock = timestamp(HostTemporal.pastJavaYear { LocalDateTime(JavaTime.plusMonths(timestamp(clock).date, months), timestamp(clock).time) })
         val (seconds, fraction) = if (kind == Temporal.DATE) {
             // A date takes the whole days of the duration's time alone, counted toward zero.
             val toward = when {
@@ -140,9 +141,9 @@ internal object HostTemporalArithmetic {
             }
             (wholeSeconds / 86400 - toward) * 86400 to 0L
         } else wholeSeconds to nanos - nanos % 1000 + carry * 1000
-        clock = LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time)
-        clock = JavaTime.plus(clock, seconds, 0)
-        clock = timestamp(JavaTime.plus(clock, 0, fraction))
+        clock = HostTemporal.pastJavaYear { LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time) }
+        clock = HostTemporal.pastJavaYear { JavaTime.plus(clock, seconds, 0) }
+        clock = timestamp(HostTemporal.pastJavaYear { JavaTime.plus(clock, 0, fraction) })
         // A year SQLite's text can't write fails by name, as the inline SQL's does where it writes the moment (#263): a time
         // of day writes no year, so it takes any.
         val dated = kind != Temporal.LOCAL_TIME && kind != Temporal.TIME

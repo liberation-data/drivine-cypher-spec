@@ -153,6 +153,8 @@ class FailCodeSqliteTest {
             "RETURN p.d + duration({days: 999999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
             "RETURN datetime('2020-01-01T00:00:00Z') + duration({days: 999999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
             "RETURN p.d + duration({years: 999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            // A date of the store's moved by a duration of the store's, in drivine_temporal_arithmetic.
+            "RETURN p.d + p.dur * 999999999999" to FailCode.ARITHMETIC_OVERFLOW,
             // drivine_temporal's reading of a temporal value's text the statement read.
             "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
             "RETURN localdatetime(p.bad + 'T10:00')" to FailCode.INVALID_VALUE,

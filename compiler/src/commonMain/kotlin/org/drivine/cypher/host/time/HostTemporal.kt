@@ -111,7 +111,7 @@ internal object HostTemporal {
      * [move]'s moment, or, where it passes java.time's year, ±999999999, the failure Neo4j gives temporal arithmetic past its own,
      * with its code, 22003>22N28 (liberation-data/drivine-cypher-spec#1019).
      */
-    private inline fun pastJavaYear(move: () -> LocalDateTime): LocalDateTime = try {
+    internal inline fun pastJavaYear(move: () -> LocalDateTime): LocalDateTime = try {
         move()
     } catch (e: CommonTime.TemporalException) {
         throw IllegalArgumentException(FailCode.ARITHMETIC_OVERFLOW(e.message!!).text)
