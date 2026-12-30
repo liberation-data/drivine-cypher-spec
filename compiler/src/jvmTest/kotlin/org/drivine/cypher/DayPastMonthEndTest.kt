@@ -40,7 +40,9 @@ class DayPastMonthEndTest {
         // The failure's message ([org.drivine.cypher.sql.Temporals.PAST_MONTH_END]), written in the SQL or bound among its literals.
         fun tests(compiled: org.drivine.cypher.sql.CompiledCypher) = "is past the last of its month".let { m -> m in compiled.sql || compiled.parameters.values.any { "$it".contains(m) } }
         for (compiler in listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))) assertTrue(tests(compiler.compile(cypher, emptyMap())), "$compiler")
-        assertFalse(tests(OracleCypherCompiler("g").compile("MATCH (n:CyTemporal) RETURN localdatetime.truncate('month', n.l, {day: 28})", emptyMap())))
+        for (compiler in listOf(OracleCypherCompiler("g"), PostgresCypherCompiler("g"), SqliteCypherCompiler("g"))) {
+            assertFalse(tests(compiler.compile("MATCH (n:CyTemporal) RETURN localdatetime.truncate('month', n.l, {day: 28})", emptyMap())), "$compiler")
+        }
         // A day, month and year the statement writes: tested only where they are no date.
         assertFalse(tests(OracleCypherCompiler("g").compile("MATCH (n:CyTemporal) RETURN date.truncate('year', n.d, {year: 2024, month: 2, day: 29})", emptyMap())))
         assertTrue(tests(OracleCypherCompiler("g").compile("MATCH (n:CyTemporal) RETURN date.truncate('year', n.d, {year: 2023, month: 2, day: 29})", emptyMap())))

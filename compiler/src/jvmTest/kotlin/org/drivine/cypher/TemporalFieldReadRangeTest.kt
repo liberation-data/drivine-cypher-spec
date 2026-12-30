@@ -88,6 +88,10 @@ class TemporalFieldReadRangeTest {
                 "date({year: 2021, quarter: 4 + n.n, dayOfQuarter: 1})" to "date() takes a quarter from 1 to 4, not 5",
                 "date({year: 2021, quarter: 1, dayOfQuarter: 92 + n.n})" to "date() takes a day of the quarter from 1 to 92, not 93",
                 "date({date: date('2021-04-15'), day: 30 + n.n})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "date({year: 1899 + n.n, month: 2, day: 29})" to "A date's day is past the last of its month, as Neo4j fails it: 29",
+                "date({year: 2100, month: 1 + n.n, day: 29})" to "A date's day is past the last of its month, as Neo4j fails it: 29",
+                "date({year: -101 + n.n, month: 2, day: 29})" to "A date's day is past the last of its month, as Neo4j fails it: 29",
+                "date({year: 1899 + n.n, ordinalDay: 366})" to "A date's ordinal day is past the last of its year, as Neo4j fails it: 366",
             ).forEach { (made, named) ->
                 val failure = runCatching { store.rows("MATCH (n:N) RETURN $made") }.exceptionOrNull()
                 assertContains(failure?.message.orEmpty(), "${FailCode.TEMPORAL_FIELD_RANGE.code}|$named", message = made)
@@ -104,6 +108,12 @@ class TemporalFieldReadRangeTest {
                 "date({year: 2021, week: 52 + n.n, dayOfWeek: 1})" to "2022-01-03",
                 "date({year: 2019 + n.n, ordinalDay: 366})" to "2020-12-31",
                 "date({year: 2021, quarter: 1, dayOfQuarter: 91 + n.n})" to "2021-04-02",
+                "date({year: 1999 + n.n, month: 2, day: 29})" to "2000-02-29",
+                "date({year: 2023 + n.n, ordinalDay: 366})" to "2024-12-31",
+                "date({year: 2019 + n.n, week: 53, dayOfWeek: 7})" to "2021-01-03",
+                "date({year: -401 + n.n, month: 2, day: 29})" to "-0400-02-29",
+                "date({year: 2021, month: n.none, day: 31})" to "2021-01-31",
+                "localtime({hour: n.none, minute: n.none})" to "00:00:00",
             ).forEach { (made, value) -> assertEquals(listOf("\"$value\""), store.rows("MATCH (n:N) RETURN toString($made) AS t"), made) }
         }
     }
@@ -123,6 +133,20 @@ class TemporalFieldReadRangeTest {
         ).forEach { (made, refused) ->
             val failure = runCatching { compiler.compile("MATCH (n:N) RETURN $made", emptyMap()) }.exceptionOrNull()
             assertEquals(refused, failure?.message, made)
+        }
+        // Each field's least and greatest, and the days a leap year has, Neo4j makes: none is refused. 1900 and 2100 are no leap
+        // years, -100 neither (the proleptic calendar's), and 2000, 2024, 0 and -400 are.
+        listOf(
+            "localtime({hour: 0, minute: 0, second: 0})", "localtime({hour: 23, minute: 59, second: 59, nanosecond: 999999999})",
+            "date({year: 2021, month: 1, day: 1})", "date({year: 2021, month: 12, day: 31})", "date({year: 2000, month: 2, day: 29})",
+            "date({year: 2024, month: 2, day: 29})", "date({year: 0, month: 2, day: 29})", "date({year: -400, month: 2, day: 29})",
+            "date({year: 2020, week: 53, dayOfWeek: 7})", "date({year: 2021, week: 53, dayOfWeek: 1})", "date({year: 2000, ordinalDay: 366})",
+            "date({year: 2021, quarter: 1, dayOfQuarter: 92})", "date({year: 2021, month: null, day: 31})", "date({year: null, month: 2, day: 29})",
+            "date({year: n.y, month: 2, day: 31})", "date({date: n.d, month: 2, day: 30})",
+        ).forEach { made -> compiler.compile("MATCH (n:N) RETURN $made", emptyMap()) }
+        listOf(1900, 2100, -100).forEach { year ->
+            val failure = runCatching { compiler.compile("RETURN date({year: $year, month: 2, day: 29})", emptyMap()) }.exceptionOrNull()
+            assertEquals("date() takes a day from 1 to 28 in $year-02, not 29.", failure?.message, "$year")
         }
     }
 
