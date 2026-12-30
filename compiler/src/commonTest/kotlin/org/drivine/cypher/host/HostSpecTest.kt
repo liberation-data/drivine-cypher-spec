@@ -75,7 +75,7 @@ class HostSpecTest {
     }
 
     @Test
-    fun `host_yaml's failures name each code the module writes as it does, and its pattern is the module's`() {
+    fun `host_yaml's failures name each code the module writes as it does and its pattern is the module's`() {
         val failures = spec["failures"]!!
         assertEquals(FailCode.PATTERN, failures["pattern"]!!.textValue())
         val codes = failures["codes"]!!.toList()
