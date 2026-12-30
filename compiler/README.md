@@ -810,14 +810,17 @@ first (`HostFunctions`): the native library writes `<function>: ` before a failu
 answers `e` and the text, which the pattern finds once the `e` is taken off. A host reads it with `FailCode.PATTERN`
 anywhere in the store's error and raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern
 and what a host raises. `drivine_temporal`'s failure to read a temporal value's text has no code yet: it can't tell a text
-the statement read (22000>22N11) from one the compiled SQL made of a map's fields (22007>22N11). A failure raised inside a function the store keeps has no code yet: the
+the statement read (22000>22N11) from one the compiled SQL made of a map's fields (22007>22N11), nor has SQLite's
+`drivine_fail` of a full-text index's figures missing from its table. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where
 the store keeps no such function, carries it. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes
 (`KIND_ONLY_THE_ROW_TELLS`): that raise carries `22G03>22N01`, the code of the operators, conditions, indexes and keys
-among them, whichever test held, where Neo4j gives a function's argument of the wrong kind `22N38>22N01`, a temporal value
-made of a number `42001>42I51` and a temporal value's field by no name it has `22G05>22N15`. `FailureSites` numbers the
+among them, whichever test held, where Neo4j gives `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind
+`22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of
+those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`: a host takes that code as the failure's kind, not as Neo4j's exact code, until each test raises its own
+(#1028). `FailureSites` numbers the
 failures a statement defers and writes the `CASE` of each number's payload, byte for byte the eager failure's text, for the
 raise to give each test's own; nothing calls it yet.
 

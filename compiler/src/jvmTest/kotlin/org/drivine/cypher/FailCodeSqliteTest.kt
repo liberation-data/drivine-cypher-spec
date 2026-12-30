@@ -11,111 +11,6 @@ import kotlin.test.assertTrue
  */
 class FailCodeSqliteTest {
 
-    private val seed = "CREATE (:P {id: 1, name: 'a', n: 1, f: 1.5, flag: true, xs: [1, 2], big: '99999999999999999999', " +
-        "d: date('2020-01-31'), dur: duration('P1D'), bad: '2021-02-30', pat: '['})-[:R {w: 1}]->(:P {id: 2, name: 'b'})"
-
-    /**
-     * Each statement, read over the seed's node 1 in a statement that writes (where one that only reads gives null, #453), and
-     * the code Neo4j failed it with: each is failed where it is found.
-     */
-    private val reads = listOf(
-        "RETURN true + p.n" to FailCode.TYPE_MISMATCH,
-        "RETURN p.name - 1" to FailCode.TYPE_MISMATCH,
-        "RETURN p.flag + p.n" to FailCode.TYPE_MISMATCH,
-        "WITH {a: 1} AS m, p RETURN m[p.f]" to FailCode.TYPE_MISMATCH,
-        "RETURN p.xs[p.f]" to FailCode.TYPE_MISMATCH,
-        "RETURN p.xs[p.name]" to FailCode.TYPE_MISMATCH,
-        "WITH [1, 2] AS l, p RETURN l[p.flag]" to FailCode.TYPE_MISMATCH,
-        "RETURN p.n.foo" to FailCode.TYPE_MISMATCH,
-        "WITH [p, 1][p.n] AS x RETURN keys(x)" to FailCode.ARGUMENT_TYPE,
-        "WITH [p, 1][p.n] AS x RETURN labels(x)" to FailCode.ARGUMENT_TYPE,
-        "RETURN abs(-9223372036854775807 - p.n)" to FailCode.ARITHMETIC_OVERFLOW,
-        "RETURN substring(p.name, -p.n)" to FailCode.ARGUMENT_VALUE,
-        "RETURN left(p.name, -p.n)" to FailCode.ARGUMENT_VALUE,
-        "RETURN substring(p.name, 0, 2147483647 + p.n)" to FailCode.NUMBER_RANGE,
-        "RETURN round(1.5, -p.n)" to FailCode.ARGUMENT_VALUE,
-        "RETURN round(1.5, 2147483647 + p.n)" to FailCode.NUMBER_RANGE,
-        "RETURN date({year: p.f})" to FailCode.TEMPORAL_FIELD_TYPE,
-        "RETURN date({year: 2020, month: p.name})" to FailCode.TEMPORAL_FIELD_TYPE,
-        "RETURN duration({days: p.name})" to FailCode.DURATION_FIELD_TYPE,
-        "RETURN duration({days: p.none})" to FailCode.TEMPORAL_FIELD_NULL,
-        "RETURN datetime.fromepoch(p.none, 0)" to FailCode.TEMPORAL_CALL,
-        "RETURN datetime.fromepoch(p.f, 0)" to FailCode.TEMPORAL_CALL,
-        "RETURN datetime.fromepoch(p.name, 0)" to FailCode.COERCION,
-        "RETURN datetime.fromepochmillis(p.name)" to FailCode.COERCION,
-        "RETURN datetime({year: 2020, timezone: p.none})" to FailCode.TEMPORAL_FIELD_TYPE,
-        "RETURN datetime({year: 2020, month: 12 + p.n, day: 1, time: localtime('10:00')})" to FailCode.TEMPORAL_FIELD_RANGE,
-        "RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 999 + p.n})" to FailCode.FRACTION_RANGE,
-        "RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: -p.n})" to FailCode.FRACTION_RANGE,
-        "RETURN duration.inDays(localtime({hour: p.n}), localtime({hour: 2}))" to FailCode.TEMPORAL_VALUE,
-        "RETURN duration({days: p.f / 0.0})" to FailCode.DURATION_OVERFLOW,
-        "RETURN date({year: 9999 + p.n})" to FailCode.DRIVINE_NOT_HELD,
-        "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
-        // Those SQLite fails in drivine_fail by name, or in one of the module's host functions.
-        "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
-        "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
-        "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
-        "RETURN duration({seconds: 9223372036854775807}) + duration({days: p.n})" to FailCode.DURATION_OVERFLOW,
-        "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
-        "RETURN p.n % 0" to FailCode.DIVISION_BY_ZERO,
-        "RETURN p.n / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
-        "RETURN p.dur / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
-        "RETURN p.name =~ p.pat" to FailCode.TEMPORAL_VALUE,
-        "RETURN date('9999-12-31') + duration({days: p.n})" to FailCode.DRIVINE_NOT_HELD,
-        "RETURN p.d + duration({years: 9000 * p.n})" to FailCode.DRIVINE_NOT_HELD,
-    )
-
-    /** Each statement of an aggregate, failed in a host function as [reads] are: over no rows it gives one row, of null, as in Neo4j. */
-    private val aggregates = listOf(
-        "UNWIND [p.n, p.name] AS x RETURN percentileDisc(x, 0.5)" to FailCode.ARGUMENT_TYPE,
-    )
-
-    /**
-     * Each statement whose test of a kind only the row tells is gathered and raised once, before the statement writes
-     * (KIND_ONLY_THE_ROW_TELLS), and the code Neo4j failed it with: the gathered raise carries 22G03>22N01, the code of the
-     * operators, conditions, indexes and keys among them, whichever test held, so these carry it too, until the raise gives
-     * each test's own (FailureSites).
-     */
-    private val gathered = listOf(
-        "RETURN p.d.foo" to FailCode.TEMPORAL_FIELD_NAME,
-        "RETURN abs(p.name)" to FailCode.ARGUMENT_TYPE,
-        "RETURN head(p.n)" to FailCode.ARGUMENT_TYPE,
-        "RETURN toInteger(p.xs)" to FailCode.ARGUMENT_TYPE,
-        "RETURN toBoolean(p.f)" to FailCode.ARGUMENT_TYPE,
-        "RETURN date(p.n)" to FailCode.TEMPORAL_CALL,
-        "RETURN date(p.flag)" to FailCode.TEMPORAL_CALL,
-    )
-
-    /**
-     * Each statement SQLite fails in `drivine_temporal`, reading a temporal value's text, and the code Neo4j failed it with: the
-     * function fails with no code yet, as it can't tell a text the statement read (22000>22N11) from one the compiled SQL made of
-     * a map's fields (22007>22N11), pending (host.yaml's "The fail channel's code").
-     */
-    private val pending = listOf(
-        "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-        "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-        "RETURN date(p.bad)" to FailCode.TEMPORAL_VALUE,
-        "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.TEMPORAL_VALUE,
-    )
-
-    /** Each statement that writes, and the code Neo4j failed it with. */
-    private val writes = listOf(
-        "MERGE (:Q {k: null})" to FailCode.MERGE_NULL,
-        "MATCH (p:P {id: 1}) MERGE (:Q {k: p.none})" to FailCode.MERGE_NULL,
-        "MATCH (n:P {id: 1}) SET n.x = [n.n, 'a']" to FailCode.PROPERTY_LIST,
-        "MATCH (n:P {id: 1}) SET n.x = [n.n, null]" to FailCode.PROPERTY_LIST,
-        "MATCH (n:P {id: 1}) WITH n, [1, {a: n.n}][n.n] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
-        "MATCH (n:P {id: 1}) WITH n, [1, {a: 1}][n.n - 1] AS v SET n = v" to FailCode.TYPE_MISMATCH,
-        "MATCH (n:P {id: 1}) DELETE n" to FailCode.DELETE_CONNECTED,
-        "MATCH (n:P {id: 2}) DETACH DELETE n RETURN n.name" to FailCode.DELETED_ENTITY,
-        "MATCH (n:P {id: 2}) WHERE 1 = 1 DETACH DELETE n RETURN toString(n)" to FailCode.DELETED_ENTITY,
-        "MATCH (:P {id: 1})-[r:R]->() DELETE r RETURN r.w" to FailCode.DELETED_ENTITY,
-        "MATCH (n:P {id: 1}) SET n.x = n.n / 0" to FailCode.DIVISION_BY_ZERO,
-        // Neo4j stores NaN: SQLite's JSON can't, so the failure is this store's.
-        "MATCH (n:P {id: 1}) CREATE (:Q {v: n.f / 0.0 * 0.0})" to FailCode.DRIVINE_NOT_HELD,
-        "MATCH (n:P {id: 1}) SET n.x = 0.0 / 0.0" to FailCode.DRIVINE_NOT_HELD,
-    )
-
     @Test
     fun `each statement Neo4j fails as it runs fails on SQLite with Neo4j's code`() {
         val wrong = mutableListOf<String>()
@@ -125,8 +20,8 @@ class FailCodeSqliteTest {
             val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
             if (read != code || !outcome.startsWith("fails: ")) wrong += "$statement: ${code?.code} wanted, ${read?.code} read, of $outcome"
         }
-        for ((statement, code) in reads + aggregates) expect(written(statement), code)
-        for ((statement, code) in writes) expect(statement, code)
+        for ((statement, code) in reads + hosted + aggregates) expect(written(statement), code)
+        for ((statement, code) in writes + hostedWrites) expect(statement, code)
         for ((statement, _) in gathered) expect(written(statement), FailCode.TYPE_MISMATCH)
         for ((statement, _) in pending) expect(written(statement), null)
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
@@ -136,11 +31,141 @@ class FailCodeSqliteTest {
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
-            for ((statement, _) in reads + gathered + pending) assertEquals("[]", store.run(written(statement, 999)), statement)
+            for ((statement, _) in reads + hosted + gathered + pending) assertEquals("[]", store.run(written(statement, 999)), statement)
             for ((statement, _) in aggregates) assertEquals("[null]", store.run(written(statement, 999)), statement)
         }
     }
 
-    /** [statement] over the seed's node [id], in a statement that writes. */
-    private fun written(statement: String, id: Int = 1) = "MATCH (p:P {id: $id}) SET p.t = 1 $statement"
+    companion object {
+        internal val seed = "CREATE (:P {id: 1, name: 'a', n: 1, f: 1.5, flag: true, xs: [1, 2], big: '99999999999999999999', " +
+            "d: date('2020-01-31'), dur: duration('P1D'), bad: '2021-02-30', pat: '['})-[:R {w: 1}]->(:P {id: 2, name: 'b'})"
+
+        /**
+         * Each statement, read over the seed's node 1 in a statement that writes (where one that only reads gives null, #453), and
+         * the code Neo4j failed it with: each is failed where it is found.
+         */
+        internal val reads = listOf(
+            "RETURN true + p.n" to FailCode.TYPE_MISMATCH,
+            "RETURN p.name - 1" to FailCode.TYPE_MISMATCH,
+            "RETURN p.flag + p.n" to FailCode.TYPE_MISMATCH,
+            "WITH {a: 1} AS m, p RETURN m[p.f]" to FailCode.TYPE_MISMATCH,
+            "RETURN p.xs[p.f]" to FailCode.TYPE_MISMATCH,
+            "RETURN p.xs[p.name]" to FailCode.TYPE_MISMATCH,
+            "WITH [1, 2] AS l, p RETURN l[p.flag]" to FailCode.TYPE_MISMATCH,
+            "RETURN p.n.foo" to FailCode.TYPE_MISMATCH,
+            "WITH [p, 1][p.n] AS x RETURN keys(x)" to FailCode.ARGUMENT_TYPE,
+            "WITH [p, 1][p.n] AS x RETURN labels(x)" to FailCode.ARGUMENT_TYPE,
+            "RETURN abs(-9223372036854775807 - p.n)" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN substring(p.name, -p.n)" to FailCode.ARGUMENT_VALUE,
+            "RETURN left(p.name, -p.n)" to FailCode.ARGUMENT_VALUE,
+            "RETURN substring(p.name, 0, 2147483647 + p.n)" to FailCode.NUMBER_RANGE,
+            "RETURN round(1.5, -p.n)" to FailCode.ARGUMENT_VALUE,
+            "RETURN round(1.5, 2147483647 + p.n)" to FailCode.NUMBER_RANGE,
+            "RETURN date({year: p.f})" to FailCode.TEMPORAL_FIELD_TYPE,
+            "RETURN date({year: 2020, month: p.name})" to FailCode.TEMPORAL_FIELD_TYPE,
+            "RETURN duration({days: p.name})" to FailCode.DURATION_FIELD_TYPE,
+            "RETURN duration({days: p.none})" to FailCode.TEMPORAL_FIELD_NULL,
+            "RETURN datetime.fromepoch(p.none, 0)" to FailCode.TEMPORAL_CALL,
+            "RETURN datetime.fromepoch(p.f, 0)" to FailCode.TEMPORAL_CALL,
+            "RETURN datetime.fromepoch(p.name, 0)" to FailCode.COERCION,
+            "RETURN datetime.fromepochmillis(p.name)" to FailCode.COERCION,
+            "RETURN datetime({year: 2020, timezone: p.none})" to FailCode.TEMPORAL_FIELD_TYPE,
+            "RETURN datetime({year: 2020, month: 12 + p.n, day: 1, time: localtime('10:00')})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localtime({hour: 1, minute: 0, second: 0, millisecond: 999 + p.n})" to FailCode.FRACTION_RANGE,
+            "RETURN localtime({hour: 1, minute: 0, second: 0, nanosecond: -p.n})" to FailCode.FRACTION_RANGE,
+            "RETURN duration.inDays(localtime({hour: p.n}), localtime({hour: 2}))" to FailCode.TEMPORAL_VALUE,
+            "RETURN duration({days: p.f / 0.0})" to FailCode.DURATION_OVERFLOW,
+            "RETURN datetime.fromepoch(p.xs, 0)" to FailCode.COERCION,
+            "RETURN datetime.fromepoch(p.flag, 0)" to FailCode.COERCION,
+            "RETURN datetime.fromepoch(p.d, 0)" to FailCode.COERCION,
+            "RETURN datetime.fromepochmillis(p.xs)" to FailCode.COERCION,
+            "WITH p, [{a: 1}, 1][p.n - 1] AS x RETURN datetime.fromepochmillis(x)" to FailCode.COERCION,
+            // A key read in reduce()'s step fails as it runs, not gathered.
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.TEMPORAL_FIELD_NAME,
+            "WITH p, [p.n, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hour)" to FailCode.TYPE_MISMATCH,
+            "RETURN date({year: 9999 + p.n})" to FailCode.DRIVINE_NOT_HELD,
+            "RETURN date({year: -999999998 - p.n})" to FailCode.DRIVINE_NOT_HELD,
+            "RETURN date({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: -999999999 - p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localdatetime({year: 999999999 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
+        )
+
+        /** Each statement SQLite fails in `drivine_fail` by name, or in one of the module's host functions, and the code Neo4j failed it with. */
+        internal val hosted = listOf(
+            "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
+            "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
+            "RETURN duration({seconds: 9223372036854775807}) + duration({days: p.n})" to FailCode.DURATION_OVERFLOW,
+            "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.n % 0" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.n / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.dur / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.name =~ p.pat" to FailCode.TEMPORAL_VALUE,
+            "RETURN date('9999-12-31') + duration({days: p.n})" to FailCode.DRIVINE_NOT_HELD,
+            "RETURN p.d + duration({years: 9000 * p.n})" to FailCode.DRIVINE_NOT_HELD,
+        )
+
+        /** Each statement of an aggregate, failed in a host function as [hosted] are: over no rows it gives one row, of null, as in Neo4j. */
+        internal val aggregates = listOf(
+            "UNWIND [p.n, p.name] AS x RETURN percentileDisc(x, 0.5)" to FailCode.ARGUMENT_TYPE,
+        )
+
+        /**
+         * Each statement whose test of a kind only the row tells is gathered and raised once, before the statement writes
+         * (KIND_ONLY_THE_ROW_TELLS), and the code Neo4j failed it with: the gathered raise carries 22G03>22N01, the code of the
+         * operators, conditions, indexes and keys among them, whichever test held, so these carry it too, until the raise gives
+         * each test's own (FailureSites).
+         */
+        internal val gathered = listOf(
+            "RETURN p.d.foo" to FailCode.TEMPORAL_FIELD_NAME,
+            "RETURN p.d.hour" to FailCode.TEMPORAL_VALUE,
+            "WITH p, [p.d, 1][p.n - 1] AS x RETURN x.timezone" to FailCode.TEMPORAL_FIELD_NAME,
+            "RETURN abs(p.name)" to FailCode.ARGUMENT_TYPE,
+            "RETURN head(p.n)" to FailCode.ARGUMENT_TYPE,
+            "RETURN toInteger(p.xs)" to FailCode.ARGUMENT_TYPE,
+            "RETURN toBoolean(p.f)" to FailCode.ARGUMENT_TYPE,
+            "RETURN date(p.n)" to FailCode.TEMPORAL_CALL,
+            "RETURN date(p.flag)" to FailCode.TEMPORAL_CALL,
+        )
+
+        /**
+         * Each statement SQLite fails in `drivine_temporal`, reading a temporal value's text, and the code Neo4j failed it with: the
+         * function fails with no code yet, as it can't tell a text the statement read (22000>22N11) from one the compiled SQL made of
+         * a map's fields (22007>22N11), pending (host.yaml's "The fail channel's code").
+         */
+        internal val pending = listOf(
+            "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date(p.bad)" to FailCode.TEMPORAL_VALUE,
+            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.TEMPORAL_VALUE,
+        )
+
+        /** Each statement that writes, and the code Neo4j failed it with. */
+        internal val writes = listOf(
+            "MERGE (:Q {k: null})" to FailCode.MERGE_NULL,
+            "MATCH (p:P {id: 1}) MERGE (:Q {k: p.none})" to FailCode.MERGE_NULL,
+            "MATCH (n:P {id: 1}) SET n.x = [n.n, 'a']" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) SET n.x = [n.n, null]" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [1, {a: n.n}][n.n] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [1, {a: 1}][n.n - 1] AS v SET n = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) DELETE n" to FailCode.DELETE_CONNECTED,
+            "MATCH (n:P {id: 2}) DETACH DELETE n RETURN n.name" to FailCode.DELETED_ENTITY,
+            "MATCH (n:P {id: 2}) WHERE 1 = 1 DETACH DELETE n RETURN toString(n)" to FailCode.DELETED_ENTITY,
+            "MATCH (:P {id: 1})-[r:R]->() DELETE r RETURN r.w" to FailCode.DELETED_ENTITY,
+        )
+
+        /** Each statement that writes and that SQLite fails in `drivine_fail` by name, and the code Neo4j failed it with. */
+        internal val hostedWrites = listOf(
+            "MATCH (n:P {id: 1}) SET n.x = n.n / 0" to FailCode.DIVISION_BY_ZERO,
+            // Neo4j stores NaN: SQLite's JSON can't, so the failure is this store's.
+            "MATCH (n:P {id: 1}) CREATE (:Q {v: n.f / 0.0 * 0.0})" to FailCode.DRIVINE_NOT_HELD,
+            "MATCH (n:P {id: 1}) SET n.x = 0.0 / 0.0" to FailCode.DRIVINE_NOT_HELD,
+        )
+
+        /** [statement] over the seed's node [id], in a statement that writes. */
+        internal fun written(statement: String, id: Int = 1) = "MATCH (p:P {id: $id}) SET p.t = 1 $statement"
+    }
 }

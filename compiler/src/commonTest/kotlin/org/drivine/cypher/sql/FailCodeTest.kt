@@ -15,7 +15,7 @@ import kotlin.test.assertNull
 class FailCodeTest {
 
     @Test
-    fun `a failure's text is its code then a bar then its message and a code of more than one cause chains them`() {
+    fun `a failure's text is its code a bar and its message and a code of more than one cause chains them`() {
         assertEquals("22G03>22N01|A condition is", FailCode.TYPE_MISMATCH("A condition is").text)
         assertEquals("25N13|x", FailCode.DELETED_ENTITY("x").payload())
         assertEquals("52N37", FailCode.VECTOR_TYPE.gqlStatus)

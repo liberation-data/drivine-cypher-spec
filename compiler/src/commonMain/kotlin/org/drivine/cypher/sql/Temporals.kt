@@ -417,7 +417,10 @@ class Temporals(
     private fun yearHeld(year: String, made: (String) -> String): String {
         val refusing = refuse ?: return made(year)
         return shared(listOf(year)) { (y) ->
-            "CASE WHEN $y > 9999 OR $y < ${sql.firstYear} THEN ${refusing(FailCode.DRIVINE_NOT_HELD(LONG_YEAR), "CAST($y AS ${sql.textType})")} ELSE ${made(y)} END"
+            // Past Neo4j's own years, from -999999999 to 999999999, Neo4j fails the field as out of its range (22007), where a year
+            // it holds and the store doesn't is Drivine's own (#263).
+            "CASE WHEN $y > $MOST_YEAR OR $y < -$MOST_YEAR THEN ${refusing(FailCode.TEMPORAL_FIELD_RANGE(YEAR_RANGE), "CAST($y AS ${sql.textType})")} " +
+                "WHEN $y > 9999 OR $y < ${sql.firstYear} THEN ${refusing(FailCode.DRIVINE_NOT_HELD(LONG_YEAR), "CAST($y AS ${sql.textType})")} ELSE ${made(y)} END"
         }
     }
 
@@ -1641,6 +1644,12 @@ class Temporals(
          * Values). Short, as a statement that makes many such values writes it for each.
          */
         const val LONG_YEAR = "A year the store doesn't hold, past 9999 or before its first, isn't worked out yet (drivine-cypher-spec#263, #264):"
+
+        /** Neo4j's last year, and the negative of its first: Java's `Year.MAX_VALUE`. */
+        const val MOST_YEAR = 999999999L
+
+        /** What a statement that makes a date or a moment of a year past Neo4j's own ([MOST_YEAR]) fails with, the year after it. */
+        const val YEAR_RANGE = "A year is from -999999999 to 999999999, as in Neo4j:"
 
         /**
          * The canonical text of [kind] of the text [text], worked out as the store's SQL would work it out, for a

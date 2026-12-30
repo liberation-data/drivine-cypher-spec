@@ -1616,8 +1616,8 @@ class PostgresCypherCompiler(
 
     /**
      * The vector as pgvector reads it, its text: `[1.0, 0.0, 0.0]` as JSON writes a list is a vector's text. Where it is null,
-     * of another size than the index's, or of no length measured by cosine, the statement fails as it runs ([failure]); a
-     * list of anything but numbers fails as pgvector reads it.
+     * no list, a list of anything but numbers, of another size than the index's, or of no length measured by cosine, the
+     * statement fails as it runs ([failure]), with the code Neo4j gives each, where pgvector's own failure to read it carried none.
      */
     override fun queryVector(json: String, index: org.drivine.schema.VectorIndexSpec): String {
         val text = "CAST($json AS text)"
@@ -1627,6 +1627,9 @@ class PostgresCypherCompiler(
             "WHEN vector_norm($vector) = 0 THEN CAST(${failure(FailCode.VECTOR_VALUE("The index '$name' measures by cosine, which a vector of no length has none of:"), text)} AS text) "
         } else ""
         return "CASE WHEN ${isJsonNull(json)} THEN CAST(${failure(FailCode.VECTOR_NULL("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), "'null'")} AS text) " +
+            "WHEN jsonb_typeof($json) <> 'array' THEN CAST(${failure(FailCode.VECTOR_TYPE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), text)} AS text) " +
+            "WHEN EXISTS (SELECT 1 FROM jsonb_array_elements($json) e WHERE jsonb_typeof(e) <> 'number') " +
+            "THEN CAST(${failure(FailCode.VECTOR_VALUE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), text)} AS text) " +
             "WHEN vector_dims($vector) <> ${index.dimensions} THEN CAST(${failure(FailCode.VECTOR_DIMENSIONS("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has"), "vector_dims($vector)")} AS text) " +
             noLength + "ELSE $text END"
     }
