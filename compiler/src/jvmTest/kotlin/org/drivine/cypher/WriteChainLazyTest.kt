@@ -1,5 +1,10 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.json.CypherEncoder
+import org.drivine.cypher.json.JsonNode
+import org.drivine.cypher.json.LongNode
+import org.drivine.cypher.json.ObjectNode
+import org.drivine.cypher.json.TextNode
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
@@ -63,6 +68,51 @@ class WriteChainLazyTest {
         listOf("n.c AND size(toString(${nested(node)})) > 0", "size([x IN n.l | CASE WHEN n.c THEN ${nested(node)} END])").forEach { value ->
             given(props, "MATCH (n:T) SET n.r = $value RETURN n.r AS r").let { assertTrue(it.startsWith("fails: ") && "toUpper() takes a text, not a node" in it && it.endsWith(" [null]"), it) }
         }
+    }
+
+    /** A value of a host's own class, which [encoder] writes as the map `{"$failed": 1}`, as a host's mapper would write its fields. */
+    private class Keyed
+
+    /** A value of a host's own class that holds a text that begins with `$`, written by [encoder] as one text and another tree. */
+    private class Priced
+
+    /** As a library's encoder writes an object of the application's: its tree and its text, each with the key as the object names it. */
+    private val encoder = object : CypherEncoder {
+        override fun tree(value: Any?) = when (value) {
+            is Keyed -> ObjectNode().apply { set<JsonNode>("\$failed", LongNode(1)) }
+            is Priced -> ObjectNode().apply { set<JsonNode>("price", TextNode("\$5")); set<JsonNode>("by", TextNode("tree")) }
+            else -> null
+        }
+        override fun text(value: Any?) = when (value) {
+            is Keyed -> "{\"\$failed\": 1}"
+            is Priced -> "{\"price\":\"\$5\",\"by\":\"text\"}"
+            else -> null
+        }
+    }
+
+    @Test
+    fun `a host's value that is a map keyed as a CASE's failed branch is a map there, as a user's is`() {
+        // A CASE's result whose test holds is the map `{"$failed": 1}` in its query (`caseChained`), told from any value by that key,
+        // which a user's map holds with another `$` before it: so is one a host's encoder writes, or it would be taken for a failed
+        // branch and fail the statement, where Neo4j writes it.
+        val statement = "MATCH (n:T) SET n.r = keys([CASE WHEN n.c THEN [\$d, round(n.f, n.k)][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) " +
+            "RETURN [n.r, \$d.`\$failed`, keys(\$d)] AS r"
+        SqliteStore(encoder = encoder).use { store ->
+            store.rows("CREATE (:T {c: true, s: 'abc', f: 1.5, k: 1})")
+            assertEquals("[[[\"\$failed\"],1,[\"\$failed\"]]]", store.run(statement, mapOf("d" to Keyed())))
+        }
+        // The branch the row takes, failing, still fails.
+        SqliteStore(encoder = encoder).use { store ->
+            store.rows("CREATE (:T {c: false, s: 1, f: 1.5, k: 1})")
+            store.run(statement, mapOf("d" to Keyed())).let { assertTrue(it.startsWith("fails: "), it) }
+        }
+        // Each store binds the key with another `$` before it, from the encoder's tree, or its text, as a user's map's; a text that
+        // only begins with `$` is no key, and the encoder's text of it is bound as it was.
+        listOf(SqliteCypherCompiler("g", encoder), PostgresCypherCompiler("g", encoder), OracleCypherCompiler("g", nullsEqualStored = true, eraStored = true, indexedProperties = emptySet(), encoder = encoder)).forEach { compiler ->
+            val bound = compiler.compile("RETURN \$d AS r", mapOf("d" to Keyed())).parameters.values.joinToString()
+            assertTrue("\"\$\$failed\"" in bound && "\"\$failed\"" !in bound, "${compiler::class.simpleName}: $bound")
+        }
+        assertEquals("{\"price\":\"\$5\",\"by\":\"text\"}", SqliteCypherCompiler("g", encoder).compile("RETURN \$d AS r", mapOf("d" to Priced())).parameters.values.joinToString())
     }
 
     @Test

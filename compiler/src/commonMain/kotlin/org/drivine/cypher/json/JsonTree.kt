@@ -246,7 +246,8 @@ fun interface CypherEncoder {
      * Asked only of a whole value, not of one inside a container, and not where decimals are written plain, as Postgres
      * writes its parameters: there [tree] is asked. Nor of a value the store layout holds otherwise than a host writes it,
      * a temporal value, bytes or a 32-bit float, or a map or a list that holds one or a map with a key that begins with `$`:
-     * each item of it is asked of [tree].
+     * each item of it is asked of [tree]. Text that holds a map's key that begins with `$` is not taken, nor any such key of
+     * [tree]'s: each is held with one more `$`, as a user's is ([ValueLayout.escape]).
      */
     fun text(value: Any?): String? = null
 }
@@ -277,7 +278,7 @@ object CypherJson {
             is Float -> return FloatNode(value)
             is FloatArray -> return ArrayNode().apply { value.forEach { add(FloatNode(it)) } }
         }
-        encoder?.tree(value)?.let { return it }
+        encoder?.tree(value)?.let { return heldKeys(it) }
         return when (value) {
             null -> NullNode
             is String -> TextNode(value)
@@ -321,6 +322,43 @@ object CypherJson {
     }
 
     /**
+     * [node], a tree a host's encoder gave of a value of its own, with each map's key in it that begins with `$` held with one
+     * more ([ValueLayout.escape]), as the store layout holds a user's key and [valueToTree] writes a map it walks: a host's
+     * key `$t` is then no temporal value's tag, nor `$failed` a `CASE`'s failed branch (#1013), and a statement that reads
+     * the key, `$p.`$k``, finds it. [node] itself where it holds none.
+     */
+    private fun heldKeys(node: JsonNode): JsonNode = when {
+        !keyedWithDollar(node) -> node
+        node is ObjectNode -> ObjectNode().apply { node.properties().forEach { (key, value) -> set<JsonNode>(ValueLayout.escape(key), heldKeys(value)) } }
+        node is ArrayNode -> ArrayNode().apply { node.forEach { add(heldKeys(it)) } }
+        else -> node
+    }
+
+    /** Whether [node] holds, at any depth, a map with a key that begins with `$`: see [heldKeys]. */
+    private fun keyedWithDollar(node: JsonNode): Boolean =
+        (node is ObjectNode && node.fieldNames().asSequence().any { it.startsWith('$') }) || node.any(::keyedWithDollar)
+
+    /**
+     * Whether [text], JSON a host's encoder wrote, holds a map's key that begins with `$` (or `\u0024`): a string so begun that
+     * a `:` follows. Its tree is then written in its place, its keys held as [heldKeys] holds them.
+     */
+    private fun dollarKeyed(text: String): Boolean {
+        if ('$' !in text && "\\u" !in text) return false
+        var i = 0
+        while (i < text.length) {
+            if (text[i++] != '"') continue
+            val dollar = text.startsWith("\$", i) || text.startsWith("\\u0024", i)
+            while (i < text.length && text[i] != '"') i += if (text[i] == '\\') 2 else 1
+            i++
+            if (!dollar) continue
+            var j = i
+            while (j < text.length && text[j].isWhitespace()) j++
+            if (j < text.length && text[j] == ':') return true
+        }
+        return false
+    }
+
+    /**
      * The tag of [value], where it is a temporal value, a [TemporalValue] or one of the platform's own temporal types, as the
      * store layout holds one (see [ValueLayout]); null for any other value. One whose text is no value of its kind, an offset
      * with seconds among them (`-00:44:30`, as java.time writes a zone's local mean time), which the layout holds none of, is
@@ -354,7 +392,7 @@ object CypherJson {
 
     /** [value] as compact JSON text: as [encoder] writes it where it does (decimals written plain aside), else as its tree. */
     fun writeValueAsString(value: Any?, plainDecimals: Boolean = false, encoder: CypherEncoder? = null): String {
-        if (!plainDecimals && value !is JsonNode && temporalTag(value) == null && !laidOut(value)) encoder?.text(value)?.let { return it }
+        if (!plainDecimals && value !is JsonNode && temporalTag(value) == null && !laidOut(value)) encoder?.text(value)?.takeUnless(::dollarKeyed)?.let { return it }
         return StringBuilder().also { write(valueToTree(value, encoder), it, plainDecimals) }.toString()
     }
 

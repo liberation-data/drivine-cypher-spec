@@ -32,7 +32,7 @@ import org.drivine.cypher.sql.formatted
  *   no NaN and no infinity: a value that holds one is refused by name, as a statement that writes is.
  * - **Oracle**: each float as extended JSON's double, `{"$numberDouble": "1.5"}`, NaN and the infinities too (`"NaN"`,
  *   `"Infinity"`, `"-Infinity"`), which the store reads as a binary double where it parses the text `EXTENDED`. A value
- *   that holds a map with a key that begins with one `$`, which only a host's encoder gives, is refused: extended JSON
+ *   that holds a map with a key that begins with one `$`, which only a tree given as it is holds, is refused: extended JSON
  *   would read it as another value.
  * - **SQLite**: an infinity as the number SQLite's JSON writes for one, `9e999` or `-9e999`. SQLite's JSON holds no NaN: a
  *   value that holds one is refused by name, as a statement that writes is.
@@ -192,7 +192,7 @@ object StoreValues {
      * Whether [node] holds a map with a key that starts with one `$`, as extended JSON's keys do. A user's key that starts
      * with `$` is held with one more ([ValueLayout.escape]), which Oracle's extended JSON reads as the key it is, and a
      * temporal value's tag's `$t` is no key extended JSON reads either, as Oracle reads tags back through it, so in layout 2
-     * no value holds one (drivine-cypher-spec#202): this is for a host's encoder that gives a tree with one of its own.
+     * no value holds one (drivine-cypher-spec#202): this is for a tree given as it is, which holds its keys as it gives them.
      */
     internal fun keyedAsExtended(node: JsonNode): Boolean =
         (node is ObjectNode && !ValueLayout.isTag(node) && node.fieldNames().asSequence().any { it.startsWith("$") && !it.startsWith("$$") }) ||

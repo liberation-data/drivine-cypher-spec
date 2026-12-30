@@ -10815,6 +10815,74 @@ cases:
         cypher: "MATCH (n:P2) RETURN [n.g1, n.g2, n.g3, n.g4, n.f] AS r"
         rows: [[null, null, null, null, null]]
 
+  - name: "A map keyed `$failed`, in a CASE's result in a statement that writes"
+    description: "In a statement that writes, a CASE's result whose kinds are tested by a query of its own is given, where a test holds, as a map with the one key `$failed` of the store's own, which no user's map holds as it is (#1013). A user's map with that key, written, given as a parameter, alone or among other keys, in a list, in a branch taken or an ELSE, in a nested CASE, a list comprehension, a map projection or a reduce(), each in a branch beside one that tests a kind, is the map it is, as in Neo4j, and a branch taken that fails still fails."
+    steps:
+      - cypher: "CREATE (:CyWrite:P3 {f: 1.5, k: 1, c: true, s: 'abc'})"
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a1 = keys([CASE WHEN n.c THEN [{`$failed`: 1}, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.a1 AS r"
+        rows: [["$failed"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a2 = [CASE WHEN NOT n.c THEN {a: toUpper(n.s)} ELSE [{a: 1, `$failed`: 1, b: 'x'}, n.f][toInteger(round(n.f, n.k)) - 1] END][toInteger(round(n.f, n.k)) - 1].`$failed` RETURN n.a2 AS r"
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a3 = keys([CASE WHEN n.c THEN [$m, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.a3 AS r"
+        parameters: {m: {$failed: 1}}
+        rows: [["$failed"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a4 = [CASE WHEN NOT n.c THEN {a: toUpper(n.s)} ELSE [$m, n.f][toInteger(round(n.f, n.k)) - 1] END][toInteger(round(n.f, n.k)) - 1].`$failed` RETURN n.a4 AS r"
+        parameters: {m: {a: 1, $failed: 1, b: "x"}}
+        rows: [1]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a5 = keys([CASE WHEN n.c THEN [CASE WHEN n.c THEN [{`$failed`: 1}, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.a5 AS r"
+        rows: [["$failed"]]
+      - note: "Oracle is left out of these two, a list comprehension over a CASE's result read by a computed index: its statement there is about 200 KB, as before #1013, which the store takes too long over."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P3) SET n.a6 = [m IN [CASE WHEN n.c THEN [$ms, n.f][toInteger(round(n.f, n.k)) - 1] ELSE [{a: toUpper(n.s)}] END][toInteger(round(n.f, n.k)) - 1] | m.`$failed`] RETURN n.a6 AS r"
+        parameters: {ms: [{$failed: 1}, {$failed: 2, a: 3}]}
+        rows: [[1, 2]]
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P3) SET n.a7 = [x IN [1, 2] | [CASE WHEN n.c THEN [{`$failed`: x}, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1].`$failed`] RETURN n.a7 AS r"
+        rows: [[1, 2]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a8 = keys([CASE WHEN n.c THEN [[x IN [1] | {`$failed`: x}][0], n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.a8 AS r"
+        rows: [["$failed"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.a9 = keys([CASE WHEN n.c THEN [n {`$failed`: 1}, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1] + {b: 2}) RETURN n.a9 AS r"
+        rows: [["$failed", "b"]]
+      - note: "Oracle refuses reduce() in a statement that writes, as before."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P3) SET n.a10 = reduce(a = 0, m IN [CASE WHEN n.c THEN [[{`$failed`: 1}, {`$failed`: 2}], n.f][toInteger(round(n.f, n.k)) - 1] ELSE [{a: toUpper(n.s)}] END][toInteger(round(n.f, n.k)) - 1] | a + m.`$failed`) RETURN n.a10 AS r"
+        rows: [3]
+      - only: [oracle]
+        cypher: "MATCH (n:P3) SET n.a10 = reduce(a = 0, m IN [CASE WHEN n.c THEN [[{`$failed`: 1}, {`$failed`: 2}], n.f][toInteger(round(n.f, n.k)) - 1] ELSE [{a: toUpper(n.s)}] END][toInteger(round(n.f, n.k)) - 1] | a + m.`$failed`) RETURN n.a10 AS r"
+        error: true
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P3) SET n.a11 = keys([CASE WHEN n.c THEN [reduce(a = $m, x IN [n.k] | a), n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.a11 AS r"
+        parameters: {m: {$failed: 1}}
+        rows: [["$failed"]]
+      - only: [oracle]
+        cypher: "MATCH (n:P3) SET n.a11 = keys([CASE WHEN n.c THEN [reduce(a = $m, x IN [n.k] | a), n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.a11 AS r"
+        parameters: {m: {$failed: 1}}
+        error: true
+      - note: "A branch taken that fails, beside such a map, still fails, and so does an ELSE taken where the branch before it holds one."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.e = keys([CASE WHEN n.c THEN [{`$failed`: 1}, round(n.f, n.s)][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.e AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.e = keys([CASE WHEN NOT n.c THEN [{`$failed`: 1}, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.f)} END][toInteger(round(n.f, n.k)) - 1]) RETURN n.e AS r"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:P3) SET n.z = 1 RETURN [CASE WHEN n.c THEN [$m, n.f][toInteger(round(n.f, n.k)) - 1] ELSE {a: toUpper(n.s)} END][toInteger(round(n.f, n.k)) - 1] AS r"
+        parameters: {m: {$failed: 1}}
+        rows: [{$failed: 1}]
+      - only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (n:P3) RETURN [n.a1, n.a2, n.a3, n.a4, n.a5, n.a6, n.a7, n.a8, n.a9, n.a10, n.a11, n.e, n.z] AS r"
+        rows: [[["$failed"], 1, ["$failed"], 1, ["$failed"], [1, 2], [1, 2], ["$failed"], ["$failed", "b"], 3, ["$failed"], null, 1]]
+      - only: [oracle]
+        cypher: "MATCH (n:P3) RETURN [n.a1, n.a2, n.a3, n.a4, n.a5, n.a6, n.a7, n.a8, n.a9, n.a10, n.a11, n.e, n.z] AS r"
+        rows: [[["$failed"], 1, ["$failed"], 1, ["$failed"], null, null, ["$failed"], ["$failed", "b"], null, null, null, 1]]
+
   # text-functions/gen.py's cases, from here: generated, see text-functions/gen.py.
   - name: "Each text function's argument of each kind, finite"
     description: "Every text function, at each argument it takes, given a value of each kind as the row reads it: a text, an integer, a float, a truth value, a list of integers and one of texts, a missing value, a map a WITH binds, and an integer, a text, a truth value, NaN and a list Neo4j types as any value (an item of [n, x]), in a RETURN and in a WITH's WHERE (liberation-data/drivine-cypher-spec#1004). Generated by text-functions/gen.py from the answers Neo4j 2026.11.0 gave, text-functions/neo4j-answers.json, over the graph the first step writes. Where the SQL stores give another, the statement is a step for Neo4j and one for them, by a rule the first such step's note names: within a WHERE, a value of another kind or an infinity is null (#1004, #453); split() by a list read from a row is null (#1007)."
