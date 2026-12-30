@@ -182,10 +182,11 @@ enum class FailCode(chain: String, val neo4j: String?) {
 
         /**
          * The code a store's error [text] carries ([PATTERN]), and Neo4j's error code with it: the one the text carries after the
-         * chain, or the code's [neo4j] where it carries none. Null where it carries no code of these.
+         * chain, or the code's [neo4j] where it carries none; none for [DRIVINE_NOT_HELD], whatever follows it, which is never one of
+         * Neo4j's errors. Null where it carries no code of these.
          */
         fun carried(text: String): Carried? = pattern.findAll(text).firstNotNullOfOrNull { match ->
-            byCode[match.groupValues[1]]?.let { Carried(it, match.groupValues[2].ifEmpty { null } ?: it.neo4j) }
+            byCode[match.groupValues[1]]?.let { Carried(it, it.neo4j?.let { own -> match.groupValues[2].ifEmpty { own } }) }
         }
 
         internal fun isNeo4jCode(text: String) = neo4jCode.matches(text)

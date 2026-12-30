@@ -50,6 +50,17 @@ class FailCodeTest {
         assertFails { FailCode.DRIVINE_NOT_HELD("x", FailCode.TO_INTEGER_RANGE) }
         assertFails { FailCode.NUMBER_RANGE("x", "TypeError") }
         assertFails { FailCode.NUMBER_RANGE("x", null) }
+        // A message that holds a `;` or an error code of Neo4j's is the message: the error code read is the one after the chain.
+        assertEquals(Carried(FailCode.NUMBER_RANGE, "Neo.ClientError.Statement.ArgumentError"), FailCode.carried("22003>22N03|a;Neo.ClientError.Statement.TypeError|b"))
+        assertEquals(Carried(FailCode.NUMBER_RANGE, FailCode.TO_INTEGER_RANGE), FailCode.carried(FailCode.NUMBER_RANGE("a;Neo.X.Y.Z|b", FailCode.TO_INTEGER_RANGE).text))
+        // An error code of more parts than Neo4j's, or with more text before the bar, carries no code; nor does the chain alone mid-word.
+        assertNull(FailCode.of("22003>22N03;Neo.ClientError.Statement.TypeError.More|x"))
+        assertNull(FailCode.of("22003>22N03;Neo.ClientError.Statement.TypeError x|x"))
+        assertNull(FailCode.of("x22003>22N03;Neo.ClientError.Statement.TypeError|x"))
+        // A chain of several causes takes one too.
+        assertEquals(Carried(FailCode.VECTOR_TYPE, "Neo.ClientError.Statement.SemanticError"), FailCode.carried("ORA-20419: 52N37>22N38>22N01;Neo.ClientError.Statement.SemanticError|x"))
+        // Drivine's own carries none, even where a text the compiler never writes gives one after it.
+        assertEquals(Carried(FailCode.DRIVINE_NOT_HELD, null), FailCode.carried("DRIVINE_NOT_HELD;Neo.ClientError.Statement.TypeError|A year"))
         // A deferred site of its own error code is another site.
         val sites = FailureSites()
         assertEquals(1, sites.site(FailCode.NUMBER_RANGE("x")))
