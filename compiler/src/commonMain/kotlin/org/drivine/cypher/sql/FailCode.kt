@@ -54,7 +54,11 @@ enum class FailCode(chain: String, val neo4j: String?) {
     /** A temporal value made of a map whose fields are all null: `duration({days: null})`. */
     TEMPORAL_FIELD_NULL("22007>22N30", "Neo.ClientError.Statement.ArgumentError"),
 
-    /** A temporal value Neo4j can't make or measure from what it is given: `duration.inDays(localtime(), localtime())`. */
+    /**
+     * A temporal value Neo4j can't make or measure from what it is given: `duration.inDays(localtime(), localtime())`,
+     * `date('2021-02-30')`; and a regular expression Java refuses, `'a' =~ '['`, which Neo4j fails with the same chain, and the
+     * error code `Neo.ClientError.Statement.SemanticError` beside it.
+     */
     TEMPORAL_VALUE("22000>22N11", "Neo.ClientError.Statement.TypeError"),
 
     /** A field read of a temporal value that has none of the name: `date('2020-01-01').foo`. */

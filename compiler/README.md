@@ -804,9 +804,13 @@ Each such failure states Neo4j's code for it (`FailCode`, liberation-data/drivin
 `DRIVINE_NOT_HELD`, Drivine's own, where Neo4j answers the statement and the store can't hold it or the compiler can't
 work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`), so every carrier hands the code on at
 the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
-(P0001, ORA-20000) and SQLite's `drivine_fail`. A host reads it with `FailCode.PATTERN` anywhere in the store's error and
-raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern and what a host raises. Oracle's
-cast (ORA-01722) loses it with the message. A failure raised inside a function the store keeps has no code yet: the
+(P0001, ORA-20000), SQLite's `drivine_fail` and a write program's `raise` step, and Oracle's cast, whose ORA-01722 gives the
+whole text in its ORA-03302 detail on Oracle 23ai. The module's SQLite host functions fail with the same text, the code
+first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
+answers `e` and the text, which the pattern finds once the `e` is taken off. A host reads it with `FailCode.PATTERN`
+anywhere in the store's error and raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern
+and what a host raises. `drivine_temporal`'s failure to read a temporal value's text has no code yet: it can't tell a text
+the statement read (22000>22N11) from one the compiled SQL made of a map's fields (22007>22N11). A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where

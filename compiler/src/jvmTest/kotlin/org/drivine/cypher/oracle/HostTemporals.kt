@@ -197,7 +197,8 @@ object HostTemporals {
         val ofDays = wholeDays * BigDecimal(86400)
         val wholeSeconds = secs.setScale(0, RoundingMode.FLOOR)
         if (listOf(wholeMonths, wholeDays, wholeSeconds, ofMonths, ofDays, ofMonths + ofDays, ofMonths + ofDays + wholeSeconds).any(::past)) {
-            throw SqlFailure("${Temporals.PAST_LONG} $text")
+            // With Neo4j's code first, as the module's port fails it (liberation-data/drivine-cypher-spec#1019).
+            throw SqlFailure(org.drivine.cypher.sql.FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} $text").text)
         }
         return text
     }

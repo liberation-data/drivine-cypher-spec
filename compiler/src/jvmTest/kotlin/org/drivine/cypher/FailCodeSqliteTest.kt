@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 class FailCodeSqliteTest {
 
     private val seed = "CREATE (:P {id: 1, name: 'a', n: 1, f: 1.5, flag: true, xs: [1, 2], big: '99999999999999999999', " +
-        "d: date('2020-01-31'), dur: duration('P1D')})-[:R {w: 1}]->(:P {id: 2, name: 'b'})"
+        "d: date('2020-01-31'), dur: duration('P1D'), bad: '2021-02-30', pat: '['})-[:R {w: 1}]->(:P {id: 2, name: 'b'})"
 
     /**
      * Each statement, read over the seed's node 1 in a statement that writes (where one that only reads gives null, #453), and
@@ -51,6 +51,23 @@ class FailCodeSqliteTest {
         "RETURN duration({days: p.f / 0.0})" to FailCode.DURATION_OVERFLOW,
         "RETURN date({year: 9999 + p.n})" to FailCode.DRIVINE_NOT_HELD,
         "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
+        // Those SQLite fails in drivine_fail by name, or in one of the module's host functions.
+        "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
+        "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
+        "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
+        "RETURN duration({seconds: 9223372036854775807}) + duration({days: p.n})" to FailCode.DURATION_OVERFLOW,
+        "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
+        "RETURN p.n % 0" to FailCode.DIVISION_BY_ZERO,
+        "RETURN p.n / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
+        "RETURN p.dur / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
+        "RETURN p.name =~ p.pat" to FailCode.TEMPORAL_VALUE,
+        "RETURN date('9999-12-31') + duration({days: p.n})" to FailCode.DRIVINE_NOT_HELD,
+        "RETURN p.d + duration({years: 9000 * p.n})" to FailCode.DRIVINE_NOT_HELD,
+    )
+
+    /** Each statement of an aggregate, failed in a host function as [reads] are: over no rows it gives one row, of null, as in Neo4j. */
+    private val aggregates = listOf(
+        "UNWIND [p.n, p.name] AS x RETURN percentileDisc(x, 0.5)" to FailCode.ARGUMENT_TYPE,
     )
 
     /**
@@ -70,15 +87,15 @@ class FailCodeSqliteTest {
     )
 
     /**
-     * Each statement SQLite fails in one of the module's host functions, and the code Neo4j failed it with: the functions raise
-     * their message alone yet, the other half of the change's first phase (host.yaml's "The fail channel's code").
+     * Each statement SQLite fails in `drivine_temporal`, reading a temporal value's text, and the code Neo4j failed it with: the
+     * function fails with no code yet, as it can't tell a text the statement read (22000>22N11) from one the compiled SQL made of
+     * a map's fields (22007>22N11), pending (host.yaml's "The fail channel's code").
      */
     private val pending = listOf(
-        "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
-        "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
         "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-        "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
-        "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
+        "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+        "RETURN date(p.bad)" to FailCode.TEMPORAL_VALUE,
+        "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.TEMPORAL_VALUE,
     )
 
     /** Each statement that writes, and the code Neo4j failed it with. */
@@ -93,6 +110,10 @@ class FailCodeSqliteTest {
         "MATCH (n:P {id: 2}) DETACH DELETE n RETURN n.name" to FailCode.DELETED_ENTITY,
         "MATCH (n:P {id: 2}) WHERE 1 = 1 DETACH DELETE n RETURN toString(n)" to FailCode.DELETED_ENTITY,
         "MATCH (:P {id: 1})-[r:R]->() DELETE r RETURN r.w" to FailCode.DELETED_ENTITY,
+        "MATCH (n:P {id: 1}) SET n.x = n.n / 0" to FailCode.DIVISION_BY_ZERO,
+        // Neo4j stores NaN: SQLite's JSON can't, so the failure is this store's.
+        "MATCH (n:P {id: 1}) CREATE (:Q {v: n.f / 0.0 * 0.0})" to FailCode.DRIVINE_NOT_HELD,
+        "MATCH (n:P {id: 1}) SET n.x = 0.0 / 0.0" to FailCode.DRIVINE_NOT_HELD,
     )
 
     @Test
@@ -104,7 +125,7 @@ class FailCodeSqliteTest {
             val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
             if (read != code || !outcome.startsWith("fails: ")) wrong += "$statement: ${code?.code} wanted, ${read?.code} read, of $outcome"
         }
-        for ((statement, code) in reads) expect(written(statement), code)
+        for ((statement, code) in reads + aggregates) expect(written(statement), code)
         for ((statement, code) in writes) expect(statement, code)
         for ((statement, _) in gathered) expect(written(statement), FailCode.TYPE_MISMATCH)
         for ((statement, _) in pending) expect(written(statement), null)
@@ -116,6 +137,7 @@ class FailCodeSqliteTest {
         SqliteStore().use { store ->
             store.run(seed)
             for ((statement, _) in reads + gathered + pending) assertEquals("[]", store.run(written(statement, 999)), statement)
+            for ((statement, _) in aggregates) assertEquals("[null]", store.run(written(statement, 999)), statement)
         }
     }
 

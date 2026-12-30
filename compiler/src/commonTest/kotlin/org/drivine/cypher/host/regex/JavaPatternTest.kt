@@ -6,6 +6,7 @@ import org.drivine.cypher.host.HostFunctions
 import org.drivine.cypher.host.HostResult
 import org.drivine.cypher.host.SqlType
 import org.drivine.cypher.number.target
+import org.drivine.cypher.sql.FailCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -65,8 +66,12 @@ class JavaPatternTest {
 
     @Test
     fun `a pattern Java refuses fails and what this platform can't match as Java does is refused by name`() {
-        assertFailsWith<IllegalArgumentException> { call(HostFunctions.regexp, "(", "a") }
-        assertFailsWith<IllegalArgumentException> { call(HostFunctions.regexp, "\\p{Nope}", "a") }
+        // Each with Neo4j's code for an invalid regular expression (liberation-data/drivine-cypher-spec#1019).
+        for (pattern in listOf("(", "\\p{Nope}")) {
+            val refused = assertFailsWith<Failed> { call(HostFunctions.regexp, pattern, "a") }
+            assertEquals(FailCode.TEMPORAL_VALUE, FailCode.of(refused.message!!), refused.message)
+            assertTrue(refused.message!!.startsWith("${FailCode.TEMPORAL_VALUE.code}|Invalid Regex: "), refused.message)
+        }
         for (construct in listOf("\\G" to "\\Ga", "\\X" to "\\X", "\\R" to "a\\Rb", "\\N{…}" to "\\N{LATIN SMALL LETTER A}", "\\b{g}" to "\\b{g}",
             "(?-U)" to "(?-U)a", "(?-u)" to "(?-u)a", "(?c)" to "(?c)[a]", "a back reference" to "(a)\\1", "a back reference" to "(?<y>a)\\k<y>", "a lookbehind" to "(?<=a)b",
             "a lookbehind" to "(?<!a)b", "an atomic group" to "(?>a+)b", "a possessive quantifier" to "a*+", "a possessive quantifier" to "(a?){1,2}+b",
@@ -80,9 +85,10 @@ class JavaPatternTest {
             if (target == "jvm") {
                 call(HostFunctions.regexp, construct.second, "a")
             } else {
-                val refused = assertFailsWith<UnsupportedPatternException> { call(HostFunctions.regexp, construct.second, "a") }
-                assertEquals(construct.first, refused.construct)
-                assertEquals("${construct.first} is not supported on this platform; rewrite the pattern without it.", refused.message)
+                // Java matches it, so Neo4j answers: the failure is this platform's, with Drivine's own code.
+                val refused = assertFailsWith<Failed> { call(HostFunctions.regexp, construct.second, "a") }
+                assertEquals(FailCode.DRIVINE_NOT_HELD("${construct.first} is not supported on this platform; rewrite the pattern without it.").text, refused.message)
+                assertEquals(construct.first, assertFailsWith<UnsupportedPatternException> { JavaPatterns.of(construct.second) }.construct)
             }
         }
     }
@@ -147,6 +153,9 @@ class JavaPatternTest {
 
         override fun blob(value: ByteArray) { this.value = value }
 
-        override fun error(message: String) = throw AssertionError(message)
+        override fun error(message: String) = throw Failed(message)
     }
+
+    /** The statement failed by the function, with [message], as SQLite would fail it. */
+    private class Failed(message: String) : RuntimeException(message)
 }

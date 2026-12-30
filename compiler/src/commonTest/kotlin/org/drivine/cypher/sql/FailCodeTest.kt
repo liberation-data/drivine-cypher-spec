@@ -15,7 +15,7 @@ import kotlin.test.assertNull
 class FailCodeTest {
 
     @Test
-    fun `a failure's text is its code, a bar and its message, and a code of more than one cause chains them`() {
+    fun `a failure's text is its code then a bar then its message and a code of more than one cause chains them`() {
         assertEquals("22G03>22N01|A condition is", FailCode.TYPE_MISMATCH("A condition is").text)
         assertEquals("25N13|x", FailCode.DELETED_ENTITY("x").payload())
         assertEquals("52N37", FailCode.VECTOR_TYPE.gqlStatus)
@@ -24,7 +24,7 @@ class FailCodeTest {
     }
 
     @Test
-    fun `the code is read out of each store's words around it, and a token that is no code is none`() {
+    fun `the code is read out of each store's words around it and a token that is no code is none`() {
         assertEquals(FailCode.ARGUMENT_TYPE, FailCode.of("ERROR: invalid input syntax for type integer: \"22N38>22N01|head() of a number\""))
         assertEquals(FailCode.MERGE_NULL, FailCode.of("ORA-20000: 22G03>22N31|Cannot merge\nORA-06512: at line 3"))
         assertEquals(FailCode.DRIVINE_NOT_HELD, FailCode.of("DRIVINE_NOT_HELD|A year"))
@@ -35,7 +35,7 @@ class FailCodeTest {
     }
 
     @Test
-    fun `deferred sites are numbered from 1, once each, and their CASE gives the eager failure's text`() {
+    fun `deferred sites are numbered from 1 once each and their CASE gives the eager failure's text`() {
         val sites = FailureSites()
         assertNull(sites.payloads("k") { "'$it'" })
         val merge = FailCode.MERGE_NULL("Cannot merge")
@@ -48,7 +48,7 @@ class FailCodeTest {
     }
 
     @Test
-    fun `a failure in a function the store keeps has no code, and the same failure written out in a statement has`() {
+    fun `a failure in a function the store keeps has no code and the same failure written out in a statement has`() {
         // The functions' bodies are the store layout the three libraries share: a code in them moves PostgresDdl.VERSION and
         // Oracle's function versions, so they keep the text they had until the store layout next changes.
         val postgres = PostgresDdl("g").ddl
