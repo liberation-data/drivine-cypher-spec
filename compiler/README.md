@@ -813,7 +813,9 @@ text of the statement's other failures; Oracle's call stack, `ORA-06512:` and ev
 ORA-03302 detail line is read. It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
 pattern, the context it excludes and what a host raises. A
 regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
-fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code. A failure raised inside a function the store keeps has no code yet: the
+fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
+A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
+fix/885-map-field-ranges), where the compiler tests the day itself, so those rules then see a date's text alone. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where
