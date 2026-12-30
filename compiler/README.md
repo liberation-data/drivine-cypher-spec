@@ -806,11 +806,14 @@ work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`
 where Neo4j gives the site another error code than the chain's (`Failure.neo4j`: `toInteger()` of a text past a long's
 range is a `TypeError`, the chain's other failures `ArgumentError`s), so every carrier hands the code on at
 the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
-(P0001, ORA-20000) and SQLite's `drivine_fail`. A host reads it with `FailCode.PATTERN` anywhere in the store's error and
-raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern and what a host raises. A
+(P0001, ORA-20000), Oracle's cast in the ORA-03302 detail line of its ORA-01722, and SQLite's `drivine_fail`. A host
+reads it with `FailCode.PATTERN` anywhere in the store's error but its context (`FailCode.CONTEXT`, `beforeContext`):
+Postgres's `Where:`, `Detail:` and `Hint:` parts (libpq's `CONTEXT:`), as `Where:` quotes a write's procedure and so the
+text of the statement's other failures; Oracle's call stack, `ORA-06512:` and every line after it, so ORA-01722's
+ORA-03302 detail line is read. It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
+pattern, the context it excludes and what a host raises. A
 regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
-fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code. Oracle's
-cast (ORA-01722) loses it with the message. A failure raised inside a function the store keeps has no code yet: the
+fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
 Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where

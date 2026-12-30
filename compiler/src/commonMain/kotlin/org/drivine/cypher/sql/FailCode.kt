@@ -154,12 +154,22 @@ enum class FailCode(chain: String, val neo4j: String?) {
         const val NEO4J = """Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+"""
 
         /**
-         * The code a failure's text starts with, found anywhere in a store's error, as each store wraps the text in words of its
-         * own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the code the first group, and Neo4j's
-         * error code the second, where the text carries one after the code ([Failure.neo4j]). host.yaml's
+         * The code a failure's text starts with, found anywhere in a store's error but its context ([CONTEXT]), as each store wraps the
+         * text in words of its own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the code the first
+         * group, and Neo4j's error code the second, where the text carries one after the code ([Failure.neo4j]). host.yaml's
          * `failures.pattern` is this, which each host matches as it is.
          */
         const val PATTERN = """(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;($NEO4J))?\|"""
+
+        /**
+         * Where a store's error text goes on into context, which a host never reads a code in ([beforeContext]): Postgres's parts
+         * after its message, `Where:`, `Detail:`, `Hint:`, `Position:` or `Location:` as its JDBC driver writes them, `CONTEXT:`,
+         * `DETAIL:`, `HINT:`, `QUERY:`, `STATEMENT:` or `LINE <n>:` as libpq does, each after a line's end or a space; and
+         * Oracle's call stack, `ORA-06512:` and every line after it. SQLite's error has none. Postgres's `Where:` quotes the SQL
+         * of a write's procedure, which holds the text of each of the statement's other failures, and a `Detail:` the value a
+         * constraint was broken with, so a code found there is none the statement raised. host.yaml's `failures.context` is this.
+         */
+        const val CONTEXT = """\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:"""
 
         /** Neo4j's error code for `toInteger()` of a text past a long's range, which its chain, [NUMBER_RANGE]'s, gives `ArgumentError` elsewhere. */
         const val TO_INTEGER_RANGE = "Neo.ClientError.Statement.TypeError"
@@ -179,15 +189,24 @@ enum class FailCode(chain: String, val neo4j: String?) {
 
         private val byCode = entries.associateBy { it.code }
 
-        /** The code a store's error [text] carries ([PATTERN]), or null where it carries none of these. */
+        private val context = Regex(CONTEXT)
+
+        /**
+         * A store's error [text] up to its first [CONTEXT], where a host reads the code: the whole text where it has none. Oracle's
+         * lines before its call stack are all read: ORA-01722's ORA-03302 detail line is where the cast of a failure's text to a
+         * number, where the store keeps no `<graph>_fail`, carries it.
+         */
+        fun beforeContext(text: String): String = context.find(text)?.let { text.substring(0, it.range.first) } ?: text
+
+        /** The code a store's error [text] carries before its context ([beforeContext], [PATTERN]), or null where it carries none of these. */
         fun of(text: String): FailCode? = carried(text)?.code
 
         /**
-         * The code a store's error [text] carries ([PATTERN]), and Neo4j's error code with it: the one the text carries after the
-         * chain, or the code's [neo4j] where it carries none; none for [DRIVINE_NOT_HELD], whatever follows it, which is never one of
-         * Neo4j's errors. Null where it carries no code of these.
+         * The code a store's error [text] carries before its context ([beforeContext], [PATTERN]), and Neo4j's error code with it:
+         * the one the text carries after the chain, or the code's [neo4j] where it carries none; none for [DRIVINE_NOT_HELD],
+         * whatever follows it, which is never one of Neo4j's errors. Null where it carries no code of these.
          */
-        fun carried(text: String): Carried? = pattern.findAll(text).firstNotNullOfOrNull { match ->
+        fun carried(text: String): Carried? = pattern.findAll(beforeContext(text)).firstNotNullOfOrNull { match ->
             byCode[match.groupValues[1]]?.let { Carried(it, it.neo4j?.let { own -> match.groupValues[2].ifEmpty { own } }) }
         }
 

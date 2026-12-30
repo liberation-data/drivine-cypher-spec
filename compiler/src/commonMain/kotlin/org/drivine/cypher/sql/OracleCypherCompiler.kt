@@ -4077,7 +4077,8 @@ class OracleCypherCompiler(
     /**
      * Whether a failure ([failure], [textFailure]) calls the function the store keeps beside the graph's tables,
      * [FailFunction.name], which raises ORA-20419 with the message, in place of reading the message as a number, whose
-     * ORA-01722 names only the first character it couldn't convert: `GraphOptions.failStored`, false where it is not set, as
+     * ORA-01722 names only the first character it couldn't convert, the message in its ORA-03302 detail line alone:
+     * `GraphOptions.failStored`, false where it is not set, as
      * before (drivine-cypher-spec#400, #706). Set before [compile].
      */
     var failStored: Boolean = false
