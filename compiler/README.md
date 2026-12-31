@@ -811,8 +811,20 @@ program's `raise` step. A host
 reads it with `FailCode.PATTERN` anywhere in the store's error but its context (`FailCode.CONTEXT`, `beforeContext`):
 Postgres's `Where:`, `Detail:` and `Hint:` parts (libpq's `CONTEXT:`), as `Where:` quotes a write's procedure and so the
 text of the statement's other failures; Oracle's call stack, `ORA-06512:` and every line after it, so ORA-01722's
-ORA-03302 detail line is read. It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
-pattern, the context it excludes and what a host raises. A
+ORA-03302 detail line is read; and the ORA-03301 detail line of Oracle 23ai's ORA-00001, a unique constraint broken,
+which quotes the row's values, so a value there that looks like a code is none (`failures.native` maps ORA-00001 to
+22N79>22N80). A word of Postgres's is context after a run of ASCII white space, `[ \t\n\x0B\f\r]`, never Unicode's,
+which `\s` is in JavaScript and Python, so every host cuts a text alike. `CONTEXT` starts a match only at a run's first
+character (a lookbehind), so an engine tries each run once: a bare `\s+`, tried from each character of a run, took time
+quadratic in it, 12.8 s for an error of 40,000 spaces. The module's own engine on Kotlin/Native and Wasm tries a
+lookbehind in time that grows with how far into the text it is, so `beforeContext` finds the same match by a scan, and
+`PATTERN` reads a chain of `MOST_CAUSES` (7) causes at most, as that engine repeats a group by recursion and an unbounded
+chain overflowed its stack at 5,000. A cast's error, 22P02 or ORA-01722's ORA-03302 line, quotes the text cast, and a
+host can't tell a user's value there from a failure's text. It needn't: the carriers cast the failure's text, its code
+first, and every other cast of a text to a number in the compiled SQL is of a text the store always reads or that the SQL
+tested first, or of a number's characters alone, which hold no bar. A cast of a user's text otherwise would break it
+(`failures.excludes`). It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
+pattern, the context it excludes, and what a host raises. A
 regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
 fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
 A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
