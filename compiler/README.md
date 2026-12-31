@@ -820,7 +820,7 @@ fix/885-map-field-ranges), where the compiler tests the day itself, so those rul
 first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
 answers `e` and the text, which the pattern finds once the `e` is taken off. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
 `drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
-read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them; it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 where a
+read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them; it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a
 field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
 value made of fields fails such a field itself, before it reaches the function (#885). A moment moved
 past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time`, and in `drivine_temporal_arithmetic`, with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
