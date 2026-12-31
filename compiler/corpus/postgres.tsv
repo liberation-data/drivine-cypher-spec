@@ -516,6 +516,7 @@
 0e612198baec	4bee2b81022c0a84	-	MATCH (n:CyWrite) WHERE n.k = $g RETURN n.i ORDER BY n.i
 0e76e68beddf	a5e5f21ea60bf6e7	-	MATCH (n:CyWrite {k: 'p'}) REMOVE (n).name RETURN n.name
 0e873247dbb7	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1)-->(
+0e8d75c4a2a7	8d26ac5796d63720	-	MATCH (a:Person {name: 'Keanu'}) RETURN [x IN reduce(acc = [], y IN [1] | acc + [q = (a)-[:ACTED_IN]
 0e8deff325b1	a21b4637f0addcec	-	MATCH (n:CyWrite) CREATE (a:CyNew {name: 'x'})-[:CyR]->(m:CyMade {f: (a)-[:NEXT]->() AND (size([a IN
 0e90eca7fc27	5e902042970a2e2e	-	MATCH (n:CyWrite) MERGE (a:CyNew {id: n.id})-[:CyR]->(m:CyMade {f: size([(x:CyNew)-[:NEXT*0..1]->(y)
 0e9b357bdfc4	cf7cbf45664b7158	-	MATCH (p:Person) OPTIONAL MATCH (p)-[r:KNOWS]->(q) WITH p, q WHERE r IS NULL WITH q WHERE p.name = '
@@ -2620,6 +2621,7 @@
 4821e1796ced	ee0dcfafafce0b78	-	MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { WITH n WHERE n:Movie RETU
 482f8540b35f	22c03cf2ccc305c3	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q)-->(m1) WHERE size([w2 IN [m1] WHER
 4835f1c0fc4d	2adad611ca6579b0	-	UNWIND [1, 1, 2] AS k RETURN DISTINCT [x IN [k, 0.0/0.0] | x] AS l ORDER BY l[0]
+483a16d6f315	e5782ca47632e8f6	-	MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH p ORDER BY m.title WITH collect(p) AS ps R
 483d0ac1eaf6	a39c161093454325	-	CREATE (:CyWrite {k: 1, s: 'a', l: ['x', 'y'], f: 1.5, d: date('2024-01-01'), b: true, k0: false, i:
 484083ef6907	db27449eeed4ec16	-	RETURN [toString(duration.between(localtime('12:00:00.000000001'), localtime('12:00:00.000000003')))
 4844007fa292	8ef0ef2f2a6fc86a	-	MATCH (n:T) RETURN head(max(n)) AS r
@@ -5360,6 +5362,7 @@
 93b60730982b	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WH
 93c1451e8c88	a69dae3126fde614	-	MATCH (n:CyWrite) SET n.y = (n.missing = 1) + n.vn RETURN [n.y]
 93d2bbb5ea41	3d903eb5ca2c029b	-	MERGE (t:CyWrite {id: $task.id}) SET t += $task RETURN properties(t)
+93dde48dd670	5451f28964e0a73d	-	MATCH (a:Person {name: 'Keanu'}) RETURN reduce(acc = [], y IN [1] | acc + [q = (a)-[:ACTED_IN]->() |
 93f512d3e324	117060f88dc821b8	-	MATCH (n:Person) MERGE (a:A)-[:R]->(b {f: NOT (a)-->()})
 93f6f4c12ba5	7ec1368f6d1e953c	-	MATCH (p:Person) WITH p AS q ORDER BY COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1) ((a)-->(b))+ () RE
 93f9c3ba4d81	1250fc25a5be1f38	-	RETURN [[null] = [null], {x: null} = {x: null}, [null, 1] = [null, 1]]
@@ -6433,6 +6436,7 @@ b0f4bb21e7ee	e9a95fcd33b9c3ee	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(
 b10e4c0c029a	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE
 b11d6cffc1a9	6066f15a955d0e0d	-	WITH 1.0 / 0.0 AS i RETURN duration({days: 1, hours: i})
 b12809484b30	5e902042970a2e2e	-	MATCH (n:CyWrite) CREATE (m:CyMade {id: n.id, e: EXISTS { MATCH (n)-[:NEXT]->(x) WHERE x.id IN ['b',
+b12fa9927e0d	a42800b5b1a2c9d0	-	MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]
 b130da2df626	f14cdd20a5409077	search	search: {"labels":["Chunk"],"properties":["text"],"query":"\"ki kiwi bird\"","index":{"trigram":true
 b1354197914e	24274c6544e25e83	-	MATCH (p:Person) WITH p ORDER BY p.name DESC LIMIT 2 RETURN p.name
 b1372f3515e3	d32f80d98f9f8f76	-	WITH [[1]] AS ls RETURN toString(duration(ls[0]))
@@ -8138,6 +8142,7 @@ e0641b1b96e9	73d4403a1b98af9a	-	MATCH (a:Person {name: 'Laurence'})-[:KNOWS]->(b
 e064c835e716	92c88e6b2c86c64a	-	UNWIND [[{year: 1}], {year: 2}] AS x RETURN x.year
 e0675a7006bd	1814cb29439baea2	-	MATCH (n:CyWrite {k: 'none'}) CREATE (n)-[:R]->(:CyWrite) RETURN n
 e06fd7ee593f	ce43f3afc5ddc5b6	-	CREATE (n:T $p)
+e0740774cae3	6e449f9cad5eb90c	-	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]->() WITH p ORDER BY length(p) WITH collect(p) AS ps
 e0847f521d57	57b08328f615465f	-	MATCH (n:CyWrite) SET n.z = [x IN n.ls | x % 2]
 e084f1a9d62b	afae6985f9ae0921	-	MATCH (p:Person) WITH p AS q WHERE EXISTS { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.name I
 e08ac8f64dbf	b4e93b9d711fa374	-	MATCH (a:CyWrite {k: 'a'}) CREATE (a)-[r:T]->(a) DELETE r WITH DISTINCT r RETURN type(r)

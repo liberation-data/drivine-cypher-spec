@@ -4347,6 +4347,7 @@
 370cc19e1dee	615a0e3c288bd763	-	MATCH (n:CyWrite) WHERE (single(x IN (n.ls + n.li) WHERE x % 2 = 1)) IS NULL DETACH DELETE n
 371271c07020	9836723fcecb5ad2	-	RETURN datetime([])
 371348ce4043	cb4b8f36f1d500fe	oracleReadsAsText	MATCH (n:CyTemporal) RETURN [toString(n.d1 + duration('PT30M')), toString(n.d1 - duration('PT30M')),
+37165cf226da	c66c26a9429cef12	-	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]->() WITH p ORDER BY length(p) WITH collect(p) AS ps
 371aa2362619	0a5ce0f834dd2901	oracleReadsAsText	UNWIND [1, 2, 3] AS o RETURN o, EXISTS { UNWIND [3, 1, 2] AS j WITH j WHERE j >= o RETURN j ORDER BY
 371cf8e7cbf3	5e458954c4daed5a	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WHERE COUNT { (m1) ((a)-->(
 372732fc5aac	d8edd7d257a9c9b0	oracleReencodeJson	MATCH ()-[r:ACTED_IN]->() RETURN DISTINCT r.role ORDER BY r.role
@@ -6032,6 +6033,7 @@
 4cdbf8f78bab	54cc73ff7d5d13ab	oracleReadsAsText	MATCH (n:CyWrite) RETURN date('2024-01-01') + n.i
 4ce4092162a2	2ff48561785c0d9e	oracleReadsAsText	MATCH (p:Person {name: 'Keanu'}) WITH p, 'nope' AS k, null AS j RETURN [p[k], p[j]]
 4ce41c1366fc	f0d0120f825c584b	oracleReencodeJson	MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(toFloat(p.born), 1.0) AS p
+4ce6503d6f98	2a811b6d1cbfb7ef	oracleReadsAsText	MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH p ORDER BY m.title WITH collect(p) AS ps R
 4ceb505cf626	213377f1eaa00b15	-	RETURN [duration('P1D') = 'P1D', duration('P1D') <> 'P1D', localdatetime('2024-01-01T10:00') = '2024
 4cec0f9dd1a8	d52899c58c107dd9	oracleReadsAsText	MATCH (n:CyWrite) WHERE n.kind = 'flag' AND NOT n.v RETURN n.i
 4cef051690f5	4095736fa0f69be9	oracleReadsAsText	MATCH (n:CyWrite) WITH n.i AS i, n.t AS t RETURN i, t IN $list ORDER BY i
@@ -6486,6 +6488,7 @@
 52d8a54e06c8	e8f98196d5eeeb38	-	UNWIND [1, 1, 2] AS i CALL { WITH i WITH DISTINCT i RETURN i AS j } RETURN i, j
 52e03bc2b4bd	a67bee0ff4f44741	oracleReencodeJson	UNWIND [-9223372036854775808] AS x RETURN x / -1
 52e39e4c3563	de038f9539e82fda	oracleReadsAsText	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
+52e4f72e7192	30bb7f9e2c6f63eb	oracleReencodeJson	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]->() WITH p ORDER BY length(p) WITH collect(p) AS ps
 52e620da63b1	576ba9e25cc50d3d	-	MATCH (n:CyWrite) WITH n.b + n.c[0] AS x RETURN [x, x = x, x <> x, x > 1.0, x IN [x], [x] = [x], {k:
 52ea5e5e4667	68f33fa0798684bd	oracleReencodeJson	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1, count(*) AS k WHER
 52eb7e575aa0	336ea2a1d600fab6	oracleReencodeJson	MATCH (n:CyWrite) RETURN n.u = n.v
@@ -8208,6 +8211,7 @@
 6918d8355036	0fbb85cde32236e5	-	UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 RETURN DISTINCT i % 37 AS k LIMIT 5
 691d39ca3fe4	4714945b709c77a8	-	UNWIND [1, 2, 3] AS x RETURN x LIMIT $s
 6922a31314cf	53f24d68aa115e26	-	MATCH (a:CyWrite {k: 'a'})-[r]->(), (b:CyWrite {k: 'b', i: a.i}) WITH [b, r] AS l DETACH DELETE l[da
+6923207a2619	76976c9ded52a584	oracleReadsAsText	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]->() WITH p ORDER BY length(p) WITH collect(p) AS ps
 6924997a6f27	46ba15e414bd48cb	oracleReencodeJson	UNWIND [1e-200, 2e-200] AS x RETURN DISTINCT x * x
 69251abd977b	65b08a324bc1db41	-	MATCH (n) WHERE NOT n:Code WITH n, COUNT { MATCH (n:Movie) RETURN n.title AS y } AS y RETURN coalesc
 692581313548	8fc4a5fcfbf78c44	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) CALL { WITH m1 MATCH (m1) ((a)-
@@ -10719,6 +10723,7 @@
 8a4d9ab5bd8b	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH p AS q RETURN DISTINCT q.name AS name ORDER BY COUNT { MATCH (n0:Person {name:
 8a54244713ad	34a2f41c52c034ba	-	MATCH (n:CyTemporal) WHERE n.id IN ['l', 'dt2', 'd', 'sA', 'sb', 'tr', 'none'] RETURN [min(n.v), max
 8a6526687360	c6aa27f2925525bc	-	RETURN sqrt(-1)
+8a67439fec71	b48bce45f44fe24a	oracleReadsAsText	MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]
 8a6e9f8f66e1	8542a773a03685b8	oracleReencodeJson	CALL () { MATCH (p:Person) WITH p AS q RETURN DISTINCT q ORDER BY EXISTS { CALL (*) { MATCH (p)-->(m
 8a716def1b36	e137851cb91df816	-	RETURN $m AS m, $m.`$a` AS a
 8a72d66339b7	adbe0de9def3eec6	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m0) RETURN m0.title AS title, COUNT { MATCH (m1:Movi
@@ -12466,6 +12471,7 @@ a28d6e7f91c3	261f483d41e57cbe	-	MATCH (n) SET n = date('2024-02-29')
 a28e0abeeada	25b62b1976de852e	oracleReencodeJson	MATCH (n:CyWrite) WHERE n.k STARTS WITH $p RETURN n.id
 a28fecbe8662	5789627e126b799f	oracleReencodeJson	RETURN toString(CASE WHEN true THEN [1, 2] ELSE [1, 'a'] END)
 a2927c11c84c	065667d874486626	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() W
+a2929f844587	0f3362880a6d7214	-	MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH p ORDER BY m.title WITH collect(p) AS ps R
 a2939faab99b	e059a25fdfe7b710	-	CREATE CONSTRAINT FOR ()-[r:KNOWS]-() REQUIRE r.id IS UNIQUE
 a298fe3bd621	4685c08542c605f9	oracleReencodeJson	MATCH (p:Person) WHERE p.born IS NOT NULL RETURN percentileCont(p.born, $a * 2) AS c
 a2991c941eee	e36fb73495631183	-	WITH {a: date('2024-01-01')} AS m RETURN m.a OR false
@@ -12553,6 +12559,7 @@ a39cbc5bd1c8	1c94300cec51d7ba	-	CREATE INDEX FOR (p:Person) ON (p.name)
 a39d6f6be7e7	743476250ba9fd3f	oracleReadsAsText	MATCH (k:Person {name: 'Keanu'}) OPTIONAL MATCH p = (k)-[rs:NOPE*]->() RETURN [any(r IN rs WHERE r.s
 a39dea8a2ee4	edcd8c59ed8698f5	-	UNWIND [0.0, 0.0, 1.0, 1.0] AS z RETURN DISTINCT z / z AS v
 a39e801eb91f	50c7dc3b1eb43047	oracleReadsAsText	MATCH (p:Person) WITH p AS q ORDER BY COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->() WHERE p.name
+a3a530282011	1380077002042ac7	-	MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]
 a3acb1e9877a	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE COUNT { MATCH (q)-->(m1) CALL (*) { MATCH (m1)-->(
 a3af90f6ac92	53c336607d559073	oracleReadsAsText	UNWIND [date('2024-03-15'), date('2024-01-02')] AS d WITH d ORDER BY d RETURN collect(d.month)
 a3b3d1a1c798	11f9c605c5a94395	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE size([w3
@@ -13241,6 +13248,7 @@ acbe0b443d61	d090817681cf2755	-	WITH duration('P1Y2M3DT4H5M6S') AS d RETURN {yea
 acc04e53a167	6e2bde676a85fa83	oracleReencodeJson	MATCH (p:Person) RETURN percentileCont(p.born, 0.5) AS p
 accba7cb82f2	e84cbe1e8625a88f	oracleReencodeJson	MATCH (p:Person) WITH p AS q WHERE COUNT { (q)-->(m1) WHERE COUNT { MATCH (m1)-->() WHERE p.name IS
 accdcb1f58d8	de161859f550e29a	-	RETURN COUNT { RETURN 9007199254740992 AS a, 'x' AS b UNION RETURN 9007199254740992.0 AS a, 'x' AS b
+acd0ed73d8bf	24d7b0275576cadc	-	MATCH (a:Person {name: 'Keanu'}) RETURN [x IN reduce(acc = [], y IN [1] | acc + [q = (a)-[:ACTED_IN]
 ace83988ec30	0317e962f1ad77fb	oracleReadsAsText	RETURN [date('0001-01-01').week, date('0001-01-01').weekYear]
 ace8e3872d20	a3c5967ab74b6186	oracleReadsAsText	RETURN [$a < $b, $a < [1, 3], [1] < $a, $b >= $a]
 acedd80f52dc	fc41aa22cc4bdd56	-	UNWIND [1, 2, 3] AS x RETURN x LIMIT $s
@@ -15561,6 +15569,7 @@ c9cab63818f5	ef8aecf07e9d6de6	oracleReadsAsText	MATCH (n:CyTemporal {d: '2024-01
 c9d636b31e39	e36fb73495631183	-	UNWIND [date('2024-01-01')] AS x WITH x WHERE x RETURN 1
 c9d800cd8522	d9c54790b0b7230b	-	MATCH p = ()-[:KNOWS]->() RETURN [x IN [p] | toString(x)]
 c9dcfde3ba27	0592d30db4dd16c6	oracleReencodeJson	MATCH (n:Long) SET n.u = "😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'
+c9e1f6f206f1	78d08d6dc670e374	oracleReencodeJson	MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]
 c9e29efdd335	8595d18a85a8b733	oracleReencodeJson	MATCH (p:Person)-[:ACTED_IN]->(m) RETURN DISTINCT p.name + $s AS n ORDER BY min(m.released), n
 c9e56bbe6119	8f26c61ef81ca564	search	search: {"labels":["Chunk"],"properties":["text"],"query":"Spring Boot configuration","index":{"orac
 c9ee6a7ead52	d54cbfb92b5940cd	-	WITH {t: datetime('2024-03-15T10:00:00+02:00')} AS a, {t: datetime('2024-03-15T09:00:00Z')} AS b RET
@@ -17460,6 +17469,7 @@ e2bdcda3b692	cadae319a2188c4b	oracleReadsAsText	MATCH (n:CyTemporal) WITH dateti
 e2be6d3454b4	4410f4ec363a09a9	oracleReencodeJson	RETURN [toLower('ΟΔΟΣ'), toLower('ΑΣ.'), toLower('ΣΑΣ Σ'), toLower('ΑΣΑ'), toLower('ΟΔΥΣΣΕΥΣ'), toLo
 e2c302b30bc9	88b296169a4eb0e0	-	MATCH (p:Person) WITH p AS q ORDER BY EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY p.name IS N
 e2c7f8b7f9f3	fe3715ed41019561	-	RETURN [[date('2024-01-01'), 'x'] = ['2024-01-01', 'x'], [1, date('2024-01-01')] = [1, '2024-01-01']
+e2c8a2cb6a55	30d6a5efdb63c9a6	oracleReencodeJson	MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH p ORDER BY m.title WITH collect(p) AS ps R
 e2ca4f473972	6dd9e8c31f5fff96	oracleReadsAsText	MATCH (n:CyTemporal) RETURN [toString(min(n.at)), toString(max(n.at)), toString(min(n.t)), toString(
 e2d1b8d41106	0e55d65ba27dbfa1	oracleReadsAsText	RETURN toString(date.truncate('millennium', date('1500-06-15')))
 e2d241b0063b	9c28d838aa5c26ce	oracleReadsAsText	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q)-->(m1) WITH m1 WHERE EXISTS { (m1)
@@ -19298,6 +19308,7 @@ fa23083662fb	d70c56dcdf4e1952	-	WITH date('1984-11-11') AS d WITH date({date: d,
 fa283e72b315	cc58ecac79f2c60c	-	RETURN [$t =~ $p1, $t =~ $p2, $t =~ $p3, $t =~ $p4, $e =~ $p5, $e =~ $p6, $u =~ $p7, $u =~ $p8, $t =
 fa2aab661207	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q ORDER BY COUNT { MATCH (q)-->(m1) CALL () { MATCH (n2)-->() WHERE p.nam
 fa2ca8ceac07	e1b2c1f985f6eb41	oracleReencodeJson	MATCH (n:CyWrite) RETURN n.i, n.k > $g ORDER BY n.i
+fa30b607354c	24d7b0275576cadc	-	MATCH (a:Person {name: 'Keanu'}) RETURN reduce(acc = [], y IN [1] | acc + [q = (a)-[:ACTED_IN]->() |
 fa3207fc6bad	5451f28964e0a73d	-	MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p)
 fa34bf941b44	d83729b850e84d8b	oracleReencodeJson	MATCH (n:CyTemporal) WHERE n.id =~ 'localtime[0-9]' RETURN n.id ORDER BY n.at
 fa353b6993ed	4fe1617d92a78126	oracleReadsAsText	MATCH p = (a:Person)-[:ACTED_IN]->(:Movie {title: 'The Matrix'}) WITH p, a.name AS name ORDER BY nam
