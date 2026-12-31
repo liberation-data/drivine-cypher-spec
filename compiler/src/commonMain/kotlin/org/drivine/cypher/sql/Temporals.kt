@@ -609,7 +609,7 @@ class Temporals(
                 // forward by the gap where it skips it), of a date given by its fields too; then the fields laid over it keep that moment's
                 // offset where they can.
                 // Whether what gives the time may be in a zone by name: not a moment the compiler wrote at an offset ([mayBeZoned]). Its
-                // moment resolved in the zone holds no digits past the microsecond where the base's text holds none ([written]).
+                // moment resolved in the zone holds no digits past the microsecond where the value made holds none ([written], as [mark] tells).
                 val zonedTime = ownZone != null && mayBeZoned(time!!.text)
                 fun inOwnZone(offsetMade: String, of: (String) -> String): String = shared(listOf(ownZone!!)) { (z) ->
                     fun zoned(d: String?, c: String?, laid: Map<String, String>, hint: String?) =
@@ -639,7 +639,7 @@ class Temporals(
                         .let { made -> if (!zonedTime) made else inOwnZone(made) { sql.zonedIn(it, region)!! } }
                     region != null -> throw unsupportedZone(timezone)
                     else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind, pastOf), kind, timezone)
-                        .let { made -> if (!zonedTime) made else inOwnZone(made) { moved(if (past == null) written(it) else it, kind, timezone) } }
+                        .let { made -> if (!zonedTime) made else inOwnZone(made) { moved(mark(it), kind, timezone) } }
                 }
                 // A value given that is null, or of a kind that hasn't what it is to give, or a time zone an expression gives that
                 // is null or none, fails as on Neo4j: its date is the day 0, which every store fails on, written of the condition
