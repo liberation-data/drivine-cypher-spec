@@ -8625,10 +8625,17 @@ abstract class SqlCypherCompiler(
          * key (liberation-data/drivine-cypher-spec#163).
          */
         private fun rowItems(listed: Value, json: String): String =
-            if (listed !is Value.Json || listed.list || isList(listed) || !checking && !mayBePath(listed)) json else oneAsItems(json)
+            if (listed !is Value.Json || listed.list || isList(listed) || !checking && !mayBePath(listed)) json
+            else if (mayBePath(listed)) pathAsItems(json) else oneAsItems(json)
 
         /** [json], an object as a list of it alone, as [rowItems] reads one. */
         private fun oneAsItems(json: String) = "CASE WHEN ${typeOf(json)} = 'object' THEN ${comparable(Value.Json(jsonArray(listOf(json)), ordered = true))} ELSE $json END"
+
+        /**
+         * [oneAsItems] of a value that may be a path's token, [json] read once ([shared]): the CASE reads it three times, so an
+         * item of a comprehension of one, `[y IN [x IN l[0] | x][0] | 1]`, wrote the inner CASE out three times at each level.
+         */
+        private fun pathAsItems(json: String) = shared(json) { (j) -> oneAsItems(j) }
 
         /** Whether [value] may itself be a path's token ([Value.Held.path]), and no list the statement makes. */
         private fun mayBePath(value: Value): Boolean = value is Value.Json && !value.list && value.held?.let { it.self && it.path } == true
@@ -9077,7 +9084,7 @@ abstract class SqlCypherCompiler(
                 }
                 val items = if (carries) carried(listed) else json(listed)
                 // One that may be a path's token is a list of the path alone, as Neo4j reads it as the row tells ([rowItems]).
-                val list = comparable(items).let { if (mayBePath(listed)) oneAsItems(it) else it }
+                val list = comparable(items).let { if (mayBePath(listed)) pathAsItems(it) else it }
                 val own = setOf(expression.accumulator, expression.variable)
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)

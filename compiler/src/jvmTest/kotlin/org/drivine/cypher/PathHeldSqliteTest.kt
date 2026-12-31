@@ -96,6 +96,36 @@ class PathHeldSqliteTest {
     }
 
     @Test
+    fun `a user's map of a key spelt as a path's token's is no path`() {
+        // A user's key that begins with `$` is held with another `$` before it, so no map a user writes is read as a path.
+        SqliteStore().use { store ->
+            store.run("CREATE (:A)-[:T]->(:B)")
+            val l = "MATCH p = ()-[:T]->() WITH [p, {`\$p`: {n: [1], e: []}}] AS l"
+            assertContains(store.run("$l RETURN [x IN l | length(x)]"), "length() takes a path, as in Neo4j, not a map")
+            assertEquals("[[1]]", store.run("$l RETURN [y IN l[1] | 1]"))
+        }
+    }
+
+    @Test
+    fun `an item that may be a path's token, iterated in comprehensions one within another, is read once at each`() {
+        // Each comprehension reads its list as a list of the path alone where it is one: the list read once, the SQL as long as
+        // one more level adds, where it was written out three times at each level.
+        val nested = listOf("l[0]", "[w IN l[0] | w][0]", "[v IN [w IN l[0] | w][0] | v][0]", "[u IN [v IN [w IN l[0] | w][0] | v][0] | u][0]")
+        val reduced = nested.map { "reduce(a = 0, y IN $it | a + length(y))" }
+        listOf(nested.map { "[y IN $it | length(y)]" } to "[[1]]", reduced to "[1]").forEach { (forms, rows) ->
+            compilers.forEach { compiler ->
+                val sizes = forms.map { compiler.compile("MATCH p = ()-[:T]->() WITH [p, 1] AS l RETURN $it AS x").sql.length }
+                val steps = sizes.zipWithNext { a, b -> b - a }
+                assertTrue(steps.last() <= steps.first() * 2, "${compiler::class.simpleName}: $sizes")
+            }
+            SqliteStore().use { store ->
+                store.run("CREATE (:A)-[:T]->(:B)")
+                assertEquals(rows, store.run("MATCH p = ()-[:T]->() WITH [p, 1] AS l RETURN ${forms.last()}"))
+            }
+        }
+    }
+
+    @Test
     fun `a statement that holds no path compiles as before`() {
         // The path's token is written only where a path is held: a node's or a relationship's alone reads no `$p`.
         listOf(

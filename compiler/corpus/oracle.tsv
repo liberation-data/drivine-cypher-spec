@@ -4463,7 +4463,7 @@
 3838502def72	ab5702e3733ff980	-	MATCH (a:CyWrite683) WITH a.n AS k, toUpper(randomUUID()) AS id, sum(a.w) AS s WITH k, count(DISTINC
 3842ca25eb30	4aa4352b84ae0c50	-	RETURN substring('hello', 1, 2.6)
 384429112263	19d4dedfdef76340	oracleReadsAsText	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY COUNT { (q)-->(m1) WHERE size([w2 IN [m1] WHERE EXIST
-38443623e696	0ca9ddeae629d313	oracleReencodeJson	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [
+38443623e696	58577b49f0c23f98	oracleReencodeJson	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [
 38449a1ad6e8	c25d240afdaf0a81	-	UNWIND [{t: datetime('2024-03-15T10:00:00+02:00')}, {t: datetime('2024-03-15T09:00:00Z')}] AS m RETU
 384837aaa433	9b682b73eab66f5b	-	MATCH (p:Person) RETURN p.name, p.age SKIP $s LIMIT $l
 384cead57d4d	69d6c270f13f60db	oracleReencodeJson	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c
@@ -8749,7 +8749,7 @@
 6ff6478b6e89	7349b838f999efba	oracleReencodeJson	MATCH (p:Person) WITH p AS q WHERE EXISTS { MATCH (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE p.
 6ff892f18e55	3aca51a584c97c95	oracleReencodeJson	UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH y * 2.5 * 3 AS k WITH DISTINCT k RETURN k }
 6ff937b06ee8	d89587f8a3561fa0	-	RETURN duration('P1Y2M3DT4H5M6.5S').minute
-6ff99b52125b	99724ada716d58a6	oracleReadsAsText	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [
+6ff99b52125b	abdfa788632c06a8	oracleReadsAsText	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [
 6ff99c57f4f4	5677072e8a67e3c4	oracleReencodeJson	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY size([(q)-->(m1) WHERE
 6ffa2bd801b0	594dec05b792753c	oracleReadsAsText	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 700288f0ece3	bbc092f66f6aee9a	oracleReadsAsText	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WITH m1, count(*) AS c2 WHERE EXISTS { (
@@ -9344,7 +9344,7 @@
 77ab0cf88878	c3579c2004a71d3e	oracleReadsAsText	CALL () { MATCH (p:Person) WITH p AS q RETURN q ORDER BY COUNT { MATCH (q)-->(m1) CALL (m1) { MATCH
 77afb3ddf3a2	bf97b456d26ec414	-	MATCH (n) RETURN [count(n), collect(n.x)]
 77baba4281cc	e3a0a3fd63722281	-	RETURN size("😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'éx😀'é
-77bdcd398e79	12b751b0aeee96f8	-	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [
+77bdcd398e79	8731528723f5239c	-	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [
 77c0d215a73c	51dc16fc56a8df48	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1) ((
 77c494cfce68	03121486c8ca953a	-	MATCH (n:Person) WITH {a: n} AS m RETURN toString(m {.*})
 77c7d02cd2aa	c2f4a8c818389967	oracleReadsAsText	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { (q)-->() }, q.name RETURN q.name
