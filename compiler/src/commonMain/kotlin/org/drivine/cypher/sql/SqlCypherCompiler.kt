@@ -4727,14 +4727,28 @@ abstract class SqlCypherCompiler(
          * ("Invalid input for function 'length()': Expected a Path, got: Long(1)", 22N01), naming the function. Null where [subject]
          * may hold no path's token there, as before.
          */
-        private fun pathOf(function: Expression.Function, subject: Value): Value.Path? {
+        private fun pathOf(function: Expression.Function, subject: Value): Value.Path? =
+            pathIds(function, subject)?.let { ids -> Value.Path(storeIds(nullIfJsonNull(ids("n"))), storeIds(nullIfJsonNull(ids("e")))) }
+
+        /**
+         * nodes() or relationships() of [subject], as [pathOf] reads a path's token: the list of the tokens ([carried]) of the nodes or
+         * the relationships whose ids the token holds, read from it as it is, so an item is read as an item of any list that holds
+         * tokens is. As a list of nodes read through the store's list of ids, as [pathOf] gives it, a property of an item of it, read
+         * within a comprehension, failed on Oracle (23.26) with ORA-01427 (`[x IN ps | nodes(x)[1].title]`).
+         */
+        private fun entitiesOf(function: Expression.Function, subject: Value, relationships: Boolean): Value.Json? =
+            pathIds(function, subject)?.let { ids -> carried(Value.Entities(ids(if (relationships) "e" else "n"), relationships)) }
+
+        /** The JSON list of a path's token's ids under `n` or `e`, as [pathOf] reads it, of [subject] where it may be one. */
+        private fun pathIds(function: Expression.Function, subject: Value): ((String) -> String)? {
             val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list && it.held?.self == true && it.held.path }?.let { comparable(it) } ?: return null
             val other = FailCode.ARGUMENT_TYPE("${function.name.lowercase()}() $PATH_OF_OTHER")
-            fun ids(part: String) = storeIds(nullIfJsonNull(shared(identity) { (i) ->
-                "CASE WHEN ${isJsonNull(i)} THEN NULL WHEN ${typeOf(i)} = 'object' AND ${propertyOf(i, Value.Held.PATH)} IS NOT NULL " +
-                    "THEN ${propertyOf(propertyOf(i, Value.Held.PATH), part)} ELSE ${failed(failureOf(other, entityNoun(i), i))} END"
-            }))
-            return Value.Path(ids("n"), ids("e"))
+            return { part ->
+                shared(identity) { (i) ->
+                    "CASE WHEN ${isJsonNull(i)} THEN NULL WHEN ${typeOf(i)} = 'object' AND ${propertyOf(i, Value.Held.PATH)} IS NOT NULL " +
+                        "THEN ${propertyOf(propertyOf(i, Value.Held.PATH), part)} ELSE ${failed(failureOf(other, entityNoun(i), i))} END"
+                }
+            }
         }
 
         /**
@@ -12991,8 +13005,8 @@ abstract class SqlCypherCompiler(
                     else -> throw CompilerException("${function.name}() takes a node or a relationship.")
                 }
                 "length" -> (one().let { it as? Value.Path ?: pathOf(function, it) })?.let { Value.Json(idCount(it.eids)) } ?: throw CompilerException("length() takes a path.")
-                "nodes" -> (one().let { it as? Value.Path ?: pathOf(function, it) })?.let { nodeList(it.nids) } ?: throw CompilerException("nodes() takes a path.")
-                "relationships" -> (one().let { it as? Value.Path ?: pathOf(function, it) })?.let { relationshipList(it.eids) } ?: throw CompilerException("relationships() takes a path.")
+                "nodes" -> one().let { (it as? Value.Path)?.let { path -> nodeList(path.nids) } ?: entitiesOf(function, it, relationships = false) } ?: throw CompilerException("nodes() takes a path.")
+                "relationships" -> one().let { (it as? Value.Path)?.let { path -> relationshipList(path.eids) } ?: entitiesOf(function, it, relationships = true) } ?: throw CompilerException("relationships() takes a path.")
                 // Of one argument, that argument alone, read as COALESCE reads it: Oracle and SQLite take no COALESCE of one (drivine4j#530).
                 "coalesce" -> Value.Json(
                     function.arguments.zip(arguments).map { (argument, value) -> if (arguments.any { identityOf(it) != null }) nullIfJsonNull(comparable(carried(value))) else coalesced(argument, value, scope) }
