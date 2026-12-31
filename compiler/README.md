@@ -187,7 +187,10 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
   without them is compiled for again with `nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored` or
   `casingStored` false.
-  With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
+  With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`. On SQLite, a statement that writes and may make
+  a moment in a time zone by name has `"raisesFloor": 1`: the library runs the store's `raiseFloor` (`storeStatements`)
+  before it, once for each store in each process, remembered as raised only once the transaction it ran in commits, so an
+  earlier Drivine is refused its updates there (#255).
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin.
 - `{"error": "<message>"}`: the request is no request.
 
@@ -871,7 +874,10 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   the value (`StoreValues.text` on the JVM; each compiler's parameters are spelled as it spells them but not widened, as a
   statement may read one, and a list given to be stored is widened as the statement writes it), so a library's save plan
   and a node's properties are held as `CREATE` holds them, and as the other libraries hold them, with no writer of its own.
-  `host.yaml`'s "Values a save writes" pins it.
+  `host.yaml`'s "Values a save writes" pins it. A value that holds a moment in a time zone by name is
+  `{"value": …, "raisesFloor": 1}` on SQLite, and the library runs the store's `raiseFloor` before it saves it, as before a
+  statement whose answer has it (`StoreValues.raisesFloor`); on Postgres and Oracle, which hold none yet, it is refused by
+  name (#255).
 - **`rewrite`** takes a row of a layout-1 store, a node's or a relationship's `props` as the store gives their text
   (Postgres's `props::text`, SQLite's text, Oracle's `JSON_SERIALIZE(props EXTENDED)`), the store, the node's labels or the
   relationship's type, and what the migration is told of the properties' kinds,
@@ -937,6 +943,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     are there. They are not in `ddl`, so a store made before them is made still and a connection that may only read the
     file opens it: the library runs them after the store is made or found where `indexesMade` is fewer, and carries on
     where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`);
+  - on SQLite, `raiseFloor`, the statements that raise the store's write floor, run before a statement or a save whose
+    answer has `raisesFloor`, once for each store in each process, remembered only once its transaction commits (a
+    rolled-back one leaves no floor): the floor's table, and a trigger on each update of the
+    node and the relationship tables that calls `drivine_writes_1()`, which an earlier Drivine doesn't register, so its
+    updates are refused and its reads, inserts and deletes go on (#255);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`, `casingStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
@@ -985,7 +996,12 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     alone, for a pooler in transaction mode; Oracle's `statement` joins `session` when the gate is made. And `refusals`, the
     store's two refusals by their words, `version` ("upgrade Drivine") and `migrating` ("wait for the migration"), each
     its `sqlState` on Postgres (`ZD623`, `ZD624`) and on Oracle its `errorCode` (20623, 20624) and the codes that wrap it
-    on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message;
+    on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message. Beside the layout,
+    `declaration` gives the write level a store's write floor reads (#255): `writesSetting` (`drivine.writes`), `writes` (1)
+    and `writesStatement`, and on Postgres `writesTransaction`, its startup `options` declaring both. On SQLite, which has no
+    session a trigger can read, `gate` is `{"declaration": {"writes": 1, "function": "drivine_writes_1"}, "refusals":
+    {"version": {"message": "no such function: drivine_writes_"}}}`: the level is the host function each connection
+    registers, and an earlier client's update of a floored store fails with that message, the one refusal told by it;
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 
@@ -1257,6 +1273,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_text(operation, text, …)` | SQLite's own `length(text)`, `substr(text, start[, length])` and `replace(text, search, replacement)`, by the text's code points and reading their arguments as SQLite's do, but past a NUL (U+0000), where SQLite's own stop; null where an argument is null. Compiled `size()`, `substring()`, `left()`, `right()` and `replace()` call it where a text holds a NUL, and SQLite's own where none does: `substring()` with a length and `left()` search only the bytes up to what they take (liberation-data/drivine-cypher-spec#927). Deterministic. |
 | `drivine_vector_pack(embedding, dimensions)` | the JSON array of numbers packed as SQLite's vector side table holds it, a BLOB: the byte `01`, its form, then each number rounded to the nearest 32-bit float, little-endian; null where it isn't an array of `dimensions` numbers, or is null. A vector search's catch-up packs each node queued since with it, and the search packs its query vector (liberation-data/drivine-cypher-spec#834). Deterministic. |
 | `drivine_similarity(embedding, vector, similarity)` | a vector search's score of the embedding against the vector, each packed (`drivine_vector_pack`'s) or a JSON array of numbers, by `COSINE`, `(1 + cos) / 2`, or `EUCLIDEAN`, `1 / (1 + d²)`, as the other stores score them: each value a double, summed in their order. Null where either is neither (an empty BLOB, one of another form's byte, or of a length that is no whole number of floats among them), where they differ in size, or where a cosine is asked of one with no length; another similarity fails the statement, naming it. Each library had its own before version 14 (#834). Deterministic. |
+| `drivine_writes_1()` | 1, the write level a host of the module writes at (`LayoutGate.WRITES`), which a store's write floor (`storeStatements`' SQLite `raiseFloor`) calls in a trigger on each update, so a client that doesn't register it is refused its updates (#255). No compiled statement calls it. Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
 | `drivine_extension_version()` | the module's version, as it was built (`-Pcompiler.version`, the Maven form: `0.36.0`, `0.36.0-rc.1`), so a host can check it loaded the library it meant to. Deterministic. |
 | `drivine_gc_collect()` | NULL, having collected: see below. Direct-only. |
@@ -1267,7 +1284,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927, makes `drivine_similarity` the module's, reading a packed embedding as well as a JSON one, adds `drivine_vector_pack`, #834, and adds `drivine_key_text`, writing a map's keys by it in `drivine_list_text`, #966; version 15 adds `drivine_zone`, a time zone by name as Neo4j's JVM reads it, #255).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927, makes `drivine_similarity` the module's, reading a packed embedding as well as a JSON one, adds `drivine_vector_pack`, #834, and adds `drivine_key_text`, writing a map's keys by it in `drivine_list_text`, #966; version 15 adds `drivine_zone`, a time zone by name as Neo4j's JVM reads it, and `drivine_writes_1`, the write level a store's write floor tests for, #255).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after

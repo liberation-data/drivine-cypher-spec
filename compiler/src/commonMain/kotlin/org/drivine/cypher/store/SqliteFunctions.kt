@@ -122,6 +122,14 @@ object SqliteFunctions {
     const val HOST_VERSION_FUNCTION = "drivine_host_version"
 
     /**
+     * The write level this module's hosts write at, [org.drivine.cypher.store.marker.LayoutGate.WRITES]: a function each
+     * registers and no older one does. A store's write floor ([org.drivine.cypher.store.ddl.SqliteDdl.raiseFloor]) calls it in a
+     * trigger on every update, so a client that doesn't register it fails the update as SQLite prepares it ("no such function"),
+     * and its reads go on (liberation-data/drivine-cypher-spec#255).
+     */
+    const val WRITES_FUNCTION = "drivine_writes_1"
+
+    /**
      * The version of the host functions' contract: the forms of their arguments and results the compiler's SQL calls them
      * with, which the spec's host.yaml pins. A change to a function's form bumps it, in the same change as its host.yaml
      * steps, so a host that registers older functions fails on connecting, not mid-statement. 1 is the first a function
@@ -152,7 +160,8 @@ object SqliteFunctions {
      * `drivine_vector_pack`, which packs one for SQLite's vector side table (liberation-data/drivine-cypher-spec#834), and adds `drivine_key_text`,
      * which a map's text writes each key by, between backticks where it is no identifier, as Neo4j writes it, and
      * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966). 15 adds `drivine_zone`, a time zone by name as Neo4j's
-     * JVM reads it, of the IANA database it holds (liberation-data/drivine-cypher-spec#255).
+     * JVM reads it, of the IANA database it holds, and `drivine_writes_1`, the write level a store's write floor tests for
+     * (liberation-data/drivine-cypher-spec#255).
      */
     const val HOST_VERSION = 15
 }

@@ -34,7 +34,7 @@ class HostSpecTest {
         )
 
         /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for `text REGEXP pattern`. */
-        val FUNCTION = Regex("drivine_[a-z_]+|regexp")
+        val FUNCTION = Regex("drivine_[a-z0-9_]+|regexp")
 
         /** The functions host.yaml calls that are not yet ported from drivine4j (#108): a port takes its own out. All are ported now. */
         val PENDING = emptySet<String>()
