@@ -48,8 +48,8 @@ class PathHeldSqliteTest {
     }
 
     @Test
-    fun `the spec's cases of paths compared and deleted from a list give Neo4j 2026_11's rows on SQLite`() {
-        val names = setOf("A path equal to one walked the other way", "DELETE of a path a list or a map holds")
+    fun `the spec's cases of paths compared, deleted from a list and held through a write give Neo4j 2026_11's rows on SQLite`() {
+        val names = setOf("A path equal to one walked the other way", "DELETE of a path a list or a map holds", "A path a list holds, through a write")
         val spec = CypherSpec.load("writes.yaml").let { it.copy(cases = it.cases.filter { case -> case.name in names }) }
         assertEquals(names, spec.cases.map { it.name }.toSet())
         spec.cases.forEach { case ->

@@ -8118,6 +8118,25 @@ cases:
         rows: [[1, 1, true], [1, 1, true]]
       - cypher: "MATCH p = (:Person)-[:KNOWS*1..2]->() WITH [p] AS k, collect(p) AS ps RETURN [size(ps), k[0] = ps[0], length(k[0])] ORDER BY length(k[0])"
         rows: [[1, true, 1], [1, true, 1], [1, true, 2]]
+      - note: "A path put on a list a parameter gives, which may hold any value: its null an item that is null, and a number an item length() fails of."
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH p, $xs + [p] AS l RETURN [size(l), [x IN l | length(x)], l[-1] = p, p IN l]"
+        parameters: {xs: [null]}
+        rows: [[2, [null, 1], true, true]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH $xs + [p] AS l RETURN [x IN l | length(x)]"
+        parameters: {xs: [1]}
+        error: true
+      - note: "A UNION keeps a list of paths once where each branch gathers the same paths, and both where one walks its relationship the other way."
+        cypher: "CALL () { MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p) AS ps UNION MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p) AS ps } RETURN count(*)"
+        rows: [1]
+      - cypher: "CALL () { MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p) AS ps UNION MATCH p = (:Person {name: 'Carrie'})<-[:KNOWS]-() RETURN collect(p) AS ps } RETURN count(*)"
+        rows: [2]
+      - cypher: "CALL () { MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [p] AS ps UNION MATCH (:Person {name: 'Keanu'}) RETURN [1] AS ps } RETURN count(*)"
+        rows: [2]
+      - note: "collect() of paths beside count() and sum(), ordered by a key that is no path."
+        cypher: "MATCH p = (a:Person)-[:ACTED_IN]->() WITH a.name AS n, count(*) AS c, sum(length(p)) AS s, collect(p) AS ps RETURN [n, c, s, size(ps), all(x IN ps WHERE head(nodes(x)).name = n)] ORDER BY c DESC"
+        rows: [["Keanu", 3, 3, 3, true], ["Carrie", 2, 2, 2, true], ["Laurence", 1, 1, 1, true]]
+      - cypher: "MATCH p = (a:Person)-[:ACTED_IN]->() WITH a, count(*) AS c, collect(DISTINCT p) AS ps ORDER BY a.name LIMIT 2 RETURN [a.name, c, [x IN ps | length(x)]] ORDER BY a.name"
+        rows: [["Carrie", 2, [1, 1]], ["Keanu", 3, [1, 1, 1]]]
 
   - name: "A key worked out at run time"
     description: "A map, a node or a relationship read by a key an expression gives reads the entry at that key, whatever the key holds; a key it doesn't hold, a null key, a null map and an empty one read null (drivine4j#417)."

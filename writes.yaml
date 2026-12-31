@@ -820,6 +820,30 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN count(n)"
         rows: [0]
 
+  - name: "A path a list holds, through a write"
+    description: "A path collect() gathers is held by its ids through a CREATE, a SET, a MERGE, an UNWIND that writes and a DETACH DELETE of another, and read after it as the path, as the statement's RETURN reads it (liberation-data/drivine-cypher-spec#163; queries.yaml's \"A path a list holds\"). Each step's answer was recorded on Neo4j 2026.11.0."
+    steps:
+      - cypher: "CREATE (a:CyWrite:User {k: 'a'}), (b:CyWrite:User {k: 'b'}) CREATE (a)-[:R]->(b) CREATE (b)-[:R]->(a)"
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[:R]->(:User) WITH collect(p) AS ps CREATE (c:CyWrite {k: 'c'}) RETURN [c.k, size(ps), [x IN ps | length(x)], ps[0] = ps[1], ps[0] IN ps]"
+        rows: [["c", 2, [1, 1], false, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (u:User)-[:R]->(:User) WITH u, collect(p) AS ps SET u.n = size(ps) RETURN [u.k, u.n, [x IN ps | last(nodes(x)).k]] ORDER BY u.k"
+        rows: [["a", 1, ["b"]], ["b", 1, ["a"]]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[:R]->(:User) WITH collect(p) AS ps MERGE (m:CyWrite {k: 'm'}) ON CREATE SET m.n = size(ps) RETURN [m.n, size([x IN ps WHERE head(nodes(x)).k = 'a'])]"
+        rows: [[2, 1]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[:R]->(:User) WITH collect(p) AS ps UNWIND ps AS x CREATE (h:CyWrite:Hop {l: length(x), from: head(nodes(x)).k}) RETURN [h.from, h.l] ORDER BY h.from"
+        rows: [["a", 1], ["b", 1]]
+      - note: "The first path's nodes are both users, so its DETACH DELETE deletes the other path's nodes too; the list still holds both, compared by their ids."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (u:User)-[:R]->(:User) WITH u, p ORDER BY u.k WITH collect(p) AS ps DETACH DELETE ps[0] RETURN [size(ps), ps[0] = ps[1]]"
+        rows: [[2, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN n.k ORDER BY n.k"
+        rows: ["c", "m", null, null]
+
   - name: "A write whose returned rows fail as they are read"
     description: "A statement that writes and returns a row that fails as the statement runs keeps nothing it wrote or deleted. On Oracle a compiled write's block returned its rows by a cursor whose query ran only as the host read it, after the block's writes were done, and so kept them (liberation-data/drivine-cypher-spec#292)."
     steps:
