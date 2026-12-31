@@ -11344,7 +11344,7 @@ abstract class SqlCypherCompiler(
          * fails it, naming the zone (#255).
          */
         private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
-            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.OFFSET}")))} THEN $z ELSE ${textFailure(ZONE_NOT_COMPILED, z)} END"
+            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.OFFSET}")))} THEN $z ELSE ${textFailure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), z)} END"
         }
 
         /**

@@ -16,7 +16,6 @@ import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.sql.TemporalSql
-import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
 import org.drivine.cypher.time.CommonTime
