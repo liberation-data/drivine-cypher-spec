@@ -13168,7 +13168,11 @@ abstract class SqlCypherCompiler(
                 }
                 "isempty" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val size = function("size", x)!!
-                    boolJson("CASE WHEN ${typeOf(x)} = 'object' THEN ${jsonEquals(x, literalJson(emptyMap<String, Any>()))} WHEN ${typeOf(x)} IN ('array', 'string') THEN ${number(size)} = 0 END")
+                    val empty = boolJson("CASE WHEN ${typeOf(x)} = 'object' THEN ${jsonEquals(x, literalJson(emptyMap<String, Any>()))} WHEN ${typeOf(x)} IN ('array', 'string') THEN ${number(size)} = 0 END")
+                    // A path's token, a map, fails it as the row reads it, as Neo4j fails isEmpty() of a path (liberation-data/drivine-cypher-spec#163).
+                    if ((one() as? Value.Json)?.held?.let { it.self && it.path } == true) {
+                        "CASE WHEN ${isToken(x, Value.Held.PATH)} THEN ${failed(failureOf(FailCode.ARGUMENT_TYPE(IS_EMPTY_OF_PATH), "'path'", x))} ELSE $empty END"
+                    } else empty
                 })
                 // A float, as Cypher gives these; round as Java rounds, half up.
                 // The precision is read as a whole number toward zero, as Neo4j reads it: 1.7 places is 1.
@@ -14943,6 +14947,9 @@ abstract class SqlCypherCompiler(
 
         /** A property, a key or properties() of a path, or of a value that may be a path's token ([Value.Held.path]). */
         const val PATH_UNPROPERTIED = "A path has no properties."
+
+        /** isEmpty() of a path's token, which Neo4j fails as the row reads it: it takes a list, a map or a text. */
+        const val IS_EMPTY_OF_PATH = "isEmpty() takes a list, a map or a text, as in Neo4j, not a"
 
         /** length(), nodes() or relationships() of a value of another kind than a path, after the function's name ([pathOf]). */
         const val PATH_OF_OTHER = "takes a path, as in Neo4j, not a"

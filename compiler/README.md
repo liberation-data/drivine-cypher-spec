@@ -83,7 +83,8 @@ may be at, so a `reduce()` whose step nests what it gathers deeper than three li
 A path is held so too, as `{"$p": {"n": [...], "e": [...]}}`, its nodes' and its relationships' ids in its order
 (liberation-data/drivine-cypher-spec#163): `collect(p)`, a pattern comprehension of `p`, and a list or a map written of
 it hold it by its token, and `length()`, `nodes()` and `relationships()` of an item read the path from it, failing the
-statement as the row reads it where the item is another value, as Neo4j does. A `reduce()` whose start, list or step may hold a path, one its step makes in a pattern comprehension
+statement as the row reads it where the item is another value, as Neo4j does, and `isEmpty()` of one fails as Neo4j's
+does of a path. A `reduce()` whose start, list or step may hold a path, one its step makes in a pattern comprehension
 too, holds it so. Two paths are equal where their ids are, in order, whichever way each walks its relationships, and
 null where either is null; the token is what `=`, `IN`, `DISTINCT` and a group key a path by. A `DELETE` of an item that
 may be a path's token deletes its relationships and its nodes. No value a host is given holds one: the last `RETURN`

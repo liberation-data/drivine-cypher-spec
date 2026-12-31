@@ -87,6 +87,9 @@ class PathHeldSqliteTest {
             assertContains(store.run("MATCH p = (n)-[:T]->() RETURN [x IN [p, n] | nodes(x)]"), "nodes() takes a path, as in Neo4j, not a node")
             assertContains(store.run("MATCH p = ()-[r:T]->() RETURN [x IN [p, r] | relationships(x)]"), "relationships() takes a path, as in Neo4j, not a relationship")
             assertEquals("[[1,null]]", store.run("MATCH p = ()-[:T]->() RETURN [x IN [p, null] | length(x)]"))
+            // isEmpty() takes a list, a map or a text: a path's token is a map, which it fails, as Neo4j fails isEmpty() of a path.
+            assertContains(store.run("MATCH p = ()-[:T]->() RETURN [x IN [[], p] | isEmpty(x)]"), "isEmpty() takes a list, a map or a text, as in Neo4j, not a path")
+            assertEquals("[[true,false,null]]", store.run("MATCH p = ()-[:T]->() WITH collect(p) AS ps RETURN [x IN [[], ps, null] | isEmpty(x)]"))
             // A path reduce()'s step makes in a pattern comprehension is held by its token, and read as the path.
             assertEquals("[[1]]", store.run("MATCH (a:A) RETURN [x IN reduce(acc = [], y IN [1] | acc + [q = (a)-[:T]->() | q]) | length(x)]"))
         }
