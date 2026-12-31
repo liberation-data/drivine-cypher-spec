@@ -824,7 +824,7 @@ host can't tell a user's value there from a failure's text. It needn't: the carr
 first, and every other cast of a text to a number in the compiled SQL is of a text the store always reads or that the SQL
 tested first, or of a number's characters alone, which hold no bar. A cast of a user's text otherwise would break it
 (`failures.excludes`). It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
-pattern, the context it excludes, and what a host raises. A
+pattern, the context it excludes, what a host raises and what a host owes beside them (`adopters`). A
 regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
 fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
 A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
