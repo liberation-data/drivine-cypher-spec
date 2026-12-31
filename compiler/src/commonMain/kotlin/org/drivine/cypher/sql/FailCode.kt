@@ -155,13 +155,19 @@ enum class FailCode(chain: String, val neo4j: String?) {
         /** An error code of Neo4j's, as its drivers report it: `Neo.ClientError.Statement.SemanticError`. */
         const val NEO4J = """Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+"""
 
+        /** The most causes [PATTERN] reads in a chain after its GQLSTATE: more than any code has. */
+        const val MOST_CAUSES = 7
+
         /**
          * The code a failure's text starts with, found anywhere in a store's error but its context ([CONTEXT]), as each store wraps the
          * text in words of its own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the code the first
          * group, and Neo4j's error code the second, where the text carries one after the code ([Failure.neo4j]). host.yaml's
-         * `failures.pattern` is this, which each host matches as it is.
+         * `failures.pattern` is this, which each host matches as it is. A chain is of [MOST_CAUSES] causes at most, more than any
+         * code has: the module's own engine on Kotlin/Native and Wasm repeats a group by recursion, so an unbounded one overflowed
+         * the stack on an error holding a chain of 5,000 (`>22N01` again and again, a value a failure names). A longer chain is no
+         * code either way, as none is in [entries], and no match starts inside it, after a capital, a digit or a `>`.
          */
-        const val PATTERN = """(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;($NEO4J))?\|"""
+        const val PATTERN = """(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,$MOST_CAUSES})(?:;($NEO4J))?\|"""
 
         /**
          * Where a store's error text goes on into context, which a host never reads a code in ([beforeContext]): Postgres's parts

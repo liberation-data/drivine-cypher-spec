@@ -128,9 +128,17 @@ class FailCodeTest {
         assertEquals(unmarked, within("beforeContext of a run before no context") { FailCode.beforeContext(unmarked) })
         assertEquals(FailCode.TYPE_MISMATCH, within("carried of a run before no context") { FailCode.of(unmarked) })
         assertNull(within("carried of a run alone") { FailCode.of(run) })
-        // Of tabs and line ends too, and of a text the pattern reads at each character: a word of capitals, separators, bars.
+        // Of tabs and line ends too, and of a text the pattern reads at each character: a chain, a word of capitals, bars.
         val mixed = "\t\n\r ".repeat(50_000)
         assertEquals("x", within("beforeContext of mixed white space before DETAIL:") { FailCode.beforeContext("x${mixed}DETAIL: y") })
+        // A chain of 40,000 causes, with a bar and without: PATTERN's chain is bounded, as Kotlin/Native's and Wasm's engine
+        // repeats a group by recursion, which overflowed the stack at 5,000. Each code has fewer causes than the bound.
+        assertNull(within("carried of a chain with no bar") { FailCode.of("22G03" + ">22N01".repeat(40_000)) })
+        assertNull(within("carried of a chain with a bar") { FailCode.of("22G03" + ">22N01".repeat(40_000) + "|x") })
+        assertEquals(FailCode.MERGE_NULL, within("carried after a long chain") { FailCode.of("22G03" + ">22N01".repeat(40_000) + "|x 22G03>22N31|y") })
+        assertTrue(FailCode.entries.all { it.causes.size <= FailCode.MOST_CAUSES })
+        assertEquals(FailCode.VECTOR_TYPE, FailCode.of("x 52N37>22N38>22N01|y"))
+        assertNull(FailCode.of("x 22G03" + ">22N01".repeat(FailCode.MOST_CAUSES + 1) + "|y"))
         assertNull(within("carried of capitals") { FailCode.of("A".repeat(200_000) + "|") })
         assertNull(within("carried of separators and codes") { FailCode.of(" 22G03;Neo.ClientError.Statement".repeat(10_000)) })
         assertNull(within("carried of bars") { FailCode.of("|".repeat(200_000)) })
