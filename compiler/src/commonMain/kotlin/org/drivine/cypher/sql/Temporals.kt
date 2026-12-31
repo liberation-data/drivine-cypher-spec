@@ -602,21 +602,44 @@ class Temporals(
                 // A zone by name given, `'[Europe/Stockholm]'`, its id, and the zone by name of the moment that gives the time (#255).
                 val region = timezone?.takeIf { it.startsWith("'[") }?.let { "'" + it.removePrefix("'[").removeSuffix("]'") + "'" }
                 val ownZone = time?.takeIf { sql.zonesHeld && kind == Temporal.DATE_TIME && Temporal.DATE_TIME in it.kinds }?.let { zoneOf(text(it)) }
+                // The moment of a part in a zone by name is its wall clock, laid over, resolved in that zone again: at the zone's offset on
+                // the date it ends up on, not the part's own (TCK Temporal3 [10]), and only then moved to a zone given, as Neo4j makes it.
+                // A `datetime` keeps its own offset where the zone has it then, as `ZonedDateTime.with` keeps one. A `time` on a `date` is
+                // first the moment of the two in the zone (`ZonedDateTime.of`: the earlier offset where the zone repeats the hour, moved
+                // forward by the gap where it skips it), of a date given by its fields too; then the fields laid over it keep that moment's
+                // offset where they can.
+                // Whether what gives the time may be in a zone by name: not a moment the compiler wrote at an offset ([mayBeZoned]). Its
+                // moment resolved in the zone holds no digits past the microsecond where the base's text holds none ([written]).
+                val zonedTime = ownZone != null && mayBeZoned(time!!.text)
+                fun inOwnZone(offsetMade: String, of: (String) -> String): String = shared(listOf(ownZone!!)) { (z) ->
+                    fun zoned(d: String?, c: String?, laid: Map<String, String>, hint: String?) =
+                        sql.zonedAt("${overFields(d, c, laid, null, Temporal.LOCAL_DATE_TIME, pastOf)} || ${sql.bracketed(z)}", hint)!!
+                    val (dateFields, laid) = if (date == null) fields.entries.partition { it.key !in TIME_FIELDS }.let { (d, t) -> d.associate { it.toPair() } to t.associate { it.toPair() } }
+                        else emptyMap<String, String>() to fields
+                    val resolved = when {
+                        date === time -> zoned(day, clock, fields, own)
+                        laid.isEmpty() -> zoned(day, clock, fields, null)
+                        else -> shared(listOf(zoned(day, clock, dateFields, null))) { (base) ->
+                            shared(listOf(sql.local(cut(base), Temporal.DATE_TIME))) { (c) -> zoned(c, c, laid, offset(base)) }
+                        }
+                    }
+                    "CASE WHEN $z IS NULL THEN $offsetMade ELSE ${of(resolved)} END"
+                }
                 val made = when {
                     !kind.zoned -> overFields(day, clock, fields, null, kind, pastOf)
                     // A moment of a moment in a zone by name keeps the zone, its wall clock resolved there again.
-                    timezone == null && ownZone != null && sql.zonesHeld -> shared(listOf(ownZone)) { (z) ->
-                        val offsetMade = overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
-                        "CASE WHEN $z IS NULL THEN $offsetMade ELSE ${sql.zonedAt("${overFields(day, clock, fields, null, Temporal.LOCAL_DATE_TIME, pastOf)} || ${sql.bracketed(z)}", own)} END"
-                    }
+                    timezone == null && ownZone != null && sql.zonesHeld ->
+                        inOwnZone(overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)) { it }
                     timezone == null -> overFields(day, clock, fields, own?.let { if (open) "COALESCE($it, 'Z')" else it }, kind, pastOf)
                     own == null -> overFields(day, clock, fields, timezone, kind, pastOf)
                     // A moment moved into a zone by name: its instant there. A local value, where the base's kind is known only as the
                     // statement runs, is given the zone, its wall clock resolved there, as one of a kind known is, not read at UTC and moved.
                     region != null && kind == Temporal.DATE_TIME -> (sql.zonedIn(overFields(day, clock, fields, if (open) "COALESCE($own, 'Z')" else own, kind, pastOf), region)
                         ?: throw unsupportedZone(timezone)).let { moved -> if (!open) moved else "CASE WHEN $own IS NULL THEN ${overFields(day, clock, fields, timezone, kind, pastOf)} ELSE $moved END" }
+                        .let { made -> if (!zonedTime) made else inOwnZone(made) { sql.zonedIn(it, region)!! } }
                     region != null -> throw unsupportedZone(timezone)
                     else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind, pastOf), kind, timezone)
+                        .let { made -> if (!zonedTime) made else inOwnZone(made) { moved(if (past == null) written(it) else it, kind, timezone) } }
                 }
                 // A value given that is null, or of a kind that hasn't what it is to give, or a time zone an expression gives that
                 // is null or none, fails as on Neo4j: its date is the day 0, which every store fails on, written of the condition
@@ -1461,7 +1484,8 @@ class Temporals(
     /**
      * `duration.between`: the duration from the text [from] of [kind] to the text [to] of [toKind], in whole months
      * as a calendar counts them, then days, then seconds; with [unit] `months`, `days` or `seconds`, in that alone.
-     * Two zoned values are read as the moments they are; where either is local, both are read on their wall clocks.
+     * Two zoned values are read as the moments they are; where either is local, both are read on their wall clocks, except
+     * beside a moment in a time zone by name, which reads the local one as the moment it is in its zone ([inZoneOf], #255).
      * Of two datetimes, the months and days are counted on [from]'s wall clock, the other moved to its offset, as Neo4j
      * counts them (java.time's `ZonedDateTime.until`): not between the two moments at UTC, whose dates may be a day either
      * side of the wall clock's (drivine-cypher-spec#876).
@@ -1476,7 +1500,31 @@ class Temporals(
                 "CASE WHEN ${zoneOf(f)} IS NOT NULL THEN ${zoned.replace("%F%", f).replace("%T%", t)} ELSE ${offsetBetween(f, t, kind, unit, toKind)} END"
             }
         }
+        // Between a moment in a zone by name and a local value, the local one is the moment it is in that zone ([inZoneOf]), at the
+        // zone's own offset on its wall clock, not the other's: across a change of the clocks the hours it adds or takes count (#255).
+        val zonedFrom = kind == Temporal.DATE_TIME && toKind in ZONE_LOCALS && mayBeZoned(from)
+        if (zonedFrom || (toKind == Temporal.DATE_TIME && kind in ZONE_LOCALS && mayBeZoned(to))) sql.zonedBetween("%F%", "%T%", unit)?.let { zoned ->
+            return shared(listOf(from, to)) { (f, t) ->
+                val (a, b) = if (zonedFrom) f to inZoneOf(t, toKind, f) else inZoneOf(f, kind, t) to t
+                "CASE WHEN ${zoneOf(if (zonedFrom) f else t)} IS NOT NULL THEN ${zoned.replace("%F%", a).replace("%T%", b)} ELSE ${offsetBetween(f, t, kind, unit, toKind)} END"
+            }
+        }
         return offsetBetween(from, to, kind, unit, toKind)
+    }
+
+    /**
+     * The local value [text] of [kind], one of [ZONE_LOCALS], as the moment it is in the time zone by name of the moment [zoned], as
+     * Neo4j reads one beside the other (`ZonedDateTime.of`, #255): its wall clock resolved in the zone as a literal's is, the earlier
+     * offset where the zone repeats it, moved forward by the gap where the zone skips it. A date is its midnight, and a time of
+     * day is on [zoned]'s date.
+     */
+    private fun inZoneOf(text: String, kind: Temporal, zoned: String): String {
+        val clock = when (kind) {
+            Temporal.DATE -> "$text || 'T00:00'"
+            Temporal.LOCAL_TIME -> "${convert(zoned, Temporal.DATE_TIME, Temporal.DATE)} || 'T' || $text"
+            else -> text
+        }
+        return sql.zonedAt("$clock || ${sql.bracketed(zoneOf(zoned))}")!!
     }
 
     /** [between] of moments in no zone by name, or of other kinds. */
@@ -1526,10 +1574,17 @@ class Temporals(
      */
     fun betweenTags(fromKind: String, fromText: String, toKind: String, toText: String, unit: String? = null): String {
         // From a moment in a zone by name to a moment, counted on its wall clock in its zone, as [between] of known kinds counts it (#255).
+        // Between one in a zone by name and a local value, the local one is the moment it is in the zone, as [between] reads it.
         if (sql.zonesHeld) sql.zonedBetween("%F%", "%T%", unit)?.let { zoned ->
             return shared(listOf(fromKind, toKind, fromText, toText)) { (fk, tk, ft, tt) ->
                 val dateTime = "'${Temporal.DATE_TIME.function}'"
-                "CASE WHEN $fk = $dateTime AND $tk = $dateTime AND ${zoneOf(ft)} IS NOT NULL THEN ${zoned.replace("%F%", ft).replace("%T%", tt)} " +
+                val locals = ZONE_LOCALS.joinToString(", ", "(", ")") { "'${it.function}'" }
+                fun inZone(kind: String, text: String, zonedText: String) =
+                    "CASE ${ZONE_LOCALS.joinToString(" ") { "WHEN $kind = '${it.function}' THEN ${inZoneOf(text, it, zonedText)}" }} END"
+                fun of(f: String, t: String) = zoned.replace("%F%", f).replace("%T%", t)
+                "CASE WHEN $fk = $dateTime AND $tk = $dateTime AND ${zoneOf(ft)} IS NOT NULL THEN ${of(ft, tt)} " +
+                    "WHEN $fk = $dateTime AND $tk IN $locals AND ${zoneOf(ft)} IS NOT NULL THEN ${of(ft, inZone(tk, tt, ft))} " +
+                    "WHEN $tk = $dateTime AND $fk IN $locals AND ${zoneOf(tt)} IS NOT NULL THEN ${of(inZone(fk, ft, tt), tt)} " +
                     "ELSE ${offsetBetweenTags(fk, ft, tk, tt, unit)} END"
             }
         }
@@ -2137,6 +2192,9 @@ class Temporals(
         /** The kinds of a time of day, which no months are between. */
         internal val TIMES = setOf(Temporal.TIME, Temporal.LOCAL_TIME)
 
+        /** The kinds of no offset that a moment in a time zone by name reads in its zone beside it ([inZoneOf], #255). */
+        private val ZONE_LOCALS = listOf(Temporal.DATE, Temporal.LOCAL_DATE_TIME, Temporal.LOCAL_TIME)
+
         /** [between]'s `undated` where one side is known to be a time of day: the duration has no days. */
         private const val UNDATED = "undated"
 
@@ -2178,5 +2236,8 @@ class Temporals(
 
         /** The fields of a fraction of a second, which make the whole fraction where any is given: see [over]. */
         private val FRACTION = setOf("millisecond", "microsecond", "nanosecond")
+
+        /** The fields of a time of day a map lays over one, of a moment in a time zone by name after its date ([over], #255). */
+        private val TIME_FIELDS = setOf("hour", "minute", "second") + FRACTION
     }
 }
