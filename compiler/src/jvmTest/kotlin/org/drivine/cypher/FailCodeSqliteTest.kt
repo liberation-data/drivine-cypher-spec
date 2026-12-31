@@ -177,7 +177,10 @@ class FailCodeSqliteTest {
             // drivine_temporal's reading of a temporal value's text the statement read.
             "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
             "RETURN localdatetime(p.bad + 'T10:00')" to FailCode.INVALID_VALUE,
-            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.INVALID_VALUE,
+            // A zone read as the statement runs that names no zone: Neo4j gives 22000>22N11, but SQLite's zone check
+            // (zoneText) refuses it as not held before drivine_temporal reads it, as Oracle does. It flips back to
+            // Neo4j's code with #1044, once the check tells a name that is no zone from one SQLite can't lower yet.
+            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.DRIVINE_NOT_HELD,
         )
 
         /** Each statement of an aggregate, failed in a host function as [hosted] are: over no rows it gives one row, of null, as in Neo4j. */
@@ -247,7 +250,6 @@ class FailCodeSqliteTest {
             "=~ p.pat" to FailCode.REGEX_INVALID,
             "date(p.bad)" to FailCode.TEMPORAL_TEXT_INVALID,
             "localdatetime(p.bad + 'T10:00')" to FailCode.TEMPORAL_TEXT_INVALID,
-            "timezone: p.name" to FailCode.TEMPORAL_TEXT_INVALID,
             "localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
             "date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
         )
