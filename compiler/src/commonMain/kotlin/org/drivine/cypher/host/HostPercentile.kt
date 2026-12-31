@@ -4,6 +4,8 @@ import org.drivine.DrivineInternalApi
 import org.drivine.cypher.json.ArrayNode
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.JsonNodeFactory
+import org.drivine.cypher.sql.FailCode
+import org.drivine.cypher.sql.Failure
 import org.drivine.cypher.store.SqliteCypherValues
 import kotlin.math.ceil
 
@@ -21,8 +23,12 @@ import kotlin.math.ceil
 @DrivineInternalApi
 object HostPercentile {
 
-    /** Why the statement fails, as Neo4j fails it as it runs: a value that is no number, or a percentile null, NaN or out of [0, 1]. */
-    class Refused(message: String) : RuntimeException(message)
+    /**
+     * Why the statement fails, as Neo4j fails it as it runs: a value that is no number (22N38>22N01), or a percentile null, NaN or
+     * out of [0, 1] (22003>22N03). [failure] holds Neo4j's code beside the message, which the host function fails the statement
+     * with ([Failure.text]); the message is the words alone.
+     */
+    class Refused(val failure: Failure) : RuntimeException(failure.message)
 
     /**
      * `percentileCont()` or `percentileDisc()`, by its [name], of the items of [list] at [percentile]: null where no item is a
@@ -32,16 +38,16 @@ object HostPercentile {
         val values = list?.filter { !it.isNull } ?: emptyList()
         if (values.isEmpty()) return null
         values.firstOrNull { !it.isNumber && !SqliteCypherValues.isNaN(it) }?.let {
-            throw Refused("$name() takes integers and floats alone, as in Neo4j: ${SqliteCypherValues.write(it)}")
+            throw Refused(FailCode.ARGUMENT_TYPE("$name() takes integers and floats alone, as in Neo4j: ${SqliteCypherValues.write(it)}"))
         }
         val p = when {
-            percentile == null -> throw Refused("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j: ")
+            percentile == null -> throw Refused(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j: "))
             // NaN fails, as Neo4j 2026.11.0 fails it, where 2026.10.1 cast its places to int, NaN to 0, and picked the first (#899).
-            SqliteCypherValues.isNaN(percentile) -> throw Refused("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j: ")
+            SqliteCypherValues.isNaN(percentile) -> throw Refused(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j: "))
             percentile.isNumber -> percentile.doubleValue()
-            else -> throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
+            else -> throw Refused(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}"))
         }
-        if (p < 0.0 || p > 1.0) throw Refused("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}")
+        if (p < 0.0 || p > 1.0) throw Refused(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, as in Neo4j: ${SqliteCypherValues.write(percentile)}"))
         // sortedWith is stable: values equal as doubles keep the order they came in.
         val sorted = values.sortedWith { a, b -> double(a).compareTo(double(b)) }
         val n = sorted.size

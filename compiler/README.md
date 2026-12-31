@@ -800,6 +800,57 @@ makes it where it is missing, as it does each function of another version, and P
 DDL, where the session finds none, so a store made before gains it when it is next ensured. A user who may not make a
 function leaves it unmade. Without the flag, every statement compiles as before, byte for byte, on every store.
 
+#### The failure's code
+
+Each such failure states Neo4j's code for it (`FailCode`, liberation-data/drivine-cypher-spec#1019): the GQLSTATE Neo4j
+2026.11.0 gives for the same statement over the same row, and the GQLSTATE of each cause beneath it, `22G03>22N01`, or
+`DRIVINE_NOT_HELD`, Drivine's own, where Neo4j answers the statement and the store can't hold it or the compiler can't
+work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`), or `<code>;<neo4j>|<message> <value>`
+where Neo4j gives the site another error code than the chain's (`Failure.neo4j`: `toInteger()` of a text past a long's
+range is a `TypeError`, the chain's other failures `ArgumentError`s), so every carrier hands the code on at
+the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
+(P0001, ORA-20000), Oracle's cast in the ORA-03302 detail line of its ORA-01722 (Oracle 23ai), and SQLite's `drivine_fail` and a write
+program's `raise` step. A host
+reads it with `FailCode.PATTERN` anywhere in the store's error but its context (`FailCode.CONTEXT`, `beforeContext`):
+Postgres's `Where:`, `Detail:` and `Hint:` parts (libpq's `CONTEXT:`), as `Where:` quotes a write's procedure and so the
+text of the statement's other failures; Oracle's call stack, `ORA-06512:` and every line after it, so ORA-01722's
+ORA-03302 detail line is read; and the ORA-03301 detail line of Oracle 23ai's ORA-00001, a unique constraint broken,
+which quotes the row's values, so a value there that looks like a code is none (`failures.native` maps ORA-00001 to
+22N79>22N80). A word of Postgres's is context after a run of ASCII white space, `[ \t\n\x0B\f\r]`, never Unicode's,
+which `\s` is in JavaScript and Python, so every host cuts a text alike. `CONTEXT` starts a match only at a run's first
+character (a lookbehind), so an engine tries each run once: a bare `\s+`, tried from each character of a run, took time
+quadratic in it, 12.8 s for an error of 40,000 spaces. The module's own engine on Kotlin/Native and Wasm tries a
+lookbehind in time that grows with how far into the text it is, so `beforeContext` finds the same match by a scan, and
+`PATTERN` reads a chain of `MOST_CAUSES` (7) causes at most, as that engine repeats a group by recursion and an unbounded
+chain overflowed its stack at 5,000. A cast's error, 22P02 or ORA-01722's ORA-03302 line, quotes the text cast, and a
+host can't tell a user's value there from a failure's text. It needn't: the carriers cast the failure's text, its code
+first, and every other cast of a text to a number in the compiled SQL is of a text the store always reads or that the SQL
+tested first, or of a number's characters alone, which hold no bar. A cast of a user's text otherwise would break it
+(`failures.excludes`). It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
+pattern, the context it excludes, what a host raises and what a host owes beside them (`adopters`). A
+regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
+fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
+A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
+fix/885-map-field-ranges), where the compiler tests the day itself, so those rules then see a date's text alone. The module's SQLite host functions fail with the same text, the code
+first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
+answers `e` and the text, which the pattern finds once the `e` is taken off. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
+`drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
+read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them; it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a
+field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
+value made of fields fails such a field itself, before it reaches the function (#885). A moment moved
+past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time`, and in `drivine_temporal_arithmetic`, with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
+bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
+with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
+Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where
+the store keeps no such function, carries it. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes
+(`KIND_ONLY_THE_ROW_TELLS`): that raise carries `22G03>22N01`, the code of the operators, conditions, indexes and keys
+among them, whichever test held, where Neo4j gives `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind
+`22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of
+those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`: a host takes that code as the failure's kind, not as Neo4j's exact code, until each test raises its own
+(#1028). `FailureSites` numbers the
+failures a statement defers and writes the `CASE` of each number's payload, byte for byte the eager failure's text, for the
+raise to give each test's own; nothing calls it yet.
+
 ### The parser's caches
 
 ANTLR keeps what it learns of the grammar as it parses, its DFA states and the prediction contexts they share, for the

@@ -89,7 +89,7 @@ enum class Store(val id: String) {
  * @param failStored on Postgres and Oracle, whether the store keeps the graph's function that fails a statement with a message
  *   of the compiler's as it runs ([org.drivine.cypher.sql.FailFunction], liberation-data/drivine-cypher-spec#400): false where
  *   left out, and every statement compiles as before, a refusal raised as a row reaches it casting its message to a number,
- *   which Postgres names in its cast's error and Oracle's ORA-01722 loses. True, such a refusal calls `<graph>_fail`, and the
+ *   which Postgres names in its cast's error and Oracle in the ORA-03302 detail line of its ORA-01722. True, such a refusal calls `<graph>_fail`, and the
  *   error's text is the message alone on Postgres, and `ORA-20419: <message>` on Oracle. A store an earlier version made gains
  *   the function when it is next ensured, where its user may make a function: on Oracle compile again with false where
  *   [Compiled.storedFunctions] says the statement calls it and the session may not, as for [nullsEqualStored]. SQLite's

@@ -2,6 +2,7 @@ package org.drivine.cypher.host
 
 import org.drivine.DrivineInternalApi
 import org.drivine.cypher.host.regex.JavaPatterns
+import org.drivine.cypher.host.regex.UnsupportedPatternException
 import org.drivine.cypher.host.time.HostTemporal
 import org.drivine.cypher.host.time.HostZone
 import org.drivine.cypher.json.ArrayNode
@@ -10,6 +11,7 @@ import org.drivine.cypher.number.DecimalRound
 import org.drivine.cypher.number.DoubleText
 import org.drivine.cypher.number.TextFloat
 import org.drivine.cypher.number.TextInteger
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.RoundingMode
 import org.drivine.cypher.store.SqliteCypherValues
 import org.drivine.cypher.store.SqliteFunctions
@@ -20,7 +22,10 @@ import org.drivine.cypher.text.MapKeyText
  * the native library as a SQLite extension, a host on the JVM from its own registrations. They are ported from
  * drivine4j's (#108); the spec's host.yaml pins what each gives, and HostSpecTest checks each one here against its cases,
  * and lists those not yet ported. Those of JSON values read each argument as JSON text ([SqliteCypherValues.read]), and fail
- * the statement on a text that is no JSON: an empty one is no value.
+ * the statement on a text that is no JSON: an empty one is no value. A failure of a statement Neo4j fails too, or one Neo4j
+ * answers and this store can't, starts with its code (`<code>|<message>`, [FailCode]), as the compiled SQL's own failures do
+ * (liberation-data/drivine-cypher-spec#1019), so a host finds it in SQLite's error whatever words it or the native library put
+ * before it (`<function>: `); a failure of a call the compiled SQL never makes, an operation or a mode of no such name, has none.
  */
 @DrivineInternalApi
 object HostFunctions {
@@ -60,7 +65,7 @@ object HostFunctions {
         val sum = try {
             SqliteCypherValues.add(a, b)
         } catch (e: SqliteCypherValues.LongOverflow) {
-            return@HostFunction result.error(e.message!!)
+            return@HostFunction result.error(FailCode.ARITHMETIC_OVERFLOW(e.message!!).text)
         }
         if (sum == null) result.nullValue() else result.text(SqliteCypherValues.write(sum))
     }
@@ -134,7 +139,7 @@ object HostFunctions {
         try {
             result.text(SqliteCypherValues.listText(node))
         } catch (e: SqliteCypherValues.ListTextHeld) {
-            result.error(e.message!!)
+            result.error(FailCode.DRIVINE_NOT_HELD(e.message!!).text)
         }
     }
 
@@ -167,15 +172,16 @@ object HostFunctions {
     /**
      * `drivine_to_integer(text)`: a whole number or a decimal, with ASCII's spaces around it, as Neo4j's `toInteger()` reads
      * it ([TextInteger]), as a JSON integer: cut toward zero exactly, where SQLite's `CAST` cut the nearest double, a whole
-     * number off past 2^53; past a long's ends it fails the statement, `integer, <text>, is too large`, as Neo4j does, where
-     * `CAST` gave the long's end (liberation-data/drivine-cypher-spec#668). Null of null, and of a text that is no decimal.
+     * number off past 2^53; past a long's ends it fails the statement, `integer, <text>, is too large`, as Neo4j does, with its
+     * code and the error code it gives the site, `TypeError` ([FailCode.TO_INTEGER_RANGE]), where `CAST` gave the long's end
+     * (liberation-data/drivine-cypher-spec#668). Null of null, and of a text that is no decimal.
      * The compiler's SQL `CAST`s a text too short to go wrong itself, and calls this for any other.
      */
     val toInteger = HostFunction(SqliteFunctions.TO_INTEGER, 1, deterministic = true) { args, _, result ->
         val value = try {
             args.text(0)?.let(TextInteger::of)
         } catch (e: TextInteger.TooLarge) {
-            return@HostFunction result.error(e.message!!)
+            return@HostFunction result.error(FailCode.NUMBER_RANGE(e.message!!, FailCode.TO_INTEGER_RANGE).text)
         }
         if (value == null) result.nullValue() else result.text(value.toString())
     }
@@ -193,7 +199,7 @@ object HostFunctions {
         val value = try {
             HostPercentile.of(list as? ArrayNode, SqliteCypherValues.read(args.text(1)), name)
         } catch (e: HostPercentile.Refused) {
-            return@HostFunction result.error(e.message!!)
+            return@HostFunction result.error(e.failure.text)
         }
         if (value == null) result.nullValue() else result.text(SqliteCypherValues.write(value))
     }
@@ -220,12 +226,24 @@ object HostFunctions {
      * `regexp(pattern, text)`, which SQLite calls for its operator `text REGEXP pattern` (the pattern first): 1 where the
      * regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null, as a
      * comparison with null is. The pattern is Java's, as drivine4j reads it ([JavaPatterns]); it fails the statement where
-     * Java refuses it, or where this platform can't match it as Java does (a construct named in the message).
+     * Java refuses it, with Neo4j's code for an invalid regular expression and the error code Neo4j gives it,
+     * `SemanticError` ([FailCode.REGEX_INVALID]), or where this platform can't match it as Java does (a construct named in
+     * the message), with Drivine's own (liberation-data/drivine-cypher-spec#1019).
      */
     val regexp = HostFunction(SqliteFunctions.REGEXP, 2, deterministic = true) { args, _, result ->
         val pattern = args.text(0)
         val text = args.text(1)
-        if (pattern == null || text == null) result.nullValue() else result.int(if (JavaPatterns.of(pattern).find(text) != null) 1 else 0)
+        if (pattern == null || text == null) return@HostFunction result.nullValue()
+        val compiled = try {
+            JavaPatterns.of(pattern)
+        } catch (e: UnsupportedPatternException) {
+            // Java matches it, so Neo4j answers the statement: this platform can't, and fails it with Drivine's own code.
+            return@HostFunction result.error(FailCode.DRIVINE_NOT_HELD(e.message!!).text)
+        } catch (e: IllegalArgumentException) {
+            // A pattern Java refuses, which Neo4j fails `=~` of with 22000>22N11 ("Invalid Regex: …") and the error code SemanticError.
+            return@HostFunction result.error(FailCode.INVALID_VALUE("Invalid Regex: ${e.message ?: pattern}", FailCode.REGEX_INVALID).text)
+        }
+        result.int(if (compiled.find(text) != null) 1 else 0)
     }
 
     /**

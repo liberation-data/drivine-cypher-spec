@@ -20,8 +20,8 @@ import kotlinx.datetime.number
 class Temporals(
     private val sql: TemporalSql,
     private val sharing: (List<String>, (List<String>) -> String) -> String,
-    /** The statement failing by name, with a message and a SQL text it names, as it runs: see [format]. */
-    private val refuse: ((message: String, text: String) -> String)? = null,
+    /** The statement failing by name, with a failure ([FailCode] and message) and a SQL text it names, as it runs: see [format]. */
+    private val refuse: ((failure: Failure, text: String) -> String)? = null,
     /** Whether [shared] binds a long value in a subquery where the SQL is being written, rather than writing it out. */
     private val binding: () -> Boolean = { true },
 ) {
@@ -45,13 +45,13 @@ class Temporals(
         // A text the compiler writes holds six digits at most ([written]), and one written in the statement is read as it compiles.
         if (text in written || text == "NULL") return text
         LITERAL.matchEntire(text)?.let { quoted ->
-            return if (SUB_MICRO_REGEX.containsMatchIn(quoted.groupValues[1].replace("''", "'"))) refusing(SUB_MICRO, text) else text
+            return if (SUB_MICRO_REGEX.containsMatchIn(quoted.groupValues[1].replace("''", "'"))) refusing(FailCode.DRIVINE_NOT_HELD(SUB_MICRO), text) else text
         }
         // A store whose own read of the text refuses it reads it once ([TemporalSql.heldMicros]); else it is tested here,
         // the message naming no text, so where nothing binds it the text is written out twice, not three times.
         if (kinds.all { it == Temporal.DATE }) return text
         sql.heldMicros(text, kinds)?.let { return it }
-        return shared(listOf(text)) { (t) -> "CASE WHEN ${sql.matches(t, literal(sql.regex(SUB_MICRO_DIGITS)))} THEN ${refusing(SUB_MICRO, "''")} ELSE $t END" }
+        return shared(listOf(text)) { (t) -> "CASE WHEN ${sql.matches(t, literal(sql.regex(SUB_MICRO_DIGITS)))} THEN ${refusing(FailCode.DRIVINE_NOT_HELD(SUB_MICRO), "''")} ELSE $t END" }
     }
 
     /**
@@ -292,7 +292,7 @@ class Temporals(
         val refusing = refuse
         val long = sql.longYear(t)
         if (refusing == null || long == null || kind == Temporal.LOCAL_TIME || kind == Temporal.TIME) written
-        else "CASE WHEN $long THEN ${refusing(LONG_YEAR, sql.asText(t))} ELSE $written END"
+        else "CASE WHEN $long THEN ${refusing(FailCode.DRIVINE_NOT_HELD(LONG_YEAR), sql.asText(t))} ELSE $written END"
     } })
 
     /** A second's fraction as Java writes one: none for a whole second, else three digits, six, or nine where [past] nanoseconds follow its microsecond. */
@@ -402,7 +402,7 @@ class Temporals(
                 val kept = sql.replace(t, literal(sql.regex(SECONDS)), "('\\1.' || $nine)")
                 // A nanosecond out of its range, or a fraction past the second beside a millisecond or a microsecond, would write no
                 // fraction a temporal text has, so fails as it did (drivine4j#421).
-                val range = refuse?.let { refusing -> " WHEN $n < 0 OR $n > 999999999 OR $micros < 0 OR $micros > 999999 THEN ${refusing(SUB_MICRO, "CAST($n AS ${sql.textType})")}" } ?: ""
+                val range = refuse?.let { refusing -> " WHEN $n < 0 OR $n > 999999999 OR $micros < 0 OR $micros > 999999 THEN ${refusing(FailCode.FRACTION_RANGE(SUB_MICRO), "CAST($n AS ${sql.textType})")}" } ?: ""
                 "CASE WHEN ${sql.mod(n, "1000")} = 0 THEN $t$range ELSE $kept END"
             }
         }
@@ -425,7 +425,7 @@ class Temporals(
         val day = fields["day"]?.takeIf { dayGiven && sql.readsBadDatesAsNull && refuse != null && kind != Temporal.LOCAL_TIME && kind != Temporal.TIME && !aDate(fields) }
         if (day != null) return shared(listOf(day, fields["year"] ?: "1970", fields["month"] ?: "1")) { (d, y, m) ->
             val checked = made(fields + mapOf("day" to d, "year" to y, "month" to m), timezone, kind, inYearOf)
-            "CASE WHEN $d > ${sql.daysIn(y, m)} THEN ${refuse!!(PAST_MONTH_END, "CAST($d AS ${sql.textType})")} ELSE $checked END"
+            "CASE WHEN $d > ${sql.daysIn(y, m)} THEN ${refuse!!(FailCode.TEMPORAL_FIELD_RANGE(PAST_MONTH_END), "CAST($d AS ${sql.textType})")} ELSE $checked END"
         }
         // A zone by name, `'[Europe/Stockholm]'`: the wall clock resolved in it, as a literal's is (#255). A time takes the zone's
         // offset now, which isn't worked out yet.
@@ -473,7 +473,10 @@ class Temporals(
     private fun yearHeld(year: String, made: (String) -> String): String {
         val refusing = refuse ?: return made(year)
         return shared(listOf(year)) { (y) ->
-            "CASE WHEN $y > 9999 OR $y < ${sql.firstYear} THEN ${refusing(LONG_YEAR, "CAST($y AS ${sql.textType})")} ELSE ${made(y)} END"
+            // Past Neo4j's own years, from -999999999 to 999999999, Neo4j fails the field as out of its range (22007), where a year
+            // it holds and the store doesn't is Drivine's own (#263).
+            "CASE WHEN $y > $MOST_YEAR OR $y < -$MOST_YEAR THEN ${refusing(FailCode.TEMPORAL_FIELD_RANGE(YEAR_RANGE), "CAST($y AS ${sql.textType})")} " +
+                "WHEN $y > 9999 OR $y < ${sql.firstYear} THEN ${refusing(FailCode.DRIVINE_NOT_HELD(LONG_YEAR), "CAST($y AS ${sql.textType})")} ELSE ${made(y)} END"
         }
     }
 
@@ -1253,8 +1256,8 @@ class Temporals(
                 val tested = listOfNotNull(pastLong(months, days, seconds), past).joinToString(" OR ")
                 // A part scaled to NaN fails as one past a Long does, as Neo4j 2026.11.0 fails it ("Value was NaN"), where 2026.10.1
                 // made it 0 (liberation-data/drivine-cypher-spec#899), as a duration of a map with a field of NaN fails.
-                val nanFails = nan?.let { "WHEN $it THEN ${refusing(PAST_LONG, literal("a duration scaled to a part of NaN"))} " }.orEmpty()
-                "WHEN $tested THEN ${refusing(PAST_LONG, "'P' || $months || 'M' || $days || 'DT' || $seconds || 'S'")} $nanFails"
+                val nanFails = nan?.let { "WHEN $it THEN ${refusing(FailCode.DURATION_OVERFLOW(PAST_LONG), literal("a duration scaled to a part of NaN"))} " }.orEmpty()
+                "WHEN $tested THEN ${refusing(FailCode.DURATION_OVERFLOW(PAST_LONG), "'P' || $months || 'M' || $days || 'DT' || $seconds || 'S'")} $nanFails"
             }.orEmpty()
             "CASE ${refused}WHEN $months = 0 AND $days = 0 AND $seconds = 0 THEN 'PT0S' WHEN $seconds IS NOT NULL THEN 'P' || ${unit(years, "Y")} || ${unit("($months - $years * 12)", "M")} || " +
                 "${unit(days, "D")} || CASE WHEN $seconds <> 0 THEN 'T' || ${unit(hours, "H")} || ${unit(minutes, "M")} || ${unit(secs, "S")} ELSE '' END END"
@@ -1453,7 +1456,7 @@ class Temporals(
      * places, which Neo4j fails to parse, fails by name ([PAST_NANOS]) where the statement can fail as it runs (#491).
      */
     fun duration(text: String): String = shared(listOf(text)) { (t) ->
-        val past = refuse?.let { refusing -> "WHEN ${sql.matches(t, literal(sql.regex(PAST_NANOS_PATTERN)))} THEN ${refusing(PAST_NANOS, t)} " }.orEmpty()
+        val past = refuse?.let { refusing -> "WHEN ${sql.matches(t, literal(sql.regex(PAST_NANOS_PATTERN)))} THEN ${refusing(FailCode.TEMPORAL_PARSE(PAST_NANOS), t)} " }.orEmpty()
         // Where the store's whole numbers can't tell a length past a Long, the store's own exact test tells it ([TemporalSql.durationHeld],
         // #498); [text] tells it elsewhere.
         val exact = if (!sql.exactTime) null else exactCanonical(t).let { canonical ->
@@ -1839,6 +1842,12 @@ class Temporals(
          * Values). Short, as a statement that makes many such values writes it for each.
          */
         const val LONG_YEAR = "A year the store doesn't hold, past 9999 or before its first, isn't worked out yet (drivine-cypher-spec#263, #264):"
+
+        /** Neo4j's last year, and the negative of its first: Java's `Year.MAX_VALUE`. */
+        const val MOST_YEAR = 999999999L
+
+        /** What a statement that makes a date or a moment of a year past Neo4j's own ([MOST_YEAR]) fails with, the year after it. */
+        const val YEAR_RANGE = "A year is from -999999999 to 999999999, as in Neo4j:"
 
         /**
          * The canonical text of [kind] of the text [text], worked out as the store's SQL would work it out, for a

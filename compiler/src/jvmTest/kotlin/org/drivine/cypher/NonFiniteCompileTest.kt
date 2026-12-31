@@ -198,7 +198,7 @@ class NonFiniteCompileTest {
         // ("NaN worked out").
         val sqlite = SqliteCypherCompiler("g")
         fun sql(cypher: String, parameters: Map<String, Any?> = emptyMap()) = sqlite.compile(cypher, parameters).sql
-        val fails = "drivine_fail('/ by zero')"
+        val fails = "drivine_fail('22012>22N28|/ by zero')"
         listOf(
             "RETURN 1 / 0" to emptyMap(), "RETURN 5 % 0" to emptyMap(), "RETURN \$x / \$z" to mapOf("x" to 1.0, "z" to 0L),
             "WITH 0 AS z RETURN 1.0 / z" to emptyMap(), "MATCH (n:A) RETURN n.x / n.y, n.x % n.y" to emptyMap(),

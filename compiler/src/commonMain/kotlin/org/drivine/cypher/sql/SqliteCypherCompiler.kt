@@ -161,12 +161,13 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun queryVector(json: String, index: org.drivine.schema.VectorIndexSpec): String {
         val name = index.effectiveName
         val noLength = if (index.similarity == org.drivine.schema.SimilarityFunction.COSINE) {
-            "WHEN NOT EXISTS (SELECT 1 FROM json_each($json) e WHERE e.value <> 0) THEN ${failure("The index '$name' measures by cosine, which a vector of no length has none of:", json)} "
+            "WHEN NOT EXISTS (SELECT 1 FROM json_each($json) e WHERE e.value <> 0) THEN ${failure(FailCode.VECTOR_VALUE("The index '$name' measures by cosine, which a vector of no length has none of:"), json)} "
         } else ""
-        return "CASE WHEN ${isJsonNull(json)} THEN ${failure("db.index.vector.queryNodes() takes its vector as a list of numbers, not", "'null'")} " +
-            "WHEN json_type($json) <> 'array' OR EXISTS (SELECT 1 FROM json_each($json) e WHERE e.type NOT IN ('integer', 'real')) " +
-            "THEN ${failure("db.index.vector.queryNodes() takes its vector as a list of numbers, not", json)} " +
-            "WHEN json_array_length($json) <> ${index.dimensions} THEN ${failure("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has", "json_array_length($json)")} " +
+        return "CASE WHEN ${isJsonNull(json)} THEN ${failure(FailCode.VECTOR_NULL("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), "'null'")} " +
+            "WHEN json_type($json) <> 'array' THEN ${failure(FailCode.VECTOR_TYPE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), json)} " +
+            "WHEN EXISTS (SELECT 1 FROM json_each($json) e WHERE e.type NOT IN ('integer', 'real')) " +
+            "THEN ${failure(FailCode.VECTOR_VALUE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), json)} " +
+            "WHEN json_array_length($json) <> ${index.dimensions} THEN ${failure(FailCode.VECTOR_DIMENSIONS("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has"), "json_array_length($json)")} " +
             noLength + "ELSE $json END"
     }
 
@@ -174,7 +175,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun failed(failure: String) = failure
 
     /** SQLite has no failing expression of its own: Drivine's function fails with the text. */
-    override fun failure(message: String, value: String) = "${SqliteFunctions.FAIL}(${literal("$message ")} || $value)"
+    override fun carried(text: String, value: String) = "${SqliteFunctions.FAIL}(${literal("$text ")} || $value)"
 
     /**
      * SQLite's `+`, `-`, `*` and `/` of two integers give a float past a long's range, and of a float one too: so a float of two
@@ -183,7 +184,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      */
     override fun longRanged(result: String, a: String, b: String, integers: Boolean) = rangeTested(result) { r ->
         val sides = if (integers) emptyList() else listOf(a, b).distinct().filter { it != literalJson(0L) }
-        "CASE WHEN typeof($r) = 'real'${sides.joinToString("") { " AND typeof($it ->> '$') = 'integer'" }} THEN ${failure(LONG_OVERFLOW, r)} ELSE $r END"
+        "CASE WHEN typeof($r) = 'real'${sides.joinToString("") { " AND typeof($it ->> '$') = 'integer'" }} THEN ${failure(FailCode.ARITHMETIC_OVERFLOW(LONG_OVERFLOW), r)} ELSE $r END"
     }
 
     /** NaN, where the statement is given one, is a number: see the class. */
@@ -831,7 +832,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      */
     private fun absolute(json: String) = scalar(
         if (absRanged) "abs(${number(json)})"
-        else shared(json) { (x) -> "CASE WHEN json_type($x) = 'integer' AND ($x ->> '$') = ${Long.MIN_VALUE} THEN ${failure(LONG_OVERFLOW, "'9223372036854775808'")} ELSE abs(${number(x)}) END" },
+        else shared(json) { (x) -> "CASE WHEN json_type($x) = 'integer' AND ($x ->> '$') = ${Long.MIN_VALUE} THEN ${failure(FailCode.ARITHMETIC_OVERFLOW(LONG_OVERFLOW), "'9223372036854775808'")} ELSE abs(${number(x)}) END" },
     )
 
     /**
@@ -1279,7 +1280,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * (`${'$'}i - ${'$'}i`, `n.inf + n.negative`), it is the map the class writes for it, which the store would keep in its place.
      */
     private fun finite(json: String) = shared(json) { (x) ->
-        "CASE WHEN instr($x, $NAN_JSON) > 0 THEN ${SqliteFunctions.FAIL}(${literal(NAN_WRITTEN)}) ELSE $x END"
+        "CASE WHEN instr($x, $NAN_JSON) > 0 THEN ${SqliteFunctions.FAIL}(${literal(FailCode.DRIVINE_NOT_HELD(NAN_WRITTEN).text)}) ELSE $x END"
     }
 
     override fun withoutLabel(labels: String, label: String) =
@@ -1387,10 +1388,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         /** Why an integer divided or taken % by an integer zero fails, in Neo4j's words: see [byIntegerZero]. */
         const val BY_ZERO = "/ by zero"
 
-        /** What fails the statement where an integer is divided or taken % by an integer zero: see [byIntegerZero]. */
-        val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(BY_ZERO)})"
+        /**
+         * What fails the statement where an integer is divided or taken % by an integer zero, with Neo4j's code for it, as the
+         * compiled SQL's other failures carry theirs ([FailCode], liberation-data/drivine-cypher-spec#1019): see [byIntegerZero].
+         */
+        val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(FailCode.DIVISION_BY_ZERO(BY_ZERO).text)})"
 
-        /** Why a statement that writes NaN it works out fails: see [finite]. */
+        /**
+         * Why a statement that writes NaN it works out fails: see [finite]. Neo4j stores NaN, so the failure is this store's, with
+         * Drivine's own code ([FailCode.DRIVINE_NOT_HELD]).
+         */
         const val NAN_WRITTEN = "A statement that writes works out NaN, which SQLite's JSON holds as no number: it would store another value in its place."
 
         /** NaN, as a statement given it writes it, as SQL: see the class. */
