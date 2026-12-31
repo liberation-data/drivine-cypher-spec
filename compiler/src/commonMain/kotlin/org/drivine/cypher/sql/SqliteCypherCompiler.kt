@@ -1055,6 +1055,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun chainFenced(query: String) = "WITH once AS MATERIALIZED ($query) SELECT * FROM once"
 
     /**
+     * A value worked out by temporal arithmetic inline is costly ([costly]), as on Oracle (drivine-cypher-spec#514): flattened into
+     * the query that reads it, its SQL was written out again at each read of a `min()`'s kind tests and sort key, and SQLite took
+     * 85 s to prepare `min()` of a moved moment filtered by a `WHERE`, once a moment's text and key read its zone too (#255).
+     */
+    override val marksInlineTemporalArithmetic get() = true
+
+    /** Kept apart as [chainFenced] keeps a query, materialized: see [costly]. */
+    override fun fenced(query: String) = chainFenced(query)
+
+    /**
      * By Java's `Math`, as Neo4j works these out: see [org.drivine.backend.sqlite.SqliteMathFunction]. SQLite's own give
      * null where Neo4j gives NaN or negative infinity.
      */
