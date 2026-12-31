@@ -166,12 +166,21 @@ enum class FailCode(chain: String, val neo4j: String?) {
         /**
          * Where a store's error text goes on into context, which a host never reads a code in ([beforeContext]): Postgres's parts
          * after its message, `Where:`, `Detail:`, `Hint:`, `Position:` or `Location:` as its JDBC driver writes them, `CONTEXT:`,
-         * `DETAIL:`, `HINT:`, `QUERY:`, `STATEMENT:` or `LINE <n>:` as libpq does, each after a line's end or a space; and
-         * Oracle's call stack, `ORA-06512:` and every line after it. SQLite's error has none. Postgres's `Where:` quotes the SQL
-         * of a write's procedure, which holds the text of each of the statement's other failures, and a `Detail:` the value a
-         * constraint was broken with, so a code found there is none the statement raised. host.yaml's `failures.context` is this.
+         * `DETAIL:`, `HINT:`, `QUERY:`, `STATEMENT:` or `LINE <n>:` as libpq does, each after a run of white space, from the run's
+         * first character; and Oracle's call stack, `ORA-06512:`, and the ORA-03301 detail line of a unique constraint broken
+         * (ORA-00001), which quotes the row's values, each with every line after it. SQLite's error has none. Postgres's `Where:`
+         * quotes the SQL of a write's procedure, which holds the text of each of the statement's other failures, and a `Detail:`,
+         * like Oracle's ORA-03301, the value a constraint was broken with, so a code found there is none the statement raised.
+         *
+         * White space is ASCII's, `[ \t\n\x0B\f\r]` (Java's `\s`), on every engine, as `\s` is Unicode's on some (JavaScript's,
+         * Python's), which would cut a text at a no-break space before `Where:` where Java's doesn't. A match starts only at a run's
+         * first character, which the lookbehind says, as a bare `[ \t\n\x0B\f\r]+` is tried from each character of a run, in
+         * time quadratic in it: an error of a value of 40,000 spaces took 12.8 s on the JVM. Java's, JavaScript's and Python's
+         * engines try a lookbehind of one character at once; the module's own regular expressions on Kotlin/Native and Wasm try
+         * one in time that grows with how far into the text it is, so [beforeContext] finds the same first match by a scan of
+         * the text, with no regular expression. host.yaml's `failures.context` is this.
          */
-        const val CONTEXT = """\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:"""
+        const val CONTEXT = """(?<![ \t\n\x0B\f\r])[ \t\n\x0B\f\r]+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:|ORA-03301:"""
 
         /** Neo4j's error code for `toInteger()` of a text past a long's range, which its chain, [NUMBER_RANGE]'s, gives `ArgumentError` elsewhere. */
         const val TO_INTEGER_RANGE = "Neo.ClientError.Statement.TypeError"
@@ -191,14 +200,43 @@ enum class FailCode(chain: String, val neo4j: String?) {
 
         private val byCode = entries.associateBy { it.code }
 
-        private val context = Regex(CONTEXT)
+        /** The words of [CONTEXT] that follow a run of white space, each before a colon, but for `LINE <n>`. */
+        private val contextWords = listOf("Where", "Detail", "Hint", "Position", "Location", "CONTEXT", "DETAIL", "HINT", "QUERY", "STATEMENT")
+
+        /** The lines of [CONTEXT] that are context wherever they start. */
+        private val contextLines = listOf("ORA-06512:", "ORA-03301:")
+
+        /** [CONTEXT]'s white space, ASCII's. */
+        private fun isSpace(c: Char) = c == ' ' || c == '\t' || c == '\n' || c == '\u000B' || c == '\u000C' || c == '\r'
+
+        /** Whether one of [contextWords] and its colon, or `LINE <n>:`, starts at [at] in [text]. */
+        private fun contextWordAt(text: String, at: Int): Boolean {
+            if (contextWords.any { text.startsWith(it, at) && text.startsWith(":", at + it.length) }) return true
+            if (!text.startsWith("LINE ", at)) return false
+            var end = at + 5
+            while (end < text.length && text[end] in '0'..'9') end++
+            return end > at + 5 && text.startsWith(":", end)
+        }
 
         /**
          * A store's error [text] up to its first [CONTEXT], where a host reads the code: the whole text where it has none. Oracle's
          * lines before its call stack are all read: ORA-01722's ORA-03302 detail line is where the cast of a failure's text to a
-         * number, where the store keeps no `<graph>_fail`, carries it.
+         * number, where the store keeps no `<graph>_fail`, carries it. A scan of the text that finds the match [CONTEXT] finds
+         * first, each run of white space looked past once, in time linear in the text on every target.
          */
-        fun beforeContext(text: String): String = context.find(text)?.let { text.substring(0, it.range.first) } ?: text
+        fun beforeContext(text: String): String {
+            var at = 0
+            while (at < text.length) {
+                if (isSpace(text[at])) {
+                    var end = at + 1
+                    while (end < text.length && isSpace(text[end])) end++
+                    if (contextWordAt(text, end)) return text.substring(0, at)
+                    at = end
+                } else if (contextLines.any { text.startsWith(it, at) }) return text.substring(0, at)
+                else at++
+            }
+            return text
+        }
 
         /** The code a store's error [text] carries before its context ([beforeContext], [PATTERN]), or null where it carries none of these. */
         fun of(text: String): FailCode? = carried(text)?.code

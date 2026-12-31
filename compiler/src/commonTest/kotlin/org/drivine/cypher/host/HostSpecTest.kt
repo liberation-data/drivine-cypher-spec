@@ -118,6 +118,21 @@ class HostSpecTest {
                 assertTrue(pinned.isNotEmpty() && pinned.all { it["code"]!!.isNull }, "$where: a step of the store's error with the words ${words.textValue()}")
             }
         }
+        // The module reads CONTEXT by a scan (FailCode.beforeContext), which cuts each step's text, joined or not, where the
+        // regular expression a host matches does, and where its first form did, a bare \s+, of which a match started at each
+        // character of a run of white space, in time quadratic in it.
+        val bare = Regex("""\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:|ORA-03301:""")
+        val context = Regex(FailCode.CONTEXT)
+        for (text in steps.map { it["failure"]!!["text"]!!.textValue()!! }.flatMap { listOf(it, it.replace("\n", " "), it.replace("\n", "\n\t  ")) }) {
+            val cut = context.find(text)?.range?.first
+            assertEquals(bare.find(text)?.range?.first, cut, text)
+            assertEquals(cut?.let { text.substring(0, it) } ?: text, FailCode.beforeContext(text), text)
+        }
+        // Oracle's unique constraint error, whose ORA-03301 detail line quotes the row's values, carries no code: native maps it.
+        val unique = steps.single { "ORA-03301:" in it["failure"]!!["text"]!!.textValue()!! }
+        assertTrue(unique["code"]!!.isNull, "the ORA-03301 step carries no code")
+        val oracleUnique = failures["native"]!!.single { it["store"]!!.textValue() == "oracle" && "ORA-00001" in it["error"]!!.textValue()!!.split(' ') }
+        assertEquals(FailCode.UNIQUE_CONSTRAINT.code, oracleUnique["code"]!!.textValue())
     }
 
     @Test
