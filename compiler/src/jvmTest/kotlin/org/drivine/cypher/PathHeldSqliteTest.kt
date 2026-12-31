@@ -64,6 +64,9 @@ class PathHeldSqliteTest {
         val forms = listOf(
             "collect(p)", "[p]", "{a: p}", "[[p]]", "head(collect(p))", "collect(p)[0]", "[x IN collect(p) | x]", "[x IN collect(p) | [x]]",
             "coalesce(p, p)", "CASE WHEN true THEN p END", "reduce(a = [], x IN [p] | a + [x])", "[q = ()-->() | q]", "collect(p) + [1]",
+            // A path a pattern comprehension in reduce()'s step makes, which no variable outside the step names, at any depth there.
+            "reduce(a = [], x IN [1] | a + [q = ()-->() | q])", "reduce(a = [], x IN [1] | a + [y IN [1] | [q = ()-->() | q]])",
+            "reduce(a = {}, x IN [1] | {k: [q = ()-->() | q]})",
         )
         forms.forEach { form ->
             val cypher = "MATCH p = ()-->() RETURN $form AS x"
@@ -84,6 +87,8 @@ class PathHeldSqliteTest {
             assertContains(store.run("MATCH p = (n)-[:T]->() RETURN [x IN [p, n] | nodes(x)]"), "nodes() takes a path, as in Neo4j, not a node")
             assertContains(store.run("MATCH p = ()-[r:T]->() RETURN [x IN [p, r] | relationships(x)]"), "relationships() takes a path, as in Neo4j, not a relationship")
             assertEquals("[[1,null]]", store.run("MATCH p = ()-[:T]->() RETURN [x IN [p, null] | length(x)]"))
+            // A path reduce()'s step makes in a pattern comprehension is held by its token, and read as the path.
+            assertEquals("[[1]]", store.run("MATCH (a:A) RETURN [x IN reduce(acc = [], y IN [1] | acc + [q = (a)-[:T]->() | q]) | length(x)]"))
         }
     }
 

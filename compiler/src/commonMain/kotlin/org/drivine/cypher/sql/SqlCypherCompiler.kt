@@ -9023,15 +9023,23 @@ abstract class SqlCypherCompiler(
                 // it may hold one at any depth ([Value.Held.anyDepth]): over a list of nodes alone too, each item its token, so what it
                 // gives compares, keeps once and groups each by its identity, never by its properties.
                 val carries = mayHoldEntity(expression, scope)
-                // A path's token among them, where its start, its list or a variable its step reads may hold one ([holdsPath]).
-                val paths = holdsPath(start) || holdsPath(listed) || variablesIn(expression.expression).any { scope[it]?.let(::holdsPath) == true }
+                // A path's token among them, where its start, its list or a variable its step reads may hold one ([holdsPath]), or its
+                // step binds one in a pattern comprehension, at any depth, `a + [x IN l | [q = (n)-->() | q]]`, which no variable outside
+                // it names.
+                var bindsPath = false
+                Texts(mutableSetOf()) { if (it is Expression.PatternComprehension && it.pattern.variable != null) bindsPath = true }.expression(expression.expression)
+                val paths = holdsPath(start) || holdsPath(listed) || variablesIn(expression.expression).any { scope[it]?.let(::holdsPath) == true } || bindsPath
                 val held = if (carries) Value.Held.anyDepth(REDUCE_DEPTH, paths) else null
                 val started = if (carries) carried(start) else json(start)
                 val initial = comparable(started)
                 // How deep a token is in what its start or any step gives: past [REDUCE_DEPTH], deeper than [held] says, where it
                 // would be read as a map and given as a token, refused by name, as `[acc, x]` nests deeper with each item.
                 var deepest = started.held?.depth ?: -1
-                fun stepped(value: Value): Value.Json = carried(value).also { deepest = maxOf(deepest, it.held?.depth ?: -1) }
+                fun stepped(value: Value): Value.Json = carried(value).also {
+                    deepest = maxOf(deepest, it.held?.depth ?: -1)
+                    // A path's token where [held] says none may be would be given to a caller as the map it is: refused as a path is.
+                    if (!paths && it.held?.paths == true) throw CompilerException(PATH_GIVEN)
+                }
                 // Where it starts a list or a text, and its step is a `+` of it, which gives no map and no node of a value that is
                 // neither, it is never a map nor a node: put on a list by `+`, it holds no token as an item of it ([plainAccumulator]),
                 // so the step `a + [x]` holds a node no deeper than its items do.
