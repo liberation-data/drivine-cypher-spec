@@ -8952,7 +8952,9 @@ abstract class SqlCypherCompiler(
                         if (subjectKind == Value.Known.LIST) element(subject(), at, itemsOf(listed))
                         // In a statement that writes, an index of a value of another kind, or not a whole number, fails it, as in Neo4j (#493).
                         else if (checking) subject().let { list -> element(list, at, itemsOf(listed)).let { read -> afterAggregate(listOf(expression.subject)) { kindTested(indexTest(list, at), read) { indexFailing(list, at, read) } } } }
-                        else if (untested) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
+                        // An item that may be a path's token, a map, is tested though: Neo4j fails a number of a path as the row reads it,
+                        // `l[0][0]` of `WITH [p, 1] AS l` (22G03, measured on 2026.11), where it was read as null (liberation-data/drivine-cypher-spec#163).
+                        else if (untested && (listed as? Value.Json)?.held?.let { it.self && it.path } != true) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
                     ).let { item ->
                         Value.Json(
                             item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
