@@ -92,13 +92,14 @@ class HostCallTest {
         // native library writes before a thrown one.
         val duration = "{\"\$t\":\"duration\",\"v\":\"P1D\"}"
         for ((call, failure) in listOf(
-            HostCall.call("drivine_to_integer", item('t', "99999999999999999999")) to FailCode.NUMBER_RANGE("integer, 99999999999999999999, is too large"),
+            HostCall.call("drivine_to_integer", item('t', "99999999999999999999")) to FailCode.NUMBER_RANGE("integer, 99999999999999999999, is too large", FailCode.TO_INTEGER_RANGE),
             HostCall.call("drivine_temporal_arithmetic", item('t', "/") + item('t', duration) + item('i', "0")) to FailCode.DIVISION_BY_ZERO("/ by zero"),
             HostCall.call("drivine_temporal", item('t', "local") + item('t', "2021-02-30") + item('t', "DATE")) to
-                FailCode.INVALID_VALUE("'2021-02-30' is no temporal value: Text '2021-02-30' could not be parsed: Invalid date 'FEBRUARY 30'"),
+                FailCode.INVALID_VALUE("'2021-02-30' is no temporal value: Text '2021-02-30' could not be parsed: Invalid date 'FEBRUARY 30'", FailCode.TEMPORAL_TEXT_INVALID),
         )) {
             assertEquals("e${failure.text}", call, "on $target")
             assertEquals(failure.code, FailCode.of(call.drop(1)), "on $target")
+            assertEquals(failure.neo4j, FailCode.carried(call.drop(1))?.neo4j, "on $target")
             // The `e` is the answer's, not the error's: read with it, it is a letter before the code, which hides it.
             assertEquals(null, FailCode.of(call), "on $target")
         }

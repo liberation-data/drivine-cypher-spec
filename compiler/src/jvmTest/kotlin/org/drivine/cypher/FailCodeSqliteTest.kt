@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.Carried
 import org.drivine.cypher.sql.FailCode
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -7,18 +8,21 @@ import kotlin.test.assertTrue
 
 /**
  * Each statement Neo4j 2026.11.0 failed as it ran, run on SQLite, fails with the code Neo4j gave it (liberation-data/drivine-cypher-spec#1019):
- * the store's error, as SQLite's driver gives it, carries the code [FailCode.of] reads, where a site was given one by what Neo4j gave.
+ * the store's error, as SQLite's driver gives it, carries the code [FailCode.carried] reads, where a site was given one by what Neo4j
+ * gave, and Neo4j's error code for it: the code's own, or the site's where Neo4j gives it another ([neo4jOwn]).
  */
 class FailCodeSqliteTest {
 
     @Test
     fun `each statement Neo4j fails as it runs fails on SQLite with Neo4j's code`() {
         val wrong = mutableListOf<String>()
-        fun expect(statement: String, code: FailCode?) = SqliteStore().use { store ->
+        fun expect(statement: String, code: FailCode) = SqliteStore().use { store ->
             store.run(seed)
             val outcome = store.run(statement)
-            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
-            if (read != code || !outcome.startsWith("fails: ")) wrong += "$statement: ${code?.code} wanted, ${read?.code} read, of $outcome"
+            val read = if (outcome.startsWith("fails: ")) FailCode.carried(outcome) else null
+            // Neo4j's error code too: the site's own where Neo4j gives it another than its chain's, carried after the chain.
+            val neo4j = neo4jOwn.entries.firstOrNull { it.key in statement }?.value ?: code.neo4j
+            if (read != Carried(code, neo4j)) wrong += "$statement: ${code.code} and $neo4j wanted, ${read?.code?.code} and ${read?.neo4j} read, of $outcome"
         }
         for ((statement, code) in reads + hosted + aggregates) expect(written(statement), code)
         for ((statement, code) in writes + hostedWrites) expect(statement, code)
@@ -214,6 +218,23 @@ class FailCodeSqliteTest {
             // Neo4j stores NaN: SQLite's JSON can't, so the failure is this store's.
             "MATCH (n:P {id: 1}) CREATE (:Q {v: n.f / 0.0 * 0.0})" to FailCode.DRIVINE_NOT_HELD,
             "MATCH (n:P {id: 1}) SET n.x = 0.0 / 0.0" to FailCode.DRIVINE_NOT_HELD,
+        )
+
+        /**
+         * The statements whose failure Neo4j 2026.11.0 reports with another error code than its code's, beside the same chain, and
+         * that code, as the host function carries it after the chain: `toInteger()` of a text past a long's range a `TypeError`, a
+         * pattern Java can't read a `SemanticError`, and a temporal value's text that names no day or a time zone by no name a zone
+         * has a `SyntaxError`, which `drivine_temporal` carries for a text the compiled SQL made of a map's fields too ([approximate]),
+         * where Neo4j gives `ArgumentError`.
+         */
+        private val neo4jOwn = mapOf(
+            "toInteger(p.big)" to FailCode.TO_INTEGER_RANGE,
+            "=~ p.pat" to FailCode.REGEX_INVALID,
+            "date(p.bad)" to FailCode.TEMPORAL_TEXT_INVALID,
+            "localdatetime(p.bad + 'T10:00')" to FailCode.TEMPORAL_TEXT_INVALID,
+            "timezone: p.name" to FailCode.TEMPORAL_TEXT_INVALID,
+            "localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
+            "date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
         )
 
         /** [statement] over the seed's node [id], in a statement that writes. */

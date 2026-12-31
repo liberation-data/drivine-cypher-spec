@@ -6,6 +6,7 @@ import org.drivine.cypher.host.HostFunctions
 import org.drivine.cypher.host.HostResult
 import org.drivine.cypher.host.SqlType
 import org.drivine.cypher.number.target
+import org.drivine.cypher.sql.Carried
 import org.drivine.cypher.sql.FailCode
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -66,11 +67,11 @@ class JavaPatternTest {
 
     @Test
     fun `a pattern Java refuses fails and what this platform can't match as Java does is refused by name`() {
-        // Each with Neo4j's code for an invalid regular expression (liberation-data/drivine-cypher-spec#1019).
+        // Each with Neo4j's code for an invalid regular expression and its error code, SemanticError (liberation-data/drivine-cypher-spec#1019).
         for (pattern in listOf("(", "\\p{Nope}")) {
             val refused = assertFailsWith<Failed> { call(HostFunctions.regexp, pattern, "a") }
-            assertEquals(FailCode.INVALID_VALUE, FailCode.of(refused.message!!), refused.message)
-            assertTrue(refused.message!!.startsWith("${FailCode.INVALID_VALUE.code}|Invalid Regex: "), refused.message)
+            assertEquals(Carried(FailCode.INVALID_VALUE, FailCode.REGEX_INVALID), FailCode.carried(refused.message!!), refused.message)
+            assertTrue(refused.message!!.startsWith("${FailCode.INVALID_VALUE.code};${FailCode.REGEX_INVALID}|Invalid Regex: "), refused.message)
         }
         for (construct in listOf("\\G" to "\\Ga", "\\X" to "\\X", "\\R" to "a\\Rb", "\\N{…}" to "\\N{LATIN SMALL LETTER A}", "\\b{g}" to "\\b{g}",
             "(?-U)" to "(?-U)a", "(?-u)" to "(?-u)a", "(?c)" to "(?c)[a]", "a back reference" to "(a)\\1", "a back reference" to "(?<y>a)\\k<y>", "a lookbehind" to "(?<=a)b",

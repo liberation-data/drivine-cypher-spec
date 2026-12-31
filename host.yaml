@@ -84,7 +84,7 @@ failures:
       gqlStatus: "22000"
       causes: ["22N11"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code `TypeError` but for two: a regular expression it can't read, `'a' =~ '['`, `SemanticError`, and a temporal value's text that names no day, `date('2021-02-30')`, or a time zone by no name a zone has, `SyntaxError`. On Postgres and Oracle the compiler writes neither: the store's own error fails the first two, which `native` maps with Neo4j's error code, and a zone read as it runs fails with DRIVINE_NOT_HELD; SQLite's `drivine_temporal` fails a date's text with this code (`date('2021-02-30')`). The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
+      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code `TypeError` but for two: a regular expression it can't read, `'a' =~ '['`, `SemanticError`, and a temporal value's text that names no day, `date('2021-02-30')`, or a time zone by no name a zone has, `SyntaxError`. On Postgres and Oracle the compiler writes neither: the store's own error fails the first two, which `native` maps with Neo4j's error code, and a zone read as it runs fails with DRIVINE_NOT_HELD; On SQLite the module's host functions fail all three with this code and Neo4j's error code for each after it: `regexp` a pattern Java refuses, `drivine_temporal` a temporal value's text that names no day (`date('2021-02-30')`) or a zone by no name a zone has. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
     - code: "22G05>22N15"
       name: "TEMPORAL_FIELD_NAME"
       gqlStatus: "22G05"
@@ -754,16 +754,16 @@ cases:
       - function: "drivine_to_integer"
         args: ["-92233720368547758080e-1"]
         result: "-9223372036854775808"
-      - note: "Past a long's ends, by a fraction too, it fails, with the text trimmed."
+      - note: "Past a long's ends, by a fraction too, it fails, with the text trimmed, and Neo4j's error code for it after the chain, `TypeError`, where the chain's other failures are `ArgumentError`s."
         function: "drivine_to_integer"
         args: [" 9223372036854775808 "]
-        error: "22003>22N03|integer, 9223372036854775808, is too large"
+        error: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 9223372036854775808, is too large"
       - function: "drivine_to_integer"
         args: ["9223372036854775807.00000000000000000001"]
-        error: "22003>22N03|integer, 9223372036854775807.00000000000000000001, is too large"
+        error: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 9223372036854775807.00000000000000000001, is too large"
       - function: "drivine_to_integer"
         args: ["-1e400"]
-        error: "22003>22N03|integer, -1e400, is too large"
+        error: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, -1e400, is too large"
       - note: "A scale past a 32-bit integer's range, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it."
         function: "drivine_to_integer"
         args: ["1e999999999999"]
@@ -981,10 +981,10 @@ cases:
       - function: "regexp"
         args: ['abc', 'b']
         result: 0
-      - note: "A pattern Java refuses fails the statement, as Neo4j fails `=~` of it as a row is read (22000>22N11, \"Invalid Regex: …\"), with the words of the library's regular expressions after Neo4j's own."
+      - note: "A pattern Java refuses fails the statement, as Neo4j fails `=~` of it as a row is read (22000>22N11, \"Invalid Regex: …\", with the error code `SemanticError`, which the text carries after the chain), with the words of the library's regular expressions after Neo4j's own."
         function: "regexp"
         args: ['[', 'a']
-        error: "22000>22N11|Invalid Regex: "
+        error: "22000>22N11;Neo.ClientError.Statement.SemanticError|Invalid Regex: "
       - function: "regexp"
         args: [null, 'a']
         result: null
@@ -2547,8 +2547,9 @@ cases:
         failure:
           store: "oracle"
           carrier: "cast"
-          text: "ORA-01722: unable to convert string value containing '>' to a number: \nORA-03302: (ORA-01722 details) invalid string value: 22003>22N03|integer, 99999999999999999999, is too large\n\nhttps://docs.oracle.com/error-help/db/ora-01722/"
+          text: "ORA-01722: unable to convert string value containing '>' to a number: \nORA-03302: (ORA-01722 details) invalid string value: 22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large\n\nhttps://docs.oracle.com/error-help/db/ora-01722/"
         code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.TypeError"
       - note: "Inside a write's PL/SQL block too, as python-oracledb gives it."
         failure:
           store: "oracle"
@@ -2641,8 +2642,16 @@ cases:
         failure:
           store: "sqlite"
           carrier: "drivine_to_integer"
-          text: "22003>22N03|integer, 99999999999999999999, is too large"
+          text: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large"
         code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.TypeError"
+      - note: "And `regexp`'s of a pattern Java refuses, with Neo4j's error code for it after the chain."
+        failure:
+          store: "sqlite"
+          carrier: "regexp"
+          text: "22000>22N11;Neo.ClientError.Statement.SemanticError|Invalid Regex: Unclosed character class"
+        code: "22000>22N11"
+        neo4j: "Neo.ClientError.Statement.SemanticError"
       - note: "One thrown inside a module host function: the native library writes the function's name before it."
         failure:
           store: "sqlite"
@@ -2655,9 +2664,10 @@ cases:
           carrier: "hostCall"
           text: "e22012>22N28|/ by zero"
         code: null
-      - note: "`drivine_temporal` reading a temporal value's text fails with Neo4j's code for a text the statement read, approximate where the compiled SQL made the text of a map's fields (Neo4j's 22007>22N11), as it can't tell the two apart, until #885."
+      - note: "`drivine_temporal` reading a temporal value's text fails with Neo4j's code for a text the statement read, and its error code for a text that names no day or a time zone by no name a zone has, `SyntaxError`, after the chain; approximate where the compiled SQL made the text of a map's fields (Neo4j's 22007>22N11, `ArgumentError`), as it can't tell the two apart, until #885."
         failure:
           store: "sqlite"
           carrier: "drivine_temporal"
-          text: "drivine_temporal: 22000>22N11|'2021-02-30' is no temporal value: Text '2021-02-30' could not be parsed: Invalid date 'FEBRUARY 30'"
+          text: "drivine_temporal: 22000>22N11;Neo.ClientError.Statement.SyntaxError|'2021-02-30' is no temporal value: Text '2021-02-30' could not be parsed: Invalid date 'FEBRUARY 30'"
         code: "22000>22N11"
+        neo4j: "Neo.ClientError.Statement.SyntaxError"

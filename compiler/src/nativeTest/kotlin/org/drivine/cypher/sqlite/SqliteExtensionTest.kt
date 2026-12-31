@@ -39,6 +39,7 @@ import org.drivine.cypher.host.HostFunction
 import org.drivine.cypher.host.HostArgs
 import org.drivine.cypher.host.HostFunctions
 import org.drivine.cypher.host.SqlType
+import org.drivine.cypher.sql.Carried
 import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.host.TextEncoding
 import org.drivine.sqlite.ext.SQLITE_BUSY
@@ -205,8 +206,8 @@ class SqliteExtensionTest {
             HostFunctions.temporalArithmetic.body.call(given("/", "{\"\$t\":\"duration\",\"v\":\"P1D\"}", 0L), 3, result)
         })
         val written = call("drivine_test_to_integer", 0)
-        assertEquals("error" to "22003>22N03|integer, 99999999999999999999, is too large", written)
-        assertEquals(FailCode.NUMBER_RANGE, FailCode.of(written!!.second as String))
+        assertEquals("error" to "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large", written)
+        assertEquals(Carried(FailCode.NUMBER_RANGE, FailCode.TO_INTEGER_RANGE), FailCode.carried(written!!.second as String))
         val thrown = call("drivine_test_arithmetic", 0)
         assertEquals("error" to "drivine_test_arithmetic: 22012>22N28|/ by zero", thrown)
         assertEquals(FailCode.DIVISION_BY_ZERO, FailCode.of(thrown!!.second as String))

@@ -171,15 +171,16 @@ object HostFunctions {
     /**
      * `drivine_to_integer(text)`: a whole number or a decimal, with ASCII's spaces around it, as Neo4j's `toInteger()` reads
      * it ([TextInteger]), as a JSON integer: cut toward zero exactly, where SQLite's `CAST` cut the nearest double, a whole
-     * number off past 2^53; past a long's ends it fails the statement, `integer, <text>, is too large`, as Neo4j does, where
-     * `CAST` gave the long's end (liberation-data/drivine-cypher-spec#668). Null of null, and of a text that is no decimal.
+     * number off past 2^53; past a long's ends it fails the statement, `integer, <text>, is too large`, as Neo4j does, with its
+     * code and the error code it gives the site, `TypeError` ([FailCode.TO_INTEGER_RANGE]), where `CAST` gave the long's end
+     * (liberation-data/drivine-cypher-spec#668). Null of null, and of a text that is no decimal.
      * The compiler's SQL `CAST`s a text too short to go wrong itself, and calls this for any other.
      */
     val toInteger = HostFunction(SqliteFunctions.TO_INTEGER, 1, deterministic = true) { args, _, result ->
         val value = try {
             args.text(0)?.let(TextInteger::of)
         } catch (e: TextInteger.TooLarge) {
-            return@HostFunction result.error(FailCode.NUMBER_RANGE(e.message!!).text)
+            return@HostFunction result.error(FailCode.NUMBER_RANGE(e.message!!, FailCode.TO_INTEGER_RANGE).text)
         }
         if (value == null) result.nullValue() else result.text(value.toString())
     }
@@ -224,8 +225,9 @@ object HostFunctions {
      * `regexp(pattern, text)`, which SQLite calls for its operator `text REGEXP pattern` (the pattern first): 1 where the
      * regular expression matches somewhere in the text, 0 where it matches nowhere; null where either is null, as a
      * comparison with null is. The pattern is Java's, as drivine4j reads it ([JavaPatterns]); it fails the statement where
-     * Java refuses it, with Neo4j's code for an invalid regular expression, or where this platform can't match it as Java does
-     * (a construct named in the message), with Drivine's own (liberation-data/drivine-cypher-spec#1019).
+     * Java refuses it, with Neo4j's code for an invalid regular expression and the error code Neo4j gives it,
+     * `SemanticError` ([FailCode.REGEX_INVALID]), or where this platform can't match it as Java does (a construct named in
+     * the message), with Drivine's own (liberation-data/drivine-cypher-spec#1019).
      */
     val regexp = HostFunction(SqliteFunctions.REGEXP, 2, deterministic = true) { args, _, result ->
         val pattern = args.text(0)
@@ -237,8 +239,8 @@ object HostFunctions {
             // Java matches it, so Neo4j answers the statement: this platform can't, and fails it with Drivine's own code.
             return@HostFunction result.error(FailCode.DRIVINE_NOT_HELD(e.message!!).text)
         } catch (e: IllegalArgumentException) {
-            // A pattern Java refuses, which Neo4j fails `=~` of with 22000>22N11 ("Invalid Regex: …").
-            return@HostFunction result.error(FailCode.INVALID_VALUE("Invalid Regex: ${e.message ?: pattern}").text)
+            // A pattern Java refuses, which Neo4j fails `=~` of with 22000>22N11 ("Invalid Regex: …") and the error code SemanticError.
+            return@HostFunction result.error(FailCode.INVALID_VALUE("Invalid Regex: ${e.message ?: pattern}", FailCode.REGEX_INVALID).text)
         }
         result.int(if (compiled.find(text) != null) 1 else 0)
     }
