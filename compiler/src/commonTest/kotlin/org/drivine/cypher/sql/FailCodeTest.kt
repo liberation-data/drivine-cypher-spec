@@ -7,6 +7,7 @@ import org.drivine.cypher.store.ddl.PostgresDdl
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -32,6 +33,69 @@ class FailCodeTest {
         assertNull(FailCode.of("ERROR: division by zero"))
         assertNull(FailCode.of("ERROR: \"ABCDE|x\""))
         assertNull(FailCode.of("ERROR: 22G03>22N01 without a bar"))
+    }
+
+    @Test
+    fun `the code is read anywhere in the store's error but its context and not out of the SQL its context quotes`() {
+        // A write's procedure fails with the store's own error; its Where: quotes the procedure's SQL, which holds another
+        // site's failure text (measured, Postgres 17, `SET p.t = date({year: 2021, month: 4, day: (30 + p.n)})`).
+        val quoted = "CAST(CAST(concat('22007>22N11|A year is from -999999999 to 999999999, as in Neo4j: ', CAST(y AS text)) AS integer)"
+        val write = "ERROR: date/time field value out of range: \"2021-04-31\"\n  Where: SQL statement \"SELECT $quoted\"\nPL/pgSQL function pg_temp_3.drivine_cypher_1(jsonb) line 37 at SQL statement"
+        assertEquals("ERROR: date/time field value out of range: \"2021-04-31\"", FailCode.beforeContext(write))
+        assertNull(FailCode.of(write))
+        // As a host that joins the lines writes it, as libpq writes it, and of a Detail: or a Hint: before it.
+        assertNull(FailCode.of(write.replace("\n", "   ")))
+        assertNull(FailCode.of("ERROR:  date/time field value out of range: \"2021-04-31\"\nCONTEXT:  SQL statement \"SELECT $quoted\""))
+        assertNull(FailCode.of("ERROR: date/time field value out of range: \"2021-04-32\"   Hint: Perhaps you need a different \"datestyle\" setting.   Where: SQL statement \"SELECT $quoted\""))
+        assertNull(FailCode.of("ERROR: duplicate key value violates unique constraint \"k\"\n  Detail: Key (k)=(22G03>22N01|x) already exists."))
+        // The failure raised is still read where its context quotes another.
+        assertEquals(FailCode.TEMPORAL_FIELD_RANGE, FailCode.of("ERROR: 22007>22N11|A year is from -999999999 to 999999999, as in Neo4j: 1000000000   Where: SQL statement \"SELECT 'G1001|x'\""))
+        assertEquals(FailCode.MERGE_NULL, FailCode.of("ERROR: 22G03>22N31|Cannot merge\n  Where: PL/pgSQL function f(jsonb) line 34 at RAISE"))
+        // Oracle: its call stack, ORA-06512 and every line after it, is context, joined or not; the lines before it are read.
+        assertNull(FailCode.of("ORA-01839: date not valid for month specified\nORA-06512: at line 37 '22007>22N11|x'"))
+        assertNull(FailCode.of("ORA-01839: date not valid for month specified ORA-06512: at line 37 '22007>22N11|x'"))
+        assertEquals(FailCode.TYPE_MISMATCH, FailCode.of("ORA-06502: PL/SQL: numeric or value error\nORA-20419: 22G03>22N01|x\nORA-06512: at line 3 '25N13|y'"))
+        assertEquals(FailCode.TYPE_MISMATCH, FailCode.of("SQLException: ORA-20419: 22G03>22N01|x ORA-06512: at \"DRIVINE.G_FAIL\", line 6"))
+        // ORA-01722 gives the text in its ORA-03302 detail line, before its call stack.
+        val cast = "ORA-01722: unable to convert string value containing '2' to a number\nORA-03302: (ORA-01722 details) invalid string value: 22N38>22N03|left() takes a length from 0 to 2147483647, as in Neo4j. -1\n\nhttps://docs.oracle.com/error-help/db/ora-01722/"
+        assertEquals(FailCode.ARGUMENT_VALUE, FailCode.of(cast))
+        assertEquals(FailCode.ARGUMENT_VALUE, FailCode.of(cast.replace("\n", " ")))
+        assertNull(FailCode.of("ORA-01722: unable to convert string value containing '2' to a number\nORA-06512: at line 3 '22N38>22N03|x'"))
+        assertNull(FailCode.of("ORA-01722: unable to convert string value containing 'a' to a number\nORA-03302: (ORA-01722 details) invalid string value: abc\nORA-06512: at line 3 '22N38>22N03|x'"))
+        // SQLite's error has no context: its message is read whole.
+        assertEquals(FailCode.TYPE_MISMATCH, FailCode.of("[SQLITE_ERROR] SQL error or missing database (22G03>22N01|A condition is a truth value)"))
+    }
+
+    @Test
+    fun `a failure whose Neo4j error code is not its code's carries it after the chain and a host reads it out`() {
+        val toInteger = FailCode.NUMBER_RANGE("integer, 1e20, is too large", FailCode.TO_INTEGER_RANGE)
+        assertEquals("22003>22N03;Neo.ClientError.Statement.TypeError|integer, 1e20, is too large", toInteger.text)
+        // The code's own is written as before, the chain alone.
+        assertEquals("22003>22N03|x", FailCode.NUMBER_RANGE("x", "Neo.ClientError.Statement.ArgumentError").text)
+        assertEquals(Carried(FailCode.NUMBER_RANGE, FailCode.TO_INTEGER_RANGE), FailCode.carried("ERROR: invalid input syntax for type integer: \"${toInteger.text}\""))
+        assertEquals(Carried(FailCode.NUMBER_RANGE, "Neo.ClientError.Statement.ArgumentError"), FailCode.carried("ORA-20419: 22003>22N03|x"))
+        assertEquals(Carried(FailCode.DRIVINE_NOT_HELD, null), FailCode.carried("DRIVINE_NOT_HELD|A year"))
+        assertEquals(FailCode.INVALID_VALUE, FailCode.of("22000>22N11;${FailCode.REGEX_INVALID}|Invalid Regex: ["))
+        // An error code of no form of Neo4j's carries no code; Drivine's own takes none, and another is of Neo4j's form.
+        assertNull(FailCode.of("22003>22N03;TypeError|x"))
+        assertFails { FailCode.DRIVINE_NOT_HELD("x", FailCode.TO_INTEGER_RANGE) }
+        assertFails { FailCode.NUMBER_RANGE("x", "TypeError") }
+        assertFails { FailCode.NUMBER_RANGE("x", null) }
+        // A message that holds a `;` or an error code of Neo4j's is the message: the error code read is the one after the chain.
+        assertEquals(Carried(FailCode.NUMBER_RANGE, "Neo.ClientError.Statement.ArgumentError"), FailCode.carried("22003>22N03|a;Neo.ClientError.Statement.TypeError|b"))
+        assertEquals(Carried(FailCode.NUMBER_RANGE, FailCode.TO_INTEGER_RANGE), FailCode.carried(FailCode.NUMBER_RANGE("a;Neo.X.Y.Z|b", FailCode.TO_INTEGER_RANGE).text))
+        // An error code of more parts than Neo4j's, or with more text before the bar, carries no code; nor does the chain alone mid-word.
+        assertNull(FailCode.of("22003>22N03;Neo.ClientError.Statement.TypeError.More|x"))
+        assertNull(FailCode.of("22003>22N03;Neo.ClientError.Statement.TypeError x|x"))
+        assertNull(FailCode.of("x22003>22N03;Neo.ClientError.Statement.TypeError|x"))
+        // A chain of several causes takes one too.
+        assertEquals(Carried(FailCode.VECTOR_TYPE, "Neo.ClientError.Statement.SemanticError"), FailCode.carried("ORA-20419: 52N37>22N38>22N01;Neo.ClientError.Statement.SemanticError|x"))
+        // Drivine's own carries none, even where a text the compiler never writes gives one after it.
+        assertEquals(Carried(FailCode.DRIVINE_NOT_HELD, null), FailCode.carried("DRIVINE_NOT_HELD;Neo.ClientError.Statement.TypeError|A year"))
+        // A deferred site of its own error code is another site.
+        val sites = FailureSites()
+        assertEquals(1, sites.site(FailCode.NUMBER_RANGE("x")))
+        assertEquals(2, sites.site(FailCode.NUMBER_RANGE("x", FailCode.TO_INTEGER_RANGE)))
     }
 
     @Test

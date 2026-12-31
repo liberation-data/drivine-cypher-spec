@@ -10,7 +10,8 @@ package org.drivine.cypher.sql
  * never one of Neo4j's. host.yaml's `failures` pins each code, its meaning and what a host raises for it.
  *
  * [neo4j] is the error code Neo4j's drivers report beside the GQLSTATE (`Neo.ClientError.Statement.TypeError`), for a host that
- * raises the error by it; null for [DRIVINE_NOT_HELD].
+ * raises the error by it; null for [DRIVINE_NOT_HELD]. Neo4j gives most failures of one chain one error code, but not all: where a
+ * site's differs from the chain's, its [Failure] names it, and its text carries it after the chain (`<code>;<neo4j>|<message>`).
  */
 enum class FailCode(chain: String, val neo4j: String?) {
 
@@ -58,10 +59,14 @@ enum class FailCode(chain: String, val neo4j: String?) {
     TEMPORAL_FIELD_NULL("22007>22N30", "Neo.ClientError.Statement.ArgumentError"),
 
     /**
-     * Neo4j's invalid value, of any kind: a value it is given that it can't work with, as a regular expression it can't read fails
-     * with too (`'a' =~ '['`, with the error code `Neo.ClientError.Statement.SemanticError` beside it). The compiler writes it for a
-     * temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of:
-     * `duration.inDays(localtime(), localtime())`, `date('2021-02-30')`, `date().hour`, `localtime().year`.
+     * Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code [neo4j]'s
+     * `TypeError` but for two: a regular expression it can't read, `'a' =~ '['` ([REGEX_INVALID]), and a temporal value's text that
+     * names no day, or a time zone by no name a zone has ([TEMPORAL_TEXT_INVALID]). On Postgres and Oracle the compiler writes
+     * neither: the store's own error fails the first two, which host.yaml's `failures.native` maps with Neo4j's error code, and a
+     * zone read as it runs fails with [DRIVINE_NOT_HELD]; SQLite's `drivine_temporal` fails a date's text
+     * with this code (`date('2021-02-30')`, [HostFunctions]). The compiler writes it for a temporal value Neo4j can't make or measure
+     * from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`,
+     * `date().hour`, `localtime().year`.
      */
     INVALID_VALUE("22000>22N11", "Neo.ClientError.Statement.TypeError"),
 
@@ -76,8 +81,8 @@ enum class FailCode(chain: String, val neo4j: String?) {
 
     /**
      * A number out of the range it is read in: `toInteger('99999999999999999999')`, a negative `SKIP`, a percentile past 1.
-     * Neo4j reports `toInteger()` of a text past a long's range with the error code `Neo.ClientError.Statement.TypeError`, the
-     * rest with [neo4j]'s `ArgumentError`, beside the one GQLSTATE chain.
+     * Neo4j reports `toInteger()` of a text past a long's range with the error code `Neo.ClientError.Statement.TypeError`, which
+     * its failure carries ([TO_INTEGER_RANGE]), the rest with [neo4j]'s `ArgumentError`, beside the one GQLSTATE chain.
      */
     NUMBER_RANGE("22003>22N03", "Neo.ClientError.Statement.ArgumentError"),
 
@@ -142,38 +147,99 @@ enum class FailCode(chain: String, val neo4j: String?) {
     /** The GQLSTATE of each cause beneath [gqlStatus], in Neo4j's order: none for some, two for a vector query of a text. */
     val causes: List<String> get() = code.split('>').drop(1)
 
-    /** A failure with this code and [message]. */
-    operator fun invoke(message: String) = Failure(this, message)
+    /** A failure with this code and [message], and Neo4j's error code for it, [neo4j] where Neo4j gives the site the chain's. */
+    operator fun invoke(message: String, neo4j: String? = this.neo4j) = Failure(this, message, neo4j)
 
     companion object {
+        /** An error code of Neo4j's, as its drivers report it: `Neo.ClientError.Statement.SemanticError`. */
+        const val NEO4J = """Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+"""
+
         /**
-         * The code a failure's text starts with, found anywhere in a store's error, as each store wraps the text in words of its
-         * own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the first group. host.yaml's
+         * The code a failure's text starts with, found anywhere in a store's error but its context ([CONTEXT]), as each store wraps the
+         * text in words of its own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the code the first
+         * group, and Neo4j's error code the second, where the text carries one after the code ([Failure.neo4j]). host.yaml's
          * `failures.pattern` is this, which each host matches as it is.
          */
-        const val PATTERN = """(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)\|"""
+        const val PATTERN = """(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;($NEO4J))?\|"""
+
+        /**
+         * Where a store's error text goes on into context, which a host never reads a code in ([beforeContext]): Postgres's parts
+         * after its message, `Where:`, `Detail:`, `Hint:`, `Position:` or `Location:` as its JDBC driver writes them, `CONTEXT:`,
+         * `DETAIL:`, `HINT:`, `QUERY:`, `STATEMENT:` or `LINE <n>:` as libpq does, each after a line's end or a space; and
+         * Oracle's call stack, `ORA-06512:` and every line after it. SQLite's error has none. Postgres's `Where:` quotes the SQL
+         * of a write's procedure, which holds the text of each of the statement's other failures, and a `Detail:` the value a
+         * constraint was broken with, so a code found there is none the statement raised. host.yaml's `failures.context` is this.
+         */
+        const val CONTEXT = """\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:"""
+
+        /** Neo4j's error code for `toInteger()` of a text past a long's range, which its chain, [NUMBER_RANGE]'s, gives `ArgumentError` elsewhere. */
+        const val TO_INTEGER_RANGE = "Neo.ClientError.Statement.TypeError"
+
+        /**
+         * Neo4j's error code for a temporal value's text that names no day, `date('2021-02-30')`, and a time zone by no name a zone
+         * has, `datetime({year: 2020, timezone: 'abc'})`, which their chain, [INVALID_VALUE]'s, gives `TypeError` elsewhere.
+         */
+        const val TEMPORAL_TEXT_INVALID = "Neo.ClientError.Statement.SyntaxError"
+
+        /** Neo4j's error code for a regular expression it can't read, `'a' =~ '['`, which its chain, [INVALID_VALUE]'s, gives `TypeError` elsewhere. */
+        const val REGEX_INVALID = "Neo.ClientError.Statement.SemanticError"
 
         private val pattern = Regex(PATTERN)
 
+        private val neo4jCode = Regex(NEO4J)
+
         private val byCode = entries.associateBy { it.code }
 
-        /** The code a store's error [text] carries ([PATTERN]), or null where it carries none of these. */
-        fun of(text: String): FailCode? = pattern.findAll(text).firstNotNullOfOrNull { byCode[it.groupValues[1]] }
+        private val context = Regex(CONTEXT)
+
+        /**
+         * A store's error [text] up to its first [CONTEXT], where a host reads the code: the whole text where it has none. Oracle's
+         * lines before its call stack are all read: ORA-01722's ORA-03302 detail line is where the cast of a failure's text to a
+         * number, where the store keeps no `<graph>_fail`, carries it.
+         */
+        fun beforeContext(text: String): String = context.find(text)?.let { text.substring(0, it.range.first) } ?: text
+
+        /** The code a store's error [text] carries before its context ([beforeContext], [PATTERN]), or null where it carries none of these. */
+        fun of(text: String): FailCode? = carried(text)?.code
+
+        /**
+         * The code a store's error [text] carries before its context ([beforeContext], [PATTERN]), and Neo4j's error code with it:
+         * the one the text carries after the chain, or the code's [neo4j] where it carries none; none for [DRIVINE_NOT_HELD],
+         * whatever follows it, which is never one of Neo4j's errors. Null where it carries no code of these.
+         */
+        fun carried(text: String): Carried? = pattern.findAll(beforeContext(text)).firstNotNullOfOrNull { match ->
+            byCode[match.groupValues[1]]?.let { Carried(it, it.neo4j?.let { own -> match.groupValues[2].ifEmpty { own } }) }
+        }
+
+        internal fun isNeo4jCode(text: String) = neo4jCode.matches(text)
     }
 }
 
-/** A failure a compiled statement writes: its [code] and its [message], as [text] gives the two to a store's carrier. */
-data class Failure(val code: FailCode, val message: String) {
+/** What a store's error carries ([FailCode.carried]): the [code], and Neo4j's error code a host raises it with, [neo4j]. */
+data class Carried(val code: FailCode, val neo4j: String?)
 
-    /** The code and the message, as every carrier passes them on: `<code>|<message>` ([FailCode.PATTERN]). */
+/**
+ * A failure a compiled statement writes: its [code], its [message], and Neo4j's error code for it, [neo4j], the code's own unless
+ * Neo4j gives this site another beside the same chain (`toInteger()` of a text past a long's range, `TypeError` where the chain's
+ * is `ArgumentError`), as [text] gives them to a store's carrier.
+ */
+data class Failure(val code: FailCode, val message: String, val neo4j: String? = code.neo4j) {
+
+    init {
+        require(neo4j == code.neo4j || code.neo4j != null && neo4j != null && FailCode.isNeo4jCode(neo4j)) {
+            "${code.code}: Neo4j's error code is one of Neo4j's, and Drivine's own has none: $neo4j"
+        }
+    }
+
+    /** The code and the message, as every carrier passes them on: `<code>|<message>`, or `<code>;<neo4j>|<message>` ([FailCode.PATTERN]). */
     val text: String get() = payload()
 
     /**
-     * The one builder of what a failure fails with, `<code>|<message>`: the text the compiler's eager failure hands its carrier
-     * ([SqlCypherCompiler.failure]), and the text a failure deferred to one raise later in the statement raises ([FailureSites]),
-     * so the two are the same, byte for byte.
+     * The one builder of what a failure fails with, `<code>|<message>`, with `;` and [neo4j] after the code where it is not the
+     * code's own: the text the compiler's eager failure hands its carrier ([SqlCypherCompiler.failure]), and the text a failure
+     * deferred to one raise later in the statement raises ([FailureSites]), so the two are the same, byte for byte.
      */
-    fun payload(): String = "${code.code}|$message"
+    fun payload(): String = if (neo4j == code.neo4j) "${code.code}|$message" else "${code.code};$neo4j|$message"
 }
 
 /**

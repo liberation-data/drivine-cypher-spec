@@ -802,14 +802,23 @@ function leaves it unmade. Without the flag, every statement compiles as before,
 Each such failure states Neo4j's code for it (`FailCode`, liberation-data/drivine-cypher-spec#1019): the GQLSTATE Neo4j
 2026.11.0 gives for the same statement over the same row, and the GQLSTATE of each cause beneath it, `22G03>22N01`, or
 `DRIVINE_NOT_HELD`, Drivine's own, where Neo4j answers the statement and the store can't hold it or the compiler can't
-work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`), so every carrier hands the code on at
+work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`), or `<code>;<neo4j>|<message> <value>`
+where Neo4j gives the site another error code than the chain's (`Failure.neo4j`: `toInteger()` of a text past a long's
+range is a `TypeError`, the chain's other failures `ArgumentError`s), so every carrier hands the code on at
 the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
-(P0001, ORA-20000), SQLite's `drivine_fail` and a write program's `raise` step, and Oracle's cast, whose ORA-01722 gives the
-whole text in its ORA-03302 detail on Oracle 23ai. The module's SQLite host functions fail with the same text, the code
+(P0001, ORA-20000), Oracle's cast in the ORA-03302 detail line of its ORA-01722 (Oracle 23ai), and SQLite's `drivine_fail` and a write
+program's `raise` step. A host
+reads it with `FailCode.PATTERN` anywhere in the store's error but its context (`FailCode.CONTEXT`, `beforeContext`):
+Postgres's `Where:`, `Detail:` and `Hint:` parts (libpq's `CONTEXT:`), as `Where:` quotes a write's procedure and so the
+text of the statement's other failures; Oracle's call stack, `ORA-06512:` and every line after it, so ORA-01722's
+ORA-03302 detail line is read. It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
+pattern, the context it excludes and what a host raises. A
+regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
+fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
+A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
+fix/885-map-field-ranges), where the compiler tests the day itself, so those rules then see a date's text alone. The module's SQLite host functions fail with the same text, the code
 first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
-answers `e` and the text, which the pattern finds once the `e` is taken off. A host reads it with `FailCode.PATTERN`
-anywhere in the store's error and raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the pattern
-and what a host raises. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
+answers `e` and the text, which the pattern finds once the `e` is taken off. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
 `drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
 read: it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 where a
 field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a

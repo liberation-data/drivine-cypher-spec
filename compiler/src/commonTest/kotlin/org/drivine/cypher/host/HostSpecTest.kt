@@ -5,10 +5,12 @@ import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.number.oracleFile
 import org.drivine.cypher.number.target
 import org.drivine.cypher.sql.FailCode
+import org.drivine.cypher.sql.Failure
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -32,11 +34,15 @@ class HostSpecTest {
          */
         val SHAPES = setOf(
             setOf("function", "args", "result"), setOf("function", "args", "error"), setOf("function", "ascending"), setOf("read", "value"), setOf("key", "result"),
-            setOf("write", "result"), setOf("write", "error"), setOf("failure", "code"),
+            setOf("write", "result"), setOf("write", "error"), setOf("failure", "code"), setOf("failure", "code", "neo4j"),
         )
 
         /** A `failure` step's keys: the store, what raised the error, and its text as the store's driver gives it. */
         val FAILURE = setOf("store", "carrier", "text")
+
+        /** A `failures.native` entry's keys, beside its `note`, and those it may have too. */
+        val NATIVE = setOf("store", "error", "code")
+        val NATIVE_OPTIONAL = setOf("message", "neo4j")
 
         /** Drivine's functions, and `regexp`, which SQLite calls, as `regexp(pattern, text)`, for `text REGEXP pattern`. */
         val FUNCTION = Regex("drivine_[a-z_]+|regexp")
@@ -75,9 +81,11 @@ class HostSpecTest {
     }
 
     @Test
-    fun `host_yaml's failures name each code the module writes as it does and its pattern is the module's`() {
+    fun `host_yaml's failures name each code the module writes as it does and its pattern and context are the module's`() {
         val failures = spec["failures"]!!
         assertEquals(FailCode.PATTERN, failures["pattern"]!!.textValue())
+        assertEquals(FailCode.CONTEXT, failures["context"]!!.textValue())
+        assertTrue(failures["excludes"]!!.textValue()!!.isNotBlank(), "failures.excludes")
         val codes = failures["codes"]!!.toList()
         assertEquals(FailCode.entries.map { it.code }, codes.map { it["code"]!!.textValue() }, "failures.codes, in the module's order")
         for ((entry, code) in FailCode.entries.zip(codes)) {
@@ -87,9 +95,29 @@ class HostSpecTest {
             assertEquals(entry.neo4j, code["neo4j"]!!.textValue(), entry.code)
             assertTrue(code["meaning"]!!.textValue()!!.isNotBlank(), entry.code)
         }
-        for (native in failures["native"]!!) assertTrue(FailCode.entries.any { it.code == native["code"]!!.textValue() }, "native ${native["error"]}")
         val steps = cases.flatMap { case -> case["steps"]!!.filter { it.has("failure") } }
         assertTrue(steps.isNotEmpty(), "No failure step")
+        val stores = mapOf("postgres" to Regex("[0-9A-Z]{5}"), "oracle" to Regex("ORA-[0-9]{5}"), "sqlite" to Regex("SQLITE_[A-Z_]+"))
+        for (native in failures["native"]!!) {
+            val where = "native ${native["error"]}"
+            val keys = native.keys() - "note"
+            assertTrue(keys.containsAll(NATIVE) && (keys - NATIVE).all { it in NATIVE_OPTIONAL }, "$where: ${native.keys()}")
+            val code = assertNotNull(FailCode.entries.singleOrNull { it.code == native["code"]!!.textValue() }, where)
+            val store = native["store"]!!.textValue()!!
+            for (error in native["error"]!!.textValue()!!.split(' ')) assertTrue(stores.getValue(store).matches(error), "$where: $error")
+            // An entry's own error code, where Neo4j gives the store's error another than its code's, is one a failure of the code
+            // may carry (Failure's own check: of Neo4j's form, and none for Drivine's own), one of FailCode's named, and not the code's.
+            native["neo4j"]?.let { own ->
+                Failure(code, "", own.textValue())
+                assertTrue(own.textValue() in setOf(FailCode.REGEX_INVALID, FailCode.TEMPORAL_TEXT_INVALID, FailCode.TO_INTEGER_RANGE), "$where: ${own.textValue()}")
+                assertTrue(code.neo4j != own.textValue(), "$where: the code's own needs no neo4j")
+            }
+            // An entry's words are those of a store's error a step pins, which carries no code of its own.
+            native["message"]?.let { words ->
+                val pinned = steps.filter { it["failure"]!!["store"]!!.textValue() == store && words.textValue()!! in it["failure"]!!["text"]!!.textValue()!! }
+                assertTrue(pinned.isNotEmpty() && pinned.all { it["code"]!!.isNull }, "$where: a step of the store's error with the words ${words.textValue()}")
+            }
+        }
     }
 
     @Test
@@ -100,6 +128,10 @@ class HostSpecTest {
         assertEquals(Outcome.RAN, check(none, "none"))
         val other = CypherJson.readTree("""{"failure": {"store": "postgres", "carrier": "cast", "text": "25N13|y"}, "code": "G1001"}""")
         assertContains(assertFails { check(other, "other") }.message!!, "other")
+        val legacy = CypherJson.readTree("""{"failure": {"store": "postgres", "carrier": "cast", "text": "x: \"22003>22N03;Neo.ClientError.Statement.TypeError|y\""}, "code": "22003>22N03", "neo4j": "Neo.ClientError.Statement.TypeError"}""")
+        assertEquals(Outcome.RAN, check(legacy, "legacy"))
+        val otherLegacy = CypherJson.readTree("""{"failure": {"store": "postgres", "carrier": "cast", "text": "22003>22N03|y"}, "code": "22003>22N03", "neo4j": "Neo.ClientError.Statement.TypeError"}""")
+        assertContains(assertFails { check(otherLegacy, "otherLegacy") }.message!!, "otherLegacy")
         val misspelt = CypherJson.readTree("""{"failure": {"store": "postgres", "carier": "cast", "text": "25N13|y"}, "code": "25N13"}""")
         assertContains(assertFails { check(misspelt, "misspelt") }.message!!, "a failure has the keys")
     }
@@ -258,7 +290,9 @@ class HostSpecTest {
             val failure = step["failure"]!!
             require(failure.keys() == FAILURE) { "$where: a failure has the keys $FAILURE, not ${failure.keys()}" }
             val code = step["code"]!!.let { if (it.isNull) null else it.textValue() ?: throw IllegalArgumentException("$where: code is a text or null") }
-            assertEquals(code, FailCode.of(failure["text"]!!.textValue()!!)?.code, "$where: the code ${failure["store"]!!.textValue()}'s error carries")
+            val carried = FailCode.carried(failure["text"]!!.textValue()!!)
+            assertEquals(code, carried?.code?.code, "$where: the code ${failure["store"]!!.textValue()}'s error carries")
+            step["neo4j"]?.let { assertEquals(it.textValue(), carried?.neo4j, "$where: Neo4j's error code ${failure["store"]!!.textValue()}'s error carries") }
             return Outcome.RAN
         }
         val name = step["function"]!!.textValue()!!
