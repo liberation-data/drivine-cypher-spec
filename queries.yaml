@@ -1798,7 +1798,7 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN ['' =~ '(?:a)?', '' =~ '(?:a)', $e =~ $p]"
         parameters: {e: "", p: "(?:a|b?)"}
-        rows: [[true, false, true, true]]
+        rows: [[true, false, true]]
       - note: "A lookaround: answered where the store reads one."
         only: [neo4j, postgres, sqlite]
         cypher: "RETURN 'ab' =~ $p"
@@ -2084,7 +2084,7 @@ cases:
         only: [neo4j, sql]
         cypher: "RETURN [$a =~ $z, $ab =~ $z, $ab =~ $zb]"
         parameters: {a: "a", ab: "ab", z: "a\\z", zb: "a.\\z"}
-        rows: [[true, false, true, true]]
+        rows: [[true, false, true]]
       - note: "Java's ^ under (?m) never matches at the input's end, which in the empty text is its start; without it, it does (liberation-data/drivine-cypher-spec#227)."
         only: [neo4j, sql]
         cypher: "RETURN [$e =~ $m, $e =~ $w, '' =~ '(?m)^$']"
@@ -8080,8 +8080,8 @@ cases:
         cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]"
         error: true
       - note: "An item of a list of values of several kinds is any value to Neo4j, which iterates a path there as a list of it alone, and fails a number of it as the row reads it (22G03). Where Neo4j types an item as a path, it refuses both when it plans the statement (refusals.yaml's \"A path a list holds, read as what it isn't\")."
-        cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [y IN [p, 1][0] | 1]]"
-        rows: [[[1], [1]]]
+        cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [y IN [p, 1][0] | 1], [y IN l[0] | length(y)], all(y IN l[0] WHERE length(y) = 2), single(y IN l[0] WHERE true), reduce(a = 0, y IN l[0] | a + length(y))]"
+        rows: [[[1], [1], [2], true, true, 2]]
       - only: [neo4j, sql]
         cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH [p, 1] AS l RETURN l[0][0]"
         error: true
@@ -11151,7 +11151,7 @@ cases:
       - cypher: "RETURN [$a = $b, $c = $d, $c > $d]"
         parameters: {a: 1, b: 1.0, c: 9007199254740993, d: 9007199254740992.0}
         only: [neo4j, sql]
-        rows: [[true, false, true, true]]
+        rows: [[true, false, true]]
 
   - name: "Map keys that begin with $"
     description: "A map's key may begin with $, as Neo4j takes any key: written, given as a parameter, read by its name, by [] and by keys(), and returned, it is the key it is, though a SQL store holds it with one more $ before it (see README.md, Values in the store)."

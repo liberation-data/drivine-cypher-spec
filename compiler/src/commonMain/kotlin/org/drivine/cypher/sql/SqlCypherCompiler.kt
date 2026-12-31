@@ -4805,7 +4805,7 @@ abstract class SqlCypherCompiler(
                         known = itemsKind(comprehension.list, scope),
                         // An item holds the tokens the list's items hold ([Value.Held]), and keeps no identity of a node or a relationship
                         // its list held without one ([Value.Json.entitiesHeld]).
-                        held = (listed as? Value.Json)?.held?.items,
+                        held = itemHeld(listed),
                         entitiesHeld = (listed as? Value.Json)?.entitiesHeld == true || listed !is Value.Json && holdsEntity(listed),
                     )
                 ), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
@@ -4842,7 +4842,7 @@ abstract class SqlCypherCompiler(
                 temporals = if (projected != null) hasTemporals(projected) else holdsTemporals(listed),
                 list = true,
                 itemLists = projected?.let(::isList) ?: holdsLists(listed),
-                held = (if (projected != null) carried(projected).held else (listed as? Value.Json)?.held?.items)?.let { Value.Held(items = it) },
+                held = (if (projected != null) carried(projected).held else itemHeld(listed))?.let { Value.Held(items = it) },
             )
         }
 
@@ -8619,11 +8619,28 @@ abstract class SqlCypherCompiler(
         /**
          * The JSON [json] of [listed], read for its items, in a statement that writes as Neo4j reads a value only the row tells the
          * kind of: a map, or a temporal value the store holds as one, as a list of it, as a value of one kind is (#493, #459). A store's
-         * JSON read an object's entries as items, or failed. A list the statement makes, and any value where it only reads, as before.
+         * JSON read an object's entries as items, or failed. A list the statement makes, and any value where it only reads, as before,
+         * but one that may be a path's token, which Neo4j reads as a list of the path alone as the row tells it, `[y IN [p, 1][0] | 1]`
+         * (measured on 2026.11), where Postgres failed ("cannot extract elements from an object") and SQLite read the token's one
+         * key (liberation-data/drivine-cypher-spec#163).
          */
         private fun rowItems(listed: Value, json: String): String =
-            if (!checking || listed !is Value.Json || listed.list || isList(listed)) json
-            else "CASE WHEN ${typeOf(json)} = 'object' THEN ${comparable(Value.Json(jsonArray(listOf(json)), ordered = true))} ELSE $json END"
+            if (listed !is Value.Json || listed.list || isList(listed) || !checking && !mayBePath(listed)) json else oneAsItems(json)
+
+        /** [json], an object as a list of it alone, as [rowItems] reads one. */
+        private fun oneAsItems(json: String) = "CASE WHEN ${typeOf(json)} = 'object' THEN ${comparable(Value.Json(jsonArray(listOf(json)), ordered = true))} ELSE $json END"
+
+        /** Whether [value] may itself be a path's token ([Value.Held.path]), and no list the statement makes. */
+        private fun mayBePath(value: Value): Boolean = value is Value.Json && !value.list && value.held?.let { it.self && it.path } == true
+
+        /**
+         * What an item of [listed] may hold, as a comprehension or a quantifier binds it ([Value.Held]): what its items may, and where
+         * it may itself be a path's token, which [rowItems] reads as a list of it alone, the token too.
+         */
+        private fun itemHeld(listed: Value): Value.Held? {
+            val held = (listed as? Value.Json)?.held ?: return null
+            return if (mayBePath(listed)) Value.Held(self = true, path = true) or held.items else held.items
+        }
 
         /**
          * [body], which reads items of a list in a query of its own, [from], and in a statement that writes, where tests of kinds
@@ -9059,13 +9076,14 @@ abstract class SqlCypherCompiler(
                     }
                 }
                 val items = if (carries) carried(listed) else json(listed)
-                val list = comparable(items)
+                // One that may be a path's token is a list of the path alone, as Neo4j reads it as the row tells ([rowItems]).
+                val list = comparable(items).let { if (mayBePath(listed)) oneAsItems(it) else it }
                 val own = setOf(expression.accumulator, expression.variable)
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
                 // Neither keeps the identity of a node or a relationship it holds without its token ([Value.Json.entitiesHeld]).
                 val itemsHeld = holdsEntity(listed) && items.held == null
-                val itemHeld = items.held?.items
+                val itemHeld = itemHeld(items)
                 val accumulatorHeld = mayHoldEntity(expression, scope) && !carries
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
                 // The UUID a subquery there unwinds first, made for the row ([seeded]), among them, and the place of each item of a
@@ -9237,7 +9255,7 @@ abstract class SqlCypherCompiler(
                         else bindsUngathered(rowItems(listed, comparable(json(listed)))) { (items) ->
                             // An item holds the tokens the list's items hold ([Value.Held]), and keeps no identity its list kept none of.
                             val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope),
-                                held = (listed as? Value.Json)?.held?.items, entitiesHeld = (listed as? Value.Json)?.entitiesHeld == true || listed !is Value.Json && holdsEntity(listed))
+                                held = itemHeld(listed), entitiesHeld = (listed as? Value.Json)?.entitiesHeld == true || listed !is Value.Json && holdsEntity(listed))
                             quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items), itemNo(name))
                         },
                         truth = true, expression.list, scope,
