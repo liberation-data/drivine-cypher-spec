@@ -777,6 +777,49 @@ cases:
         cypher: "MATCH (n:CyWrite) RETURN n.k"
         rows: ["n3"]
 
+  - name: "DELETE of a path a list or a map holds"
+    description: "DELETE of a path that is an item of a list or a key's value of a map, as collect() or a list written gives it, deletes its relationships and its nodes, as a DELETE of the path's variable does, and as Neo4j deletes them (openCypher's TCK, Delete5 [7]). The SQL stores refused a list of paths as no value they give alike; each holds a path there by its ids now, as a token (liberation-data/drivine-cypher-spec#163). A plain DELETE of a path a node of which has another relationship fails, leaving the graph as it was, and a null path deletes nothing. Each step's answer was recorded on Neo4j 2026.11.0."
+    steps:
+      - cypher: "CREATE (a:CyWrite:User {k: 'a'}), (b:CyWrite:User {k: 'b'}) CREATE (a)-[:R]->(b) CREATE (b)-[:R]->(a)"
+      - note: "Of one row, so the first path deleted leaves b a relationship the second path holds."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[r]->(:User) WITH collect(p) AS ps DELETE ps[0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH p = (:User)-[:NONE]->() WITH collect(p) AS ps, [p] AS qs DELETE ps[0], qs[0]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [count(DISTINCT n), count(r)]"
+        rows: [[2, 2]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
+      - cypher: "CREATE (a:CyWrite:User {k: 'a'}), (b:CyWrite:User {k: 'b'}) CREATE (a)-[:R]->(b) CREATE (b)-[:R]->(a)"
+      - note: "Each row deletes its own path, and the two rows together leave no relationship behind."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[r]->(:User) WITH [p] AS ps DELETE ps[0]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
+      - cypher: "CREATE (a:CyWrite:User {k: 'a'}), (b:CyWrite:User {k: 'b'}) CREATE (a)-[:R]->(b) CREATE (b)-[:R]->(a)"
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[r]->(:User) WITH collect(p) AS ps, collect(r) AS rs DELETE ps[0], rs[1]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
+      - cypher: "CREATE (a:CyWrite:User {k: 'a'}), (b:CyWrite:User {k: 'b'}) CREATE (a)-[:R]->(b) CREATE (b)-[:R]->(a)"
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:User)-[r]->(:User) WITH collect(p) AS ps DETACH DELETE ps[0]"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:CyWrite) RETURN count(n)"
+        rows: [0]
+
   - name: "A write whose returned rows fail as they are read"
     description: "A statement that writes and returns a row that fails as the statement runs keeps nothing it wrote or deleted. On Oracle a compiled write's block returned its rows by a cursor whose query ran only as the host read it, after the block's writes were done, and so kept them (liberation-data/drivine-cypher-spec#292)."
     steps:
@@ -1449,7 +1492,7 @@ cases:
         rows: [{name: "x"}, {name: "x"}, {name: "x"}]
 
   - name: "Relationships and paths with equal properties, compared, kept once and grouped by their identity"
-    description: "Neo4j compares a relationship by its identity, and a path by its nodes and relationships: of two relationships with equal properties between the same nodes, the two are not equal and DISTINCT, a grouping and UNION keep each apart, as do the paths of each. The SQL stores do so too, a value the statement builds holding each relationship by its token; count(DISTINCT p) of a path counted its nodes alone, and gave 1 here (liberation-data/drivine-cypher-spec#931). A path compared or held in a list is refused by the SQL stores as no value they give alike. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
+    description: "Neo4j compares a relationship by its identity, and a path by its nodes and relationships: of two relationships with equal properties between the same nodes, the two are not equal and DISTINCT, a grouping and UNION keep each apart, as do the paths of each. The SQL stores do so too, a value the statement builds holding each relationship by its token; count(DISTINCT p) of a path counted its nodes alone, and gave 1 here (liberation-data/drivine-cypher-spec#931). A path is compared, sought in a list and kept once by its nodes and its relationships in order, as Neo4j compares it: equal to a path through the same nodes by the same relationships, and to no node, relationship or path of other parts; null beside a null path. The SQL stores refused a path compared or held in a list as no value they give alike; each holds it by its ids now, as a token, and still gives none to a caller (liberation-data/drivine-cypher-spec#163). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."
     steps:
       - cypher: "CREATE (a:CyWrite:A {name:'x'})-[:R {w: 1}]->(b:CyWrite:A {name:'x'}), (a)-[:R {w: 1}]->(b)"
       - only: [neo4j, sql]
@@ -1508,19 +1551,74 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH p = ()-[:R]->() RETURN count(DISTINCT head(relationships(p))) AS a, count(DISTINCT head(nodes(p))) AS b"
         rows: [[2, 1]]
-      - note: "A form that kept only the relationship's properties on a SQL store, which holds its token now (#931); and a path compared or held in a list, which the SQL stores refuse as no value they give alike. Recorded on Neo4j 2026.11.0."
+      - note: "A form that kept only the relationship's properties on a SQL store, which holds its token now (#931). Recorded on Neo4j 2026.11.0."
         only: [neo4j, sql]
         cypher: "MATCH ()-[r:R]->(), ()-[s:R]->() WHERE id(r) < id(s) RETURN coalesce(r, r) = coalesce(s, s) AS x"
         rows: [false]
       - only: [neo4j, sql]
         cypher: "MATCH ()-[r:R]->() RETURN DISTINCT coalesce(r, r) AS x"
         rows: [{w: 1}, {w: 1}]
-      - only: [neo4j]
+      - note: "A path compared, or held in a list, which the SQL stores refused as no value they give alike, and hold by its ids now (#163). Recorded on Neo4j 2026.11.0."
+        only: [neo4j, sql]
         cypher: "MATCH p = ()-[r:R]->(), q = ()-[s:R]->() WHERE id(r) < id(s) RETURN p = q AS x"
         rows: [false]
-      - only: [neo4j]
+      - only: [neo4j, sql]
         cypher: "MATCH p = ()-[:R]->() RETURN count(DISTINCT [p]) AS x"
         rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[r:R]->(), q = ()-[s:R]->() WHERE id(r) < id(s) RETURN p <> q AS x"
+        rows: [true]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[r:R]->() WITH p, p AS q RETURN [p = q, p <> q] AS x"
+        rows: [[true, false], [true, false]]
+      - note: "Of the same nodes, the other way round: a path is equal to one of its nodes and its relationships in the same order."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (a)-[:R]->(b) MATCH q = (b)<-[:R]-(a) RETURN p = q AS x"
+        rows: [false, false, false, false]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (a)-[r:R]->(b) MATCH q = (a)-[r]->(b) RETURN p = q AS x"
+        rows: [true, true]
+      - note: "A null path is equal to nothing, itself included: the comparison is null."
+        only: [neo4j, sql]
+        cypher: "OPTIONAL MATCH p = (:None)-->() RETURN [p = p, p <> p] AS x"
+        rows: [[null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[r:R]->() OPTIONAL MATCH q = (:None)-->() RETURN p = q AS x"
+        rows: [null, null]
+      - note: "A path is no node and no relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (a)-[r:R]->() RETURN [p = a, p = r] AS x"
+        rows: [[false, false], [false, false]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[:R]->() RETURN p IN [p] AS x"
+        rows: [true, true]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[r:R]->(), q = ()-[s:R]->() WHERE id(r) < id(s) RETURN [p IN [q], [p] = [q], [p] = [p]] AS x"
+        rows: [[false, false, true]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[:R]->() WITH collect(p) AS ps RETURN [ps[0] = ps[1], ps[0] = ps[0], size(ps)] AS x"
+        rows: [[false, true, 2]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[:R]->() WITH p WHERE p = p RETURN count(*) AS x"
+        rows: [2]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[r:R]->(), q = ()-[s:R]->() WHERE p = q RETURN count(*) AS x"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = ()-[r:R]->(), q = ()-[s:R]->() RETURN CASE p WHEN q THEN 1 ELSE 0 END AS x"
+        rows: [0, 0]
+
+  - name: "A path equal to one walked the other way"
+    description: "Neo4j compares a path by its nodes and its relationships in order, not by the way it walks each relationship: a relationship from a node to itself, walked out and walked in, gives two paths that are equal (openCypher's TCK, Comparison1 [14]). The SQL stores refused a path compared as no value they give alike, and compare it by its ids now (liberation-data/drivine-cypher-spec#163). Each step's answer was recorded on Neo4j 2026.11.0."
+    steps:
+      - cypher: "CREATE (n:CyWrite:A)-[:LOOP]->(n)"
+      - only: [neo4j, sql]
+        cypher: "MATCH p1 = (:A)-->() MATCH p2 = (:A)<--() RETURN [p1 = p2, p1 <> p2] AS x"
+        rows: [[true, false]]
+      - note: "Of the same node, a path of no relationship is not equal to one of a relationship."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (a:A)-->() MATCH q = (a) RETURN p = q AS x"
+        rows: [false]
 
   - name: "Nodes ordered by their identity"
     description: "Neo4j orders a node or a relationship by its id, not its properties, in ORDER BY, min() and max(): here the nodes are made in an order their names reverse. The SQL stores sorted their properties; each now orders a node or a relationship alone, and a list of them alone item by item, by its id, as Neo4j does, in ORDER BY, takes min() and max() of a node or a relationship alone by its id, orders a value that may be a node or a relationship among values of other kinds as Cypher orders their kinds, a map before a node and a node before a relationship, each by its id, and refuses by name min() and max() of a list or a map that holds one (refusals.yaml's \"The least or the greatest of a list or a map that holds a node\") and an order by one (refusals.yaml's \"An order by a list or a map that holds a node\"), which a SQL store would order as maps (liberation-data/drivine-cypher-spec#931). A node's id rises in the order a CREATE makes them on each store. Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes, written afresh for each statement."

@@ -198,19 +198,25 @@ sealed interface Value {
     /**
      * Where a value may hold a node's or a relationship's token (liberation-data/drivine-cypher-spec#931): [self], the value
      * itself may be one; [items], where it is a list, what its items may hold; [entries], where it is a map, what its entries
-     * may hold. A token is a map of one key, [NODE] or [RELATIONSHIP], to the id: no map a user writes or is given spells it, as a
-     * user's key that begins with `$` is held with another `$` before it ([org.drivine.cypher.store.ValueLayout.escape]).
+     * may hold. A token is a map of one key, [NODE] or [RELATIONSHIP], to the id, or [PATH] to a path's ids: no map a user writes
+     * or is given spells it, as a user's key that begins with `$` is held with another `$` before it
+     * ([org.drivine.cypher.store.ValueLayout.escape]). With [path], a token here may be a path's (liberation-data/drivine-cypher-spec#163):
+     * no value that may hold one is given to a caller ([paths]), as a path is no value drivine gives alike on each store yet.
      */
-    data class Held(val self: Boolean = false, val items: Held? = null, val entries: Held? = null) {
+    data class Held(val self: Boolean = false, val items: Held? = null, val entries: Held? = null, val path: Boolean = false) {
         /** What either of this and [other] may hold. */
         infix fun or(other: Held?): Held = if (other == null) this else Held(
             self || other.self,
             items?.let { it or other.items } ?: other.items,
             entries?.let { it or other.entries } ?: other.entries,
+            path || other.path,
         )
 
         /** How deep a token may be in it: 0 the value itself. */
         val depth: Int get() = maxOf(if (self) 0 else -1, (items?.depth ?: -2) + 1, (entries?.depth ?: -2) + 1)
+
+        /** Whether a path's token may be anywhere in it ([path]). */
+        val paths: Boolean get() = path || items?.paths == true || entries?.paths == true
 
         companion object {
             /** The key a node's token holds its id at. */
@@ -218,6 +224,12 @@ sealed interface Value {
 
             /** The key a relationship's token holds its id at. */
             const val RELATIONSHIP = "\$r"
+
+            /** The key a path's token holds its ids at: `{"n": [the nodes' ids], "e": [the relationships']}`, in the path's order. */
+            const val PATH = "\$p"
+
+            /** A path itself. */
+            val PATH_TOKEN = Held(self = true, path = true)
 
             /** A node or a relationship itself. */
             val TOKEN = Held(self = true)
@@ -229,7 +241,8 @@ sealed interface Value {
             fun of(parts: List<Held?>): Held? = parts.filterNotNull().takeIf { it.isNotEmpty() }?.reduce { a, b -> a or b }
 
             /** A value that may hold a token at any depth up to [depth], as one `reduce()` builds: in lists and maps alike. */
-            fun anyDepth(depth: Int = 3): Held = if (depth == 0) TOKEN else anyDepth(depth - 1).let { inner -> Held(self = true, items = inner, entries = inner) }
+            fun anyDepth(depth: Int = 3, path: Boolean = false): Held =
+                if (depth == 0) TOKEN.copy(path = path) else anyDepth(depth - 1, path).let { inner -> Held(self = true, items = inner, entries = inner, path = path) }
         }
     }
 
