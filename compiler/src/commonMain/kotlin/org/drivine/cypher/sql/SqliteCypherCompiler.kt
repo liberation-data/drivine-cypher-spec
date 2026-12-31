@@ -1261,7 +1261,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * (`${'$'}i - ${'$'}i`, `n.inf + n.negative`), it is the map the class writes for it, which the store would keep in its place.
      */
     private fun finite(json: String) = shared(json) { (x) ->
-        "CASE WHEN instr($x, $NAN_JSON) > 0 THEN ${SqliteFunctions.FAIL}(${literal(NAN_WRITTEN)}) ELSE $x END"
+        "CASE WHEN instr($x, $NAN_JSON) > 0 THEN ${SqliteFunctions.FAIL}(${literal(FailCode.DRIVINE_NOT_HELD(NAN_WRITTEN).text)}) ELSE $x END"
     }
 
     override fun withoutLabel(labels: String, label: String) =
@@ -1369,10 +1369,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         /** Why an integer divided or taken % by an integer zero fails, in Neo4j's words: see [byIntegerZero]. */
         const val BY_ZERO = "/ by zero"
 
-        /** What fails the statement where an integer is divided or taken % by an integer zero: see [byIntegerZero]. */
-        val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(BY_ZERO)})"
+        /**
+         * What fails the statement where an integer is divided or taken % by an integer zero, with Neo4j's code for it, as the
+         * compiled SQL's other failures carry theirs ([FailCode], liberation-data/drivine-cypher-spec#1019): see [byIntegerZero].
+         */
+        val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(FailCode.DIVISION_BY_ZERO(BY_ZERO).text)})"
 
-        /** Why a statement that writes NaN it works out fails: see [finite]. */
+        /**
+         * Why a statement that writes NaN it works out fails: see [finite]. Neo4j stores NaN, so the failure is this store's, with
+         * Drivine's own code ([FailCode.DRIVINE_NOT_HELD]).
+         */
         const val NAN_WRITTEN = "A statement that writes works out NaN, which SQLite's JSON holds as no number: it would store another value in its place."
 
         /** NaN, as a statement given it writes it, as SQL: see the class. */

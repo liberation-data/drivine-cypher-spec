@@ -10,6 +10,7 @@ import org.drivine.cypher.host.SqlType
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.number.DoubleText
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.SqliteCypherCompiler
 import org.drivine.cypher.sql.Temporal
 import org.drivine.cypher.sql.TemporalArithmeticFunction
@@ -33,7 +34,9 @@ import org.drivine.cypher.store.ValueLayout
  * no arithmetic of fails by name ([TemporalArithmeticFunction.UNDEFINED]), as does a date or a moment with a date whose year is past
  * 9999 or before -9999 ([Temporals.LONG_YEAR]), which the inline SQL refuses as it writes the moment, and a duration whose length passes
  * a Long, or one scaled whose nanoseconds of the second do ([Temporals.PAST_LONG]), as the inline SQL fails it (#498). The answer is the tag
- * the arithmetic makes, as JSON text.
+ * the arithmetic makes, as JSON text. Each failure starts with Neo4j's code for it, as the compiled SQL's do ([FailCode],
+ * liberation-data/drivine-cypher-spec#1019): the host raises the message as it is, so the code reaches it under any words a
+ * host puts before it.
  */
 internal object HostTemporalArithmetic {
 
@@ -57,7 +60,8 @@ internal object HostTemporalArithmetic {
             operator == "*" && x.kind == Temporal.DURATION && y.double != null -> Temporal.DURATION to times(x, y)
             operator == "*" && x.double != null && y.kind == Temporal.DURATION -> Temporal.DURATION to times(y, x)
             operator == "/" && x.kind == Temporal.DURATION && y.double != null -> Temporal.DURATION to divided(x, y)
-            else -> return result.error("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}")
+            // Neo4j fails a pair of kinds it has no arithmetic of as it fails any operator of the wrong kinds (22G03>22N01).
+            else -> return result.error(FailCode.TYPE_MISMATCH("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}").text)
         }
         result.text(CypherJson.writeValueAsString(ValueLayout.tag(kind, v)))
     }
@@ -126,7 +130,8 @@ internal object HostTemporalArithmetic {
         val total = if (kind == Temporal.DATE) 0L else clock.nanosecond % 1000 + nanos % 1000
         val carry = if (total >= 1000) 1L else if (total < 0) -1L else 0L
         val past = total - 1000 * carry
-        clock = timestamp(LocalDateTime(JavaTime.plusMonths(timestamp(clock).date, months), timestamp(clock).time))
+        // A moment moved past java.time's year fails as Neo4j's arithmetic fails it ([HostTemporal.pastJavaYear]).
+        clock = timestamp(HostTemporal.pastJavaYear { LocalDateTime(JavaTime.plusMonths(timestamp(clock).date, months), timestamp(clock).time) })
         val (seconds, fraction) = if (kind == Temporal.DATE) {
             // A date takes the whole days of the duration's time alone, counted toward zero.
             val toward = when {
@@ -136,13 +141,13 @@ internal object HostTemporalArithmetic {
             }
             (wholeSeconds / 86400 - toward) * 86400 to 0L
         } else wholeSeconds to nanos - nanos % 1000 + carry * 1000
-        clock = LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time)
-        clock = JavaTime.plus(clock, seconds, 0)
-        clock = timestamp(JavaTime.plus(clock, 0, fraction))
+        clock = HostTemporal.pastJavaYear { LocalDateTime(JavaTime.plusDays(clock.date, days), clock.time) }
+        clock = HostTemporal.pastJavaYear { JavaTime.plus(clock, seconds, 0) }
+        clock = timestamp(HostTemporal.pastJavaYear { JavaTime.plus(clock, 0, fraction) })
         // A year SQLite's text can't write fails by name, as the inline SQL's does where it writes the moment (#263): a time
         // of day writes no year, so it takes any.
         val dated = kind != Temporal.LOCAL_TIME && kind != Temporal.TIME
-        if (dated && (clock.year > 9999 || clock.year < -9999)) throw IllegalArgumentException("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}")
+        if (dated && (clock.year > 9999 || clock.year < -9999)) throw IllegalArgumentException(FailCode.DRIVINE_NOT_HELD("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}").text)
         return format(SqliteTimestamps.write(clock), kind, if (kind.zoned) offset(text) else null, past)
     }
 
@@ -235,7 +240,7 @@ internal object HostTemporalArithmetic {
      */
     private fun held(text: String, scaled: List<BigDecimal> = emptyList()): String {
         val past = scaled.any { it > BigDecimal.fromLong(Long.MAX_VALUE) || it < BigDecimal.fromLong(Long.MIN_VALUE) }
-        if (past || Temporals.pastLongLength(text)) throw IllegalArgumentException("${Temporals.PAST_LONG} $text")
+        if (past || Temporals.pastLongLength(text)) throw IllegalArgumentException(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} $text").text)
         return text
     }
 
@@ -275,7 +280,7 @@ internal object HostTemporalArithmetic {
      * as past a Long, or NaN where it is 0, which fails too, as Neo4j 2026.11.0 fails it (#899).
      */
     private fun divided(duration: Side, divisor: Side): String {
-        if (divisor.whole == 0L) throw IllegalArgumentException(SqliteCypherCompiler.BY_ZERO)
+        if (divisor.whole == 0L) throw IllegalArgumentException(FailCode.DIVISION_BY_ZERO(SqliteCypherCompiler.BY_ZERO).text)
         val k = divisor.double!!
         return approximated(neo4jParts(duration).map { it.toDouble() / k })
     }
@@ -292,9 +297,9 @@ internal object HostTemporalArithmetic {
     private fun approximated(scaled: List<Double>): String {
         val (nanosPerSecond, nanosPerDay, nanosPerMonth) = Triple(1_000_000_000.0, 86_400_000_000_000.0, Temporals.MONTH_SECONDS * 1_000_000_000.0)
         fun whole(d: Double, text: () -> String): Long {
-            if (d > TWO_TO_63 || d < -TWO_TO_63) throw IllegalArgumentException("${Temporals.PAST_LONG} ${text()}")
+            if (d > TWO_TO_63 || d < -TWO_TO_63) throw IllegalArgumentException(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} ${text()}").text)
             // NaN fails too, as Neo4j 2026.11.0's safeDoubleToLong fails it, where 2026.10.1 made it 0 (#899).
-            if (d.isNaN()) throw IllegalArgumentException("${Temporals.PAST_LONG} a duration scaled to a part of NaN")
+            if (d.isNaN()) throw IllegalArgumentException(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} a duration scaled to a part of NaN").text)
             return d.toLong()
         }
         val (m, d0, s0, n0) = scaled

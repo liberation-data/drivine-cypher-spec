@@ -19,8 +19,12 @@ import kotlin.test.assertTrue
  */
 class DrivinePatternsTest {
 
-    /** host.yaml's patterns: regexp's first argument, drivine_regex_group's and drivine_regexp_replace's second. */
+    /**
+     * host.yaml's patterns: regexp's first argument, drivine_regex_group's and drivine_regexp_replace's second; but for a step
+     * that fails, whose pattern is one Java refuses, so no grammar takes it.
+     */
     private val host: List<String> = CypherJson.readTree(oracleFile("host.json"))["cases"]!!.flatMap { case -> case["steps"]!!.toList() }
+        .filter { step -> step["error"] == null }
         .mapNotNull { step ->
             when (step["function"]?.textValue()) {
                 "regexp" -> step["args"]!![0]

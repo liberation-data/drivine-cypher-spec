@@ -7,7 +7,7 @@
 # store's error, wherever the store's own words put it, and raises the error Neo4j would have: by the code, not by the words.
 failures:
   format: "<code>[;<neo4j>]|<message>"
-  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names; or `<code>;<neo4j>|<message> <value>` where Neo4j gives the failure another error code than its code's `neo4j` beside the same GQLSTATE chain (`22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large`, `toInteger()` of a text past a long's range, where the chain's other failures are `ArgumentError`), so the error code travels with the failure and a host need not know the site. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419), its cast of the text to a number where the store keeps no such function (ORA-01722, the text in its ORA-03302 detail line) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text. A host finds the code by `pattern` anywhere in the error's text but its context (`excludes`): the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes: that raise carries `22G03>22N01` whichever test held, where Neo4j gives some of them another code: `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`, so a host takes its code as the failure's kind, not as Neo4j's exact code, until each test raises its own (liberation-data/drivine-cypher-spec#1028). On Postgres and Oracle a regular expression the store can't read and a temporal value's text of a field past its range fail with the store's own error, which `native` maps, with Neo4j's error code for each. Not carried yet there, as measured against Neo4j 2026.11.0: a time zone read as it runs by no name a zone has (`timezone: 'abc'`, 22000>22N11, SyntaxError) fails as one by name does, with DRIVINE_NOT_HELD, as telling the two apart needs Java's zones, which the SQL has none of; on Postgres such a name is read into the value before the zone is tested, and its cast fails first (22007, `invalid input syntax for type timestamp`), which maps to nothing. And Oracle fails a pattern of its own syntax, `(?<`, which Neo4j can't read, with DRIVINE_NOT_HELD, as it can't tell it from one Java reads."
+  description: "Every failure the compiler writes is `<code>|<message> <value>`: the code, a bar, the message as before, and the value it names; or `<code>;<neo4j>|<message> <value>` where Neo4j gives the failure another error code than its code's `neo4j` beside the same GQLSTATE chain (`22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large`, `toInteger()` of a text past a long's range, where the chain's other failures are `ArgumentError`), so the error code travels with the failure and a host need not know the site. The code is Neo4j's GQLSTATE for the failure and the GQLSTATE of each cause beneath it, joined by `>`, as Neo4j 2026.11.0 gives them for the same statement over the same row (`22G03>22N01`, `25N13`, `52N37>22N38>22N01`), or DRIVINE_NOT_HELD, Drivine's own, where Neo4j gives the statement's answer and the store can't hold it or the compiler can't work it out on it yet. Each store's carrier hands the text on at the start of its own message, so the code survives it: Postgres's `<graph>_fail` (SQLSTATE 22000, the text as the message), its cast of the text to an integer where the store keeps no such function (22P02, the text in double quotes), and a write's `RAISE` (P0001); Oracle's `<graph>_fail` (ORA-20419), its cast of the text to a number where the store keeps no such function (ORA-01722, the text in its ORA-03302 detail line) and a write's `RAISE_APPLICATION_ERROR` (ORA-20000); SQLite's `drivine_fail` and a write program's `raise` step, which each host raises with the text, and the module's SQLite host functions, which fail with the text (the native library writes `<function>: ` before one thrown inside a function; the wasm build's `hostCall` answers `e` and the text, and a host that reads that answer takes the `e` off before it reads the code, as `pattern` reads a letter before a code as a word's and finds none: liberation-data/drivine-cypher-spec#1029). A host finds the code by `pattern` anywhere in the error's text but its context (`excludes`): the first match whose group 1 is one of `codes`, as a word of five capitals before a bar that is none of them is no code. A failure raised inside a function the store keeps, Postgres's and Oracle's `<graph>_list_text` and `<graph>_temporal_arith`, Postgres's `<graph>_held` and Oracle's `<graph>_era`, has no code yet: those bodies are part of the store layout, and they take the code with its next change. Nor yet has SQLite's `drivine_fail` of a full-text index's figures missing from its table. SQLite's `drivine_temporal`, reading a temporal value's text, carries 22000>22N11 and `SyntaxError`, Neo4j's code and error code for a text the statement read, also where the compiled SQL made the text of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a field is past its range (a day past its month's end, an hour past 23): the function can't tell the two apart, so that code is approximate, and a host takes it as the failure's kind, until a temporal value made of fields fails a field past its range itself, before it reaches the function (liberation-data/drivine-cypher-spec#885). A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes: that raise carries `22G03>22N01` whichever test held, where Neo4j gives some of them another code: `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind `22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`, so a host takes its code as the failure's kind, not as Neo4j's exact code, until each test raises its own (liberation-data/drivine-cypher-spec#1028). On Postgres and Oracle a regular expression the store can't read and a temporal value's text of a field past its range fail with the store's own error, which `native` maps, with Neo4j's error code for each. Not carried yet there, as measured against Neo4j 2026.11.0: a time zone read as it runs by no name a zone has (`timezone: 'abc'`, 22000>22N11, SyntaxError) fails as one by name does, with DRIVINE_NOT_HELD, as telling the two apart needs Java's zones, which the SQL has none of; on Postgres such a name is read into the value before the zone is tested, and its cast fails first (22007, `invalid input syntax for type timestamp`), which maps to nothing. And Oracle fails a pattern of its own syntax, `(?<`, which Neo4j can't read, with DRIVINE_NOT_HELD, as it can't tell it from one Java reads."
   pattern: '(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5})*)(?:;(Neo\.[A-Za-z]+\.[A-Za-z]+\.[A-Za-z]+))?\|'
   excludes: "A host finds the code by `pattern` anywhere in the store's error text but its context, which it never reads a code in: Postgres's `Where:`, `Detail:` and `Hint:` parts, as its JDBC driver writes them, and libpq's `CONTEXT:`, `DETAIL:` and `HINT:`, with the parts the drivers write beside them (`Position:`, `Location:`, `QUERY:`, `STATEMENT:`, `LINE <n>:`); Oracle's call stack, `ORA-06512:`, and every line after it; SQLite's error has none. Postgres's `Where:` of a write quotes the SQL of the write's procedure, which holds the text of each of the statement's other failures, and a `Detail:` the value a constraint was broken with, so a code there is none the statement raised. Each part runs to the text's end, so a host reads the text up to the first match of `context` (`FailCode.beforeContext`), or, where its driver hands the parts apart, the error's message alone (Postgres's `ServerErrorMessage.getMessage()`, node-postgres's `error.message`, psycopg's `diag.message_primary`). Oracle's lines before its call stack are read: ORA-01722's ORA-03302 detail line is where the cast of a failure's text to a number carries it, where the store keeps no `<graph>_fail`."
   context: '\s+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:'
@@ -84,7 +84,7 @@ failures:
       gqlStatus: "22000"
       causes: ["22N11"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code `TypeError` but for two: a regular expression it can't read, `'a' =~ '['`, `SemanticError`, and a temporal value's text that names no day, `date('2021-02-30')`, or a time zone by no name a zone has, `SyntaxError`. The compiler writes neither: on Postgres and Oracle the store's own error fails the first two, which `native` maps with Neo4j's error code, and a zone read as it runs fails with DRIVINE_NOT_HELD. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
+      meaning: "Neo4j's invalid value, of any kind: a value it is given that it can't work with. Neo4j gives it the error code `TypeError` but for two: a regular expression it can't read, `'a' =~ '['`, `SemanticError`, and a temporal value's text that names no day, `date('2021-02-30')`, or a time zone by no name a zone has, `SyntaxError`. On Postgres and Oracle the compiler writes neither: the store's own error fails the first two, which `native` maps with Neo4j's error code, and a zone read as it runs fails with DRIVINE_NOT_HELD. On SQLite the module's host functions fail all three with this code and Neo4j's error code for each after it: `regexp` a pattern Java refuses, `drivine_temporal` a temporal value's text that names no day (`date('2021-02-30')`) or a zone by no name a zone has. The compiler writes it for a temporal value Neo4j can't make or measure from what it is given, and a field of a date or a time that its kind has none of: `duration.inDays(localtime(), localtime())`, `date().hour`, `localtime().year`."
     - code: "22G05>22N15"
       name: "TEMPORAL_FIELD_NAME"
       gqlStatus: "22G05"
@@ -362,10 +362,10 @@ cases:
       - note: "Two integers whose sum is past a long's range fail, as Neo4j fails them (22003, numeric value out of range), where the sum was a number SQLite read as a float (liberation-data/drivine-cypher-spec#822). At either end it is an integer."
         function: "drivine_add"
         args: ['9223372036854775807', '1']
-        error: "Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): 9223372036854775808"
+        error: "22003>22N28|Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): 9223372036854775808"
       - function: "drivine_add"
         args: ['-9223372036854775808', '-1']
-        error: "Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): -9223372036854775809"
+        error: "22003>22N28|Integer arithmetic fails past a long's range, from -9223372036854775808 to 9223372036854775807, as in Neo4j (22003, numeric value out of range): -9223372036854775809"
       - function: "drivine_add"
         args: ['9223372036854775806', '1']
         result: '9223372036854775807'
@@ -652,7 +652,7 @@ cases:
         result: '[{a: {b: 1}}]'
       - function: "drivine_list_text"
         args: ['[{"a":{"b":{"c":1}}}]']
-        error: "toString() of a list or a map that holds a list or a map nested deeper is not compiled to SQL yet: it holds a map 3 deep"
+        error: "DRIVINE_NOT_HELD|toString() of a list or a map that holds a list or a map nested deeper is not compiled to SQL yet: it holds a map 3 deep"
       - note: "Three lists deep is written; a fourth fails by name, as the compiler's SQL writes three."
         function: "drivine_list_text"
         args: ['[[[1]]]']
@@ -754,16 +754,16 @@ cases:
       - function: "drivine_to_integer"
         args: ["-92233720368547758080e-1"]
         result: "-9223372036854775808"
-      - note: "Past a long's ends, by a fraction too, it fails, with the text trimmed."
+      - note: "Past a long's ends, by a fraction too, it fails, with the text trimmed, and Neo4j's error code for it after the chain, `TypeError`, where the chain's other failures are `ArgumentError`s."
         function: "drivine_to_integer"
         args: [" 9223372036854775808 "]
-        error: "integer, 9223372036854775808, is too large"
+        error: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 9223372036854775808, is too large"
       - function: "drivine_to_integer"
         args: ["9223372036854775807.00000000000000000001"]
-        error: "integer, 9223372036854775807.00000000000000000001, is too large"
+        error: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 9223372036854775807.00000000000000000001, is too large"
       - function: "drivine_to_integer"
         args: ["-1e400"]
-        error: "integer, -1e400, is too large"
+        error: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, -1e400, is too large"
       - note: "A scale past a 32-bit integer's range, by an exponent, which BigDecimal reads no number with: the double, cut as Java casts it."
         function: "drivine_to_integer"
         args: ["1e999999999999"]
@@ -855,20 +855,20 @@ cases:
       - note: "A value that is no number, and a percentile null or out of 0 to 1 beside a value, fail, as in Neo4j."
         function: "drivine_percentile"
         args: ['[1,"a",3]', '0.5', 'percentileDisc']
-        error: "percentileDisc() takes integers and floats alone, as in Neo4j: \"a\""
+        error: "22N38>22N01|percentileDisc() takes integers and floats alone, as in Neo4j: \"a\""
       - function: "drivine_percentile"
         args: ['[1,2]', null, 'percentileCont']
-        error: "percentileCont() takes a percentile from 0.0 to 1.0, not null, as in Neo4j"
+        error: "22003>22N03|percentileCont() takes a percentile from 0.0 to 1.0, not null, as in Neo4j"
       - function: "drivine_percentile"
         args: ['[1,2]', '1.5', 'percentileCont']
-        error: "percentileCont() takes a percentile from 0.0 to 1.0, as in Neo4j: 1.5"
+        error: "22003>22N03|percentileCont() takes a percentile from 0.0 to 1.0, as in Neo4j: 1.5"
       - note: "A percentile of NaN beside a value fails, as Neo4j 2026.11.0 fails it as a row is read (\"Invalid input 'NaN' is not a valid argument, must be a number in the range 0.0 to 1.0\"), where 2026.10.1 cast its places to int, NaN to 0, and picked the first value (liberation-data/drivine-cypher-spec#899); with no value it is null, as any percentile is."
         function: "drivine_percentile"
         args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileDisc']
-        error: "percentileDisc() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
+        error: "22003>22N03|percentileDisc() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
       - function: "drivine_percentile"
         args: ['[3,1,2]', '{"$numberDouble":"NaN"}', 'percentileCont']
-        error: "percentileCont() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
+        error: "22003>22N03|percentileCont() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j"
       - function: "drivine_percentile"
         args: ['[]', '{"$numberDouble":"NaN"}', 'percentileDisc']
         result: null
@@ -981,6 +981,10 @@ cases:
       - function: "regexp"
         args: ['abc', 'b']
         result: 0
+      - note: "A pattern Java refuses fails the statement, as Neo4j fails `=~` of it as a row is read (22000>22N11, \"Invalid Regex: …\", with the error code `SemanticError`, which the text carries after the chain), with the words of the library's regular expressions after Neo4j's own."
+        function: "regexp"
+        args: ['[', 'a']
+        error: "22000>22N11;Neo.ClientError.Statement.SemanticError|Invalid Regex: "
       - function: "regexp"
         args: [null, 'a']
         result: null
@@ -1668,6 +1672,13 @@ cases:
         function: "drivine_temporal"
         args: ["add_time", "2024-03-15T00:00:00.000000", 0, 1, -1500000000]
         result: "2024-03-14T23:59:59.500000"
+      - note: "A timestamp moved past java.time's year, ±999999999, fails as Neo4j fails temporal arithmetic past its own year (22003>22N28), in the module's words for a year past Neo4j's, then java.time's."
+        function: "drivine_temporal"
+        args: ["add_months", "2024-01-31T00:00:00.000000", 99999999999]
+        error: "22003>22N28|A year is from -999999999 to 999999999, as in Neo4j: Invalid value for Year (valid values -999999999 - 999999999): 8333335357"
+      - function: "drivine_temporal"
+        args: ["add_time", "2024-03-15T00:00:00.000000", 999999999999, 0, 0]
+        error: "22003>22N28|A year is from -999999999 to 999999999, as in Neo4j: Invalid value for EpochDay (valid values -365243219162 - 365241780471): 1000000019796"
       - note: "SECOND is no field: the compiler reads NANOSECOND_OF_MINUTE, a whole number, where a float of seconds lost digits."
         function: "drivine_temporal"
         args: ["extract", "2024-03-15T10:30:22.142000", "SECOND"]
@@ -1686,7 +1697,7 @@ cases:
       - note: "A duration whose length passes a 64-bit integer's seconds fails by name, as Neo4j fails it as it makes the duration (#498)."
         function: "drivine_temporal"
         args: ["duration", "seconds", 9223372036854775807, "nanoseconds", 1000000000]
-        error: "A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration"
+        error: "22015>22N28|A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration"
       - function: "drivine_temporal"
         args: ["duration", "days", null]
         result: null
@@ -1867,22 +1878,26 @@ cases:
         result: null
       - function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}']
-        error: "Cypher has no temporal arithmetic of the operator, kinds or values"
+        error: "22G03>22N01|Cypher has no temporal arithmetic of the operator, kinds or values"
       - function: "drivine_temporal_arithmetic"
         args: ['/', '2', '{"$t":"duration","v":"P1D"}']
-        error: "Cypher has no temporal arithmetic of the operator, kinds or values"
+        error: "22G03>22N01|Cypher has no temporal arithmetic of the operator, kinds or values"
       - note: "A date moved past the years SQLite's text writes fails by name, as the inline SQL does (#263)."
         function: "drivine_temporal_arithmetic"
         args: ['+', '{"$t":"date","v":"9999-12-31","s":"10000099991231"}', '{"$t":"duration","v":"P1D"}']
-        error: "A year the store doesn't hold, past 9999 or before its first"
+        error: "DRIVINE_NOT_HELD|A year the store doesn't hold, past 9999 or before its first"
+      - note: "A date moved past java.time's year, ±999999999, fails as Neo4j fails temporal arithmetic past its own year (22003>22N28)."
+        function: "drivine_temporal_arithmetic"
+        args: ['+', '{"$t":"date","v":"2024-01-01","s":"10000020240101"}', '{"$t":"duration","v":"P999999999999D"}']
+        error: "22003>22N28|A year is from -999999999 to 999999999, as in Neo4j: Invalid value for EpochDay (valid values -365243219162 - 365241780471): 1000000019722"
       - note: "A duration divided by an integer zero fails, as Postgres, Oracle and Neo4j do, in Neo4j's words for a number (#262)."
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0']
-        error: "/ by zero"
+        error: "22012>22N28|/ by zero"
       - note: "By a float zero, or scaled by NaN or an infinity, in doubles as Java divides them: months of 0 are NaN, which makes each part after them NaN, and fails as Neo4j 2026.11.0 fails it, where 2026.10.1 made each 0 as a long, PT0S (liberation-data/drivine-cypher-spec#899); months that aren't are an infinity, past a Long (#254)."
         function: "drivine_temporal_arithmetic"
         args: ['/', '{"$t":"duration","v":"P1D"}', '0.0']
-        error: "passes a 64-bit integer is no duration, as Neo4j holds one (#498): a duration scaled to a part of NaN"
+        error: "22015>22N28|A duration whose length in seconds, a month as 2629746 of them and a day as 86400, passes a 64-bit integer is no duration, as Neo4j holds one (#498): a duration scaled to a part of NaN"
       - function: "drivine_temporal_arithmetic"
         args: ['*', '{"$t":"duration","v":"P1D"}', '{"$numberDouble":"NaN"}']
         error: "a duration scaled to a part of NaN"
@@ -2371,7 +2386,7 @@ cases:
         result: 14
 
   - name: "The fail channel's code"
-    description: "A compiled statement that fails as it runs carries Neo4j's code at the start of its message, `<code>|<message>` (see `failures`), through each store's carrier: a host finds it by `failures.pattern` anywhere in the store's error but its context (`failures.excludes`), and raises the error `failures.codes` says, with the message after the bar. Each `failure` step is the text of a store's error, as the store's driver gives it, with `store` the store and `carrier` what raised it, and `code` the code a host reads out of it, or null where it carries none: then the error is the store's own, raised as before (`failures.native` maps those that are Neo4j's). On Oracle and SQLite the carriers that hand the text on as it is, `<graph>_fail`'s ORA-20419, a write's ORA-20000 and `drivine_fail`, carry the code already, and so does Oracle's cast of the text to a number where the store keeps no `<graph>_fail`, ORA-01722, in its ORA-03302 detail line; the rest are the other half of the change's first phase, pending: Oracle's era (ORA-20421) and temporal arithmetic (ORA-20418) functions, SQLite's own `drivine_fail` calls (NaN written, `/ by zero`, a full-text index's figures missing from its table), each host's run of a write program's `raise` step, and the module's host functions."
+    description: "A compiled statement that fails as it runs carries Neo4j's code at the start of its message, `<code>|<message>` (see `failures`), through each store's carrier: a host finds it by `failures.pattern` anywhere in the store's error but its context (`failures.excludes`), and raises the error `failures.codes` says, with the message after the bar. Each `failure` step is the text of a store's error, as the store's driver gives it, with `store` the store and `carrier` what raised it, and `code` the code a host reads out of it, or null where it carries none: then the error is the store's own, raised as before (`failures.native` maps those that are Neo4j's). On Oracle every carrier hands the text on: `<graph>_fail`'s ORA-20419, a write's ORA-20000, and the cast of the text to a number where the store keeps no `<graph>_fail`, whose ORA-01722 gives the text in its ORA-03302 detail (Oracle 23ai, through JDBC, python-oracledb and node-oracledb alike; the detail keeps the text's first 1,024 characters, the code among them). On SQLite `drivine_fail`, which each host raises with its argument, a write program's `raise` step, which each host raises with its message as it is, and the module's host functions, which fail with the text, the native library writing `<function>: ` before a failure thrown inside one, and the wasm build's `hostCall` answering `e` and the text, which Drivine for TypeScript raises without the `e`. Pending, as they carry no code yet: the failures raised inside a function the store keeps, which the store layout's next change moves (Postgres's `<graph>_held` and temporal arithmetic function, P0001; Oracle's `<graph>_era`, ORA-20421, and temporal arithmetic function, ORA-20418; and `<graph>_list_text` on both); and SQLite's `drivine_fail` of a full-text index's figures missing from its table. Approximate: SQLite's `drivine_temporal` reading a temporal value's text carries Neo4j's code for a text the statement read, 22000>22N11 with `SyntaxError`, also for one the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a field is past its range, as the function can't tell the two apart, until a temporal value made of fields fails such a field itself (liberation-data/drivine-cypher-spec#885). A host function's failure of a call the compiled SQL never makes, an operation or a mode of no such name, carries none: it is no statement's."
     pairs:
       queries.yaml: ["keys()", "SKIP and LIMIT of a deterministic expression"]
       writes.yaml: ["MERGE of a null or NaN property", "DELETE and DETACH DELETE"]
@@ -2528,7 +2543,26 @@ cases:
           carrier: "raise"
           text: "ORA-20000: 22G03>22N39|A property is a number, a text, a truth value, a temporal value or a list of them, not a list that holds null, as in Neo4j.\nORA-06512: at line 21"
         code: "22G03>22N39"
-      - note: "Oracle's cast of the text to a number, where the store keeps no `<graph>_fail`: ORA-01722 names the first character it couldn't read, and its ORA-03302 detail line gives the text, before the call stack (`failures.excludes`)."
+      - note: "Oracle's cast of the text to a number, where the store keeps no `<graph>_fail`: ORA-01722 names the first character it couldn't read, and its ORA-03302 detail gives the whole text, as JDBC gives it."
+        failure:
+          store: "oracle"
+          carrier: "cast"
+          text: "ORA-01722: unable to convert string value containing '>' to a number: \nORA-03302: (ORA-01722 details) invalid string value: 22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large\n\nhttps://docs.oracle.com/error-help/db/ora-01722/"
+        code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.TypeError"
+      - note: "Inside a write's PL/SQL block too, as python-oracledb gives it."
+        failure:
+          store: "oracle"
+          carrier: "cast"
+          text: "ORA-01722: unable to convert string value containing 'N' to a number: \nORA-03302: (ORA-01722 details) invalid string value: 22N38>22N03|substring() takes a start from 0 to 2147483647, as in Neo4j. -1\nORA-06512: at line 42\nHelp: https://docs.oracle.com/error-help/db/ora-01722/"
+        code: "22N38>22N03"
+      - note: "Drivine's own code survives the cast too."
+        failure:
+          store: "oracle"
+          carrier: "cast"
+          text: "ORA-01722: unable to convert string value containing 'D' to a number: \nORA-03302: (ORA-01722 details) invalid string value: DRIVINE_NOT_HELD|A year the store doesn't hold, past 9999 or before its first, isn't worked out yet (drivine-cypher-spec#263, #264): 10001\n\nhttps://docs.oracle.com/error-help/db/ora-01722/"
+        code: "DRIVINE_NOT_HELD"
+      - note: "Its ORA-03302 detail line is read, before the call stack (`failures.excludes`)."
         failure:
           store: "oracle"
           carrier: "cast"
@@ -2545,6 +2579,12 @@ cases:
           store: "oracle"
           carrier: "cast"
           text: "ORA-01722: unable to convert string value containing '2' to a number"
+        code: null
+      - note: "The store's own error carries no code: integer division by zero is Oracle's ORA-01476, which `failures.native` maps."
+        failure:
+          store: "oracle"
+          carrier: "store"
+          text: "ORA-01476: divisor is equal to zero\n\nhttps://docs.oracle.com/error-help/db/ora-01476/"
         code: null
       - note: "Oracle's call stack, ORA-06512 and every line after it, is context: a code there is none the statement raised. The store's own error of a date's text of a day past its month's end, in a write's block (measured, Oracle 23ai, `SET p.t = date({year: 2021, month: 4, day: (30 + p.n)})`), a failure's text added to its first ORA-06512 line, to pin that no code is read there."
         failure:
@@ -2580,3 +2620,54 @@ cases:
           carrier: "drivine_fail"
           text: "22N38>22N03|substring() takes a length from 0 to 2147483647, as in Neo4j. -1"
         code: "22N38>22N03"
+      - note: "An integer divided by an integer zero, which SQLite's compiled SQL fails by name, as SQLite's JDBC driver gives it."
+        failure:
+          store: "sqlite"
+          carrier: "drivine_fail"
+          text: "[SQLITE_ERROR] SQL error or missing database (22012>22N28|/ by zero)"
+        code: "22012>22N28"
+      - note: "NaN a statement works out and writes, which Neo4j stores and SQLite's JSON can't: Drivine's own code."
+        failure:
+          store: "sqlite"
+          carrier: "drivine_fail"
+          text: "DRIVINE_NOT_HELD|A statement that writes works out NaN, which SQLite's JSON holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
+      - note: "A write program's `raise` step, which each host's run of the program raises with its message as it is, here as SQLite's JDBC driver gives a run that throws a `SQLException` of it, as drivine4j's does."
+        failure:
+          store: "sqlite"
+          carrier: "raise"
+          text: "[SQLITE_ERROR] SQL error or missing database (java.sql.SQLException: 22G03>22N31|Cannot merge the following node because of null property value for 'k'.)"
+        code: "22G03>22N31"
+      - note: "A module host function's failure it writes itself, as the native library passes it on, and the wasm build's `hostCall` with its `e` taken off."
+        failure:
+          store: "sqlite"
+          carrier: "drivine_to_integer"
+          text: "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large"
+        code: "22003>22N03"
+        neo4j: "Neo.ClientError.Statement.TypeError"
+      - note: "And `regexp`'s of a pattern Java refuses, with Neo4j's error code for it after the chain."
+        failure:
+          store: "sqlite"
+          carrier: "regexp"
+          text: "22000>22N11;Neo.ClientError.Statement.SemanticError|Invalid Regex: Unclosed character class"
+        code: "22000>22N11"
+        neo4j: "Neo.ClientError.Statement.SemanticError"
+      - note: "One thrown inside a module host function: the native library writes the function's name before it."
+        failure:
+          store: "sqlite"
+          carrier: "drivine_temporal_arithmetic"
+          text: "drivine_temporal_arithmetic: 22012>22N28|/ by zero"
+        code: "22012>22N28"
+      - note: "Read with the wasm build's `e` still before it, the code is hidden, a letter before it being a word's: a host takes the `e` off first."
+        failure:
+          store: "sqlite"
+          carrier: "hostCall"
+          text: "e22012>22N28|/ by zero"
+        code: null
+      - note: "`drivine_temporal` reading a temporal value's text fails with Neo4j's code for a text the statement read, and its error code for a text that names no day or a time zone by no name a zone has, `SyntaxError`, after the chain; approximate where the compiled SQL made the text of a map's fields (Neo4j's 22007>22N11, `ArgumentError`), as it can't tell the two apart, until #885."
+        failure:
+          store: "sqlite"
+          carrier: "drivine_temporal"
+          text: "drivine_temporal: 22000>22N11;Neo.ClientError.Statement.SyntaxError|'2021-02-30' is no temporal value: Text '2021-02-30' could not be parsed: Invalid date 'FEBRUARY 30'"
+        code: "22000>22N11"
+        neo4j: "Neo.ClientError.Statement.SyntaxError"

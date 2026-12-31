@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.Carried
 import org.drivine.cypher.sql.FailCode
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -7,23 +8,26 @@ import kotlin.test.assertTrue
 
 /**
  * Each statement Neo4j 2026.11.0 failed as it ran, run on SQLite, fails with the code Neo4j gave it (liberation-data/drivine-cypher-spec#1019):
- * the store's error, as SQLite's driver gives it, carries the code [FailCode.of] reads, where a site was given one by what Neo4j gave.
+ * the store's error, as SQLite's driver gives it, carries the code [FailCode.carried] reads, where a site was given one by what Neo4j
+ * gave, and Neo4j's error code for it: the code's own, or the site's where Neo4j gives it another ([neo4jOwn]).
  */
 class FailCodeSqliteTest {
 
     @Test
     fun `each statement Neo4j fails as it runs fails on SQLite with Neo4j's code`() {
         val wrong = mutableListOf<String>()
-        fun expect(statement: String, code: FailCode?) = SqliteStore().use { store ->
+        fun expect(statement: String, code: FailCode) = SqliteStore().use { store ->
             store.run(seed)
             val outcome = store.run(statement)
-            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
-            if (read != code || !outcome.startsWith("fails: ")) wrong += "$statement: ${code?.code} wanted, ${read?.code} read, of $outcome"
+            val read = if (outcome.startsWith("fails: ")) FailCode.carried(outcome) else null
+            // Neo4j's error code too: the site's own where Neo4j gives it another than its chain's, carried after the chain.
+            val neo4j = neo4jOwn.entries.firstOrNull { it.key in statement }?.value ?: code.neo4j
+            if (read != Carried(code, neo4j)) wrong += "$statement: ${code.code} and $neo4j wanted, ${read?.code?.code} and ${read?.neo4j} read, of $outcome"
         }
-        for ((statement, code) in reads) expect(written(statement), code)
-        for ((statement, code) in writes) expect(statement, code)
+        for ((statement, code) in reads + hosted + aggregates) expect(written(statement), code)
+        for ((statement, code) in writes + hostedWrites) expect(statement, code)
         for ((statement, _) in gathered) expect(written(statement), FailCode.TYPE_MISMATCH)
-        for ((statement, _) in pending) expect(written(statement), null)
+        for ((statement, _) in approximate) expect(written(statement), FailCode.INVALID_VALUE)
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
 
@@ -53,13 +57,14 @@ class FailCodeSqliteTest {
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
-            for ((statement, _) in reads + gathered + pending) assertEquals("[]", store.run(written(statement, 999)), statement)
+            for ((statement, _) in reads + hosted + gathered + approximate) assertEquals("[]", store.run(written(statement, 999)), statement)
+            for ((statement, _) in aggregates) assertEquals("[null]", store.run(written(statement, 999)), statement)
         }
     }
 
     companion object {
         internal val seed = "CREATE (:P {id: 1, name: 'a', n: 1, f: 1.5, flag: true, xs: [1, 2], big: '99999999999999999999', " +
-            "d: date('2020-01-31'), dur: duration('P1D')})-[:R {w: 1}]->(:P {id: 2, name: 'b'})"
+            "d: date('2020-01-31'), dur: duration('P1D'), bad: '2021-02-30', pat: '['})-[:R {w: 1}]->(:P {id: 2, name: 'b'})"
 
         /**
          * Each statement, read over the seed's node 1 in a statement that writes (where one that only reads gives null, #453), and
@@ -135,6 +140,36 @@ class FailCodeSqliteTest {
             "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
         )
 
+        /** Each statement SQLite fails in `drivine_fail` by name, or in one of the module's host functions, and the code Neo4j failed it with. */
+        internal val hosted = listOf(
+            "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
+            "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
+            "RETURN duration({seconds: 9223372036854775807}) + duration({days: p.n})" to FailCode.DURATION_OVERFLOW,
+            "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.n % 0" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.n / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.dur / (p.n - 1)" to FailCode.DIVISION_BY_ZERO,
+            "RETURN p.name =~ p.pat" to FailCode.INVALID_VALUE,
+            "RETURN date('9999-12-31') + duration({days: p.n})" to FailCode.DRIVINE_NOT_HELD,
+            "RETURN p.d + duration({years: 9000 * p.n})" to FailCode.DRIVINE_NOT_HELD,
+            // Past java.time's year, ±999999999, which Neo4j's arithmetic fails too.
+            "RETURN p.d + duration({days: 999999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN datetime('2020-01-01T00:00:00Z') + duration({days: 999999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            "RETURN p.d + duration({years: 999999999 * p.n})" to FailCode.ARITHMETIC_OVERFLOW,
+            // A date of the store's moved by a duration of the store's, in drivine_temporal_arithmetic.
+            "RETURN p.d + p.dur * 999999999999" to FailCode.ARITHMETIC_OVERFLOW,
+            // drivine_temporal's reading of a temporal value's text the statement read.
+            "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
+            "RETURN localdatetime(p.bad + 'T10:00')" to FailCode.INVALID_VALUE,
+            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.INVALID_VALUE,
+        )
+
+        /** Each statement of an aggregate, failed in a host function as [hosted] are: over no rows it gives one row, of null, as in Neo4j. */
+        internal val aggregates = listOf(
+            "UNWIND [p.n, p.name] AS x RETURN percentileDisc(x, 0.5)" to FailCode.ARGUMENT_TYPE,
+        )
+
         /**
          * Each statement whose test of a kind only the row tells is gathered and raised once, before the statement writes
          * (KIND_ONLY_THE_ROW_TELLS), and the code Neo4j failed it with: the gathered raise carries 22G03>22N01, the code of the
@@ -154,15 +189,13 @@ class FailCodeSqliteTest {
         )
 
         /**
-         * Each statement SQLite fails in one of the module's host functions, and the code Neo4j failed it with: the functions raise
-         * their message alone yet, the other half of the change's first phase (host.yaml's "The fail channel's code").
+         * Each statement SQLite fails in `drivine_temporal`, reading a text the compiled SQL made of a map's fields, and the code Neo4j
+         * failed it with: the function can't tell such a text from one the statement read, so it carries the code of a text read,
+         * 22000>22N11, approximate (host.yaml's "The fail channel's code") until a value made of fields fails such a field itself (#885).
          */
-        internal val pending = listOf(
-            "RETURN toInteger(p.big)" to FailCode.NUMBER_RANGE,
-            "RETURN p.n + 9223372036854775807" to FailCode.ARITHMETIC_OVERFLOW,
+        internal val approximate = listOf(
             "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-            "RETURN p.dur * (p.f / 0.0 * 0.0)" to FailCode.DURATION_OVERFLOW,
-            "RETURN p.n / 0" to FailCode.DIVISION_BY_ZERO,
+            "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
         )
 
         /** Each statement that writes, and the code Neo4j failed it with. */
@@ -177,6 +210,31 @@ class FailCodeSqliteTest {
             "MATCH (n:P {id: 2}) DETACH DELETE n RETURN n.name" to FailCode.DELETED_ENTITY,
             "MATCH (n:P {id: 2}) WHERE 1 = 1 DETACH DELETE n RETURN toString(n)" to FailCode.DELETED_ENTITY,
             "MATCH (:P {id: 1})-[r:R]->() DELETE r RETURN r.w" to FailCode.DELETED_ENTITY,
+        )
+
+        /** Each statement that writes and that SQLite fails in `drivine_fail` by name, and the code Neo4j failed it with. */
+        internal val hostedWrites = listOf(
+            "MATCH (n:P {id: 1}) SET n.x = n.n / 0" to FailCode.DIVISION_BY_ZERO,
+            // Neo4j stores NaN: SQLite's JSON can't, so the failure is this store's.
+            "MATCH (n:P {id: 1}) CREATE (:Q {v: n.f / 0.0 * 0.0})" to FailCode.DRIVINE_NOT_HELD,
+            "MATCH (n:P {id: 1}) SET n.x = 0.0 / 0.0" to FailCode.DRIVINE_NOT_HELD,
+        )
+
+        /**
+         * The statements whose failure Neo4j 2026.11.0 reports with another error code than its code's, beside the same chain, and
+         * that code, as the host function carries it after the chain: `toInteger()` of a text past a long's range a `TypeError`, a
+         * pattern Java can't read a `SemanticError`, and a temporal value's text that names no day or a time zone by no name a zone
+         * has a `SyntaxError`, which `drivine_temporal` carries for a text the compiled SQL made of a map's fields too ([approximate]),
+         * where Neo4j gives `ArgumentError`.
+         */
+        private val neo4jOwn = mapOf(
+            "toInteger(p.big)" to FailCode.TO_INTEGER_RANGE,
+            "=~ p.pat" to FailCode.REGEX_INVALID,
+            "date(p.bad)" to FailCode.TEMPORAL_TEXT_INVALID,
+            "localdatetime(p.bad + 'T10:00')" to FailCode.TEMPORAL_TEXT_INVALID,
+            "timezone: p.name" to FailCode.TEMPORAL_TEXT_INVALID,
+            "localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
+            "date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
         )
 
         /** [statement] over the seed's node [id], in a statement that writes. */
