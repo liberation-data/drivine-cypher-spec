@@ -569,6 +569,9 @@ class Temporals(
      * - A millisecond, a microsecond or a nanosecond given makes the whole fraction of the second.
      * - A time of day or a moment that gives the time keeps its offset, else UTC's; with a [timezone] it is moved there, the same
      *   moment, where it has an offset, and given that offset where it has none.
+     * - A time that a moment in a time zone by name gives keeps its zone, on SQLite (#255): its wall clock, the fields laid over, is
+     *   resolved in the zone on the date it ends up on, as [inZoneOf] resolves one, the offset of the moment the fields are laid on
+     *   (a `datetime`'s own) kept where the zone has it then, and only then moved to the [timezone], its nanoseconds kept.
      *
      * Without [date], the fields give the date as a map's fields do; without [time], the time. Fails as the statement runs where a value
      * given is null, or of a kind that hasn't what it is to give, or the [timezone] is null or no offset, as Neo4j fails.
@@ -609,7 +612,7 @@ class Temporals(
                 // forward by the gap where it skips it), of a date given by its fields too; then the fields laid over it keep that moment's
                 // offset where they can.
                 // Whether what gives the time may be in a zone by name: not a moment the compiler wrote at an offset ([mayBeZoned]). Its
-                // moment resolved in the zone holds no digits past the microsecond where the base's text holds none ([written]).
+                // moment resolved in the zone holds no digits past the microsecond where the value made holds none ([written], as [mark] tells).
                 val zonedTime = ownZone != null && mayBeZoned(time!!.text)
                 fun inOwnZone(offsetMade: String, of: (String) -> String): String = shared(listOf(ownZone!!)) { (z) ->
                     fun zoned(d: String?, c: String?, laid: Map<String, String>, hint: String?) =
@@ -639,7 +642,7 @@ class Temporals(
                         .let { made -> if (!zonedTime) made else inOwnZone(made) { sql.zonedIn(it, region)!! } }
                     region != null -> throw unsupportedZone(timezone)
                     else -> moved(overFields(day, clock, fields, if (open) "COALESCE($own, $timezone)" else own, kind, pastOf), kind, timezone)
-                        .let { made -> if (!zonedTime) made else inOwnZone(made) { moved(if (past == null) written(it) else it, kind, timezone) } }
+                        .let { made -> if (!zonedTime) made else inOwnZone(made) { moved(mark(it), kind, timezone) } }
                 }
                 // A value given that is null, or of a kind that hasn't what it is to give, or a time zone an expression gives that
                 // is null or none, fails as on Neo4j: its date is the day 0, which every store fails on, written of the condition

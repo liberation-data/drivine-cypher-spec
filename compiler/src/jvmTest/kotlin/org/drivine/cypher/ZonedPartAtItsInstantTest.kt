@@ -155,6 +155,15 @@ class ZonedPartAtItsInstantTest {
                     "toString(datetime({date: date('1984-03-28'), time: t, timezone: 'Pacific/Honolulu'})), toString(datetime({date: date('1984-03-28'), time: t})), " +
                     "toString(duration.inSeconds(datetime('2017-10-29T00:00:00.000000001[Europe/Stockholm]'), localdatetime('2017-10-29T04:00:00.000000002')))]"
                     to "[[\"1984-03-28T15:00:00.123456789+05:00\",\"1984-03-28T00:00:00.123456789-10:00[Pacific/Honolulu]\",\"1984-03-28T12:00:00.123456789+02:00[Europe/Stockholm]\",\"PT5H0.000000001S\"]]",
+                // And of a `nanosecond` laid over, moved to an offset given: the moment resolved in the zone holds them too.
+                "WITH datetime('1984-10-11T12:00[Europe/Stockholm]') AS t RETURN [toString(datetime({date: date('1984-03-28'), time: t, nanosecond: 123456789, timezone: '+05:00'})), " +
+                    "toString(datetime({datetime: t, nanosecond: 5, timezone: '+05:00'})), toString(datetime({datetime: t, month: 3, day: 28, nanosecond: 123456789, timezone: '+05:00'})), " +
+                    "toString(datetime({date: date('1984-03-28'), time: t, second: 7, nanosecond: 1, timezone: '+05:00'}))]"
+                    to "[[\"1984-03-28T15:00:00.123456789+05:00\",\"1984-10-11T16:00:00.000000005+05:00\",\"1984-03-28T15:00:00.123456789+05:00\",\"1984-03-28T15:00:07.000000001+05:00\"]]",
+                "UNWIND [datetime('1984-10-11T12:00[Europe/Stockholm]'), 1] AS t WITH t WHERE t <> 1 RETURN [toString(datetime({date: date('1984-03-28'), time: t, nanosecond: 123456789, timezone: '+05:00'}))]"
+                    to "[[\"1984-03-28T15:00:00.123456789+05:00\"]]",
+                "CREATE (n:N {t: datetime('1984-10-11T12:00[Europe/Stockholm]')}) RETURN [toString(datetime({date: date('1984-03-28'), time: n.t, nanosecond: 123456789, timezone: '+05:00'})), toString(datetime({datetime: n.t, nanosecond: 5, timezone: '+05:00'}))]"
+                    to "[[\"1984-03-28T15:00:00.123456789+05:00\",\"1984-10-11T16:00:00.000000005+05:00\"]]",
                 // Of a part of a kind the statement doesn't know.
                 "UNWIND [datetime('1984-10-11T12:00[Europe/Stockholm]'), 1] AS t WITH t WHERE t <> 1 RETURN [toString(datetime({date: date('1984-03-28'), time: t, timezone: 'Pacific/Honolulu'})), " +
                     "toString(datetime({datetime: t, day: 28, month: 3, timezone: 'Pacific/Honolulu'})), toString(datetime({date: date('1984-03-28'), time: t}))]"
