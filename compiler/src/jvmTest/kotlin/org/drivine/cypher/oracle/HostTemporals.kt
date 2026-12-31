@@ -135,6 +135,8 @@ object HostTemporals {
                 "nanos_between" -> Duration.between(clock(1), clock(2)).nano.toLong()
                 "truncate" -> write(truncate(clock(1), text(args[2])!!))
                 "duration" -> duration(args)
+                // A sort key is Drivine's own, of no java.time answer: the module's Kotlin, which the inline SQL matches (#255).
+                "key" -> org.drivine.cypher.sql.Temporals.key(kind(text(args[2])!!), text(args[1])!!)
                 else -> throw SqlFailure("drivine_temporal has no operation $operation.")
             }
         } catch (e: DateTimeParseException) {

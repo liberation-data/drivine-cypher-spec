@@ -50,6 +50,8 @@ object StoreValues {
     fun text(value: Any?, store: Store, encoder: CypherEncoder? = null, widen: Boolean = true): String {
         val tree = CypherJson.valueToTree(value, encoder).let { if (widen) widened(it) else it }
         nonFiniteRefusal(store, tree)?.let { throw CompilerException(it) }
+        // A moment in a time zone by name, which only SQLite holds yet, refused elsewhere as a statement given one is (#255).
+        if (store != Store.SQLITE) zoneHeld(tree)?.let { throw CompilerException("The time zone '$it' is Cypher, and is not compiled to SQL yet.") }
         return when (store) {
             Store.POSTGRES -> postgres(tree, encoder)
             Store.SQLITE -> sqlite(tree, encoder)
@@ -58,6 +60,14 @@ object StoreValues {
                 CypherJson.writeValueAsString(oracleDoubles(tree) {}, encoder = encoder)
             }
         }
+    }
+
+    /** The time zone by name of a moment the tree [tree] holds, a tag's `z`, at any depth: null where it holds none (#255). */
+    private fun zoneHeld(tree: JsonNode): String? = when {
+        ValueLayout.isTag(tree) -> tree[ValueLayout.ZONE]?.textValue()
+        tree is ObjectNode -> tree.properties().firstNotNullOfOrNull { zoneHeld(it.value) }
+        tree is ArrayNode -> tree.firstNotNullOfOrNull { zoneHeld(it) }
+        else -> null
     }
 
     /**
