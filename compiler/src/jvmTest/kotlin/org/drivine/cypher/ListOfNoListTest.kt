@@ -319,12 +319,17 @@ class ListOfNoListTest {
     }
 
     @Test
-    fun `a path and a point are left to the refusals of their own`() {
-        // Each refused by its own message, which says what to use: not as no list here.
-        listOf("MATCH p = (n:T)-->() RETURN [x IN p | x] AS r", "RETURN [x IN point({x: 1, y: 2}) | x] AS r").forEach { cypher ->
+    fun `a point is left to the refusal of its own, and a path is no list`() {
+        // A point is refused by its own message, which says what to use: not as no list here.
+        val point = "RETURN [x IN point({x: 1, y: 2}) | x] AS r"
+        compilers.forEach { compiler ->
+            val message = assertThrows<CompilerException>(point) { compiler.compile(point, parameters) }.message!!
+            assertFalse("takes a list, not" in message, "$point: $message")
+        }
+        // A path, bound or an item a list holds, is no list, as Neo4j 2026.11 refuses it (liberation-data/drivine-cypher-spec#163).
+        listOf("MATCH p = (n:T)-->() RETURN [x IN p | x] AS r", "MATCH p = (n:T)-->() WITH collect(p) AS ps RETURN [x IN ps[0] | x] AS r").forEach { cypher ->
             compilers.forEach { compiler ->
-                val message = assertThrows<CompilerException>(cypher) { compiler.compile(cypher, parameters) }.message!!
-                assertFalse("takes a list, not" in message, "$cypher: $message")
+                assertEquals("A list comprehension takes a list, not a path, as in Neo4j.", assertThrows<CompilerException>(cypher) { compiler.compile(cypher, parameters) }.message, cypher)
             }
         }
     }

@@ -8080,7 +8080,7 @@ cases:
         cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]"
         error: true
       - note: "An item of a list of values of several kinds is any value to Neo4j, which iterates a path there as a list of it alone, and fails a number of it as the row reads it (22G03). Where Neo4j types an item as a path, it refuses both when it plans the statement (refusals.yaml's \"A path a list holds, read as what it isn't\")."
-        cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH [p, 1] AS l RETURN [[y IN l[0] | 1], [y IN [p, 1][0] | 1]]"
+        cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [y IN [p, 1][0] | 1]]"
         rows: [[[1], [1]]]
       - only: [neo4j, sql]
         cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH [p, 1] AS l RETURN l[0][0]"
