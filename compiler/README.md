@@ -90,7 +90,10 @@ null where either is null; the token is what `=`, `IN`, `DISTINCT` and a group k
 may be a path's token deletes its relationships and its nodes. No value a host is given holds one: the last `RETURN`
 refuses a value that may hold a path (`Value.Held.path`) as it refuses a path, until the path's column has a form of its
 own on every store (#163's third stage). A property, a key or `properties()` of such an item is refused as Neo4j refuses
-a path's, and `toString()` of a value that may hold one, and an order by one, are refused by name.
+a path's, and `toString()` of a value that may hold one, and an order by one, are refused by name. An item Neo4j types as a
+path when it plans the statement, of `collect(p)`, `[p]`, a map written or a pattern comprehension of its path, is no list:
+an iteration, a slice, an index, `head()`, `last()`, `tail()` and `isEmpty()` of it are refused as Neo4j refuses them, and
+one a list of values of several kinds holds, `[p, 1][0]`, is read as the row tells, as Neo4j reads it.
 
 ### Long constant literals
 

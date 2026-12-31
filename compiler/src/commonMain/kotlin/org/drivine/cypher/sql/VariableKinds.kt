@@ -435,10 +435,13 @@ internal class VariableKinds(
         )
 
         /**
-         * The [Type]s [iterated] leaves to the compiler, though they are no list: a path and a point, which it refuses as values
-         * drivine gives on no store alike, with a message that says what to use.
+         * The [Type]s IN a union of no list leaves to the compiler ([expression]): a path and a point, which it refuses as values
+         * drivine gives on no store alike, with a message that says what to use. [iterated] leaves a point alone to it.
          */
         private val REFUSED_ELSEWHERE = setOf(Type.PATH, Type.POINT)
+
+        /** An index of a value Neo4j types as a path ([expression]). */
+        const val PATH_INDEXED = "A path is not a list, and is indexed as one, as in Neo4j: nodes(p) and relationships(p) are lists."
 
         /**
          * A map, a node and a relationship: what `properties()` takes, and what IN is refused here ([expression]), as are a temporal
@@ -1104,6 +1107,13 @@ internal class VariableKinds(
                 if (temporal(expression.subject, scope) && textKey(expression.index, scope)) {
                     throw CompilerException("A temporal value is not a map, a node or a relationship, and has no key, as in Neo4j: read its parts by name, as d.days.")
                 }
+                // A path is no list: Neo4j refuses an index of one it types as a path when it plans the statement, `ps[0][0]` of
+                // `WITH collect(p) AS ps` (42001, "Type mismatch: expected List<T> but was Path", measured on 2026.11), where the
+                // compiler read the path's token as a map, null (liberation-data/drivine-cypher-spec#163). A text key of one is
+                // refused as a path's property is, by the compiler.
+                if (planned(expression.subject, scope)?.type == Type.PATH && !textKey(expression.index, scope)) {
+                    throw CompilerException(PATH_INDEXED)
+                }
             }
             is Expression.Slice -> {
                 listOfNotNull(expression.subject, expression.from, expression.to).forEach { expression(it, scope) }
@@ -1276,6 +1286,12 @@ internal class VariableKinds(
         numbers(function, scope)
         entity(function, scope)
         if (function.name.lowercase() in LIST_FUNCTIONS) function.arguments.singleOrNull()?.let { iterated(it, scope, "${function.name}()") }
+        // isEmpty() of a value Neo4j types as a path, `isEmpty(ps[0])` of `WITH collect(p) AS ps`, is refused as Neo4j 2026.11 refuses
+        // it when it plans the statement (22G03, "expected Map, Node, Relationship, String or List<T> but was Path", measured), where
+        // the compiler failed it only as a row read it (liberation-data/drivine-cypher-spec#163).
+        if (function.name.equals("isEmpty", ignoreCase = true) && function.arguments.singleOrNull()?.let { planned(it, scope)?.type } == Type.PATH) {
+            throw CompilerException("isEmpty() takes a list, a map or a text, not a path, as in Neo4j.")
+        }
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
         if (argument is Expression.PatternPredicate) {
@@ -1406,10 +1422,16 @@ internal class VariableKinds(
      * or 22N27 of a variable or a parameter), in a read as in a write, with EXPLAIN too, where the SQL stores gave a raw SQL
      * error, the map whole, its values or null, and wrote (liberation-data/drivine-cypher-spec#688, each kind measured on
      * Neo4j 2026.10). A value Neo4j types as any value, a property, a sum with one (`n.vs + 'a'`, `n.vn + 1`), a `coalesce()`
-     * or a `CASE` that may be a list, or null written, is compiled as before; so are a path and a point ([REFUSED_ELSEWHERE]).
+     * or a `CASE` that may be a list, or null written, is compiled as before; so is a point ([REFUSED_ELSEWHERE]). A path is
+     * refused too, bound or a value Neo4j types as one, an item of `collect(p)`, of `[p]` or of a pattern comprehension of its
+     * path, which a list may hold (liberation-data/drivine-cypher-spec#163): Neo4j 2026.11 refuses `[y IN ps[0] | 1]`,
+     * `all(y IN ps[0] WHERE true)`, `reduce(a = 0, y IN ps[0] | a + 1)` and `ps[0][0..1]` of `WITH collect(p) AS ps`, and of
+     * `UNWIND ps AS x` or `WITH ps[0] AS x` too (42001 or 22G03, "Type mismatch: expected List<T> but was Path", measured),
+     * where the compiler read the path's token as the map it is. One a list of values of several kinds holds, `[p, 1][0]`, is
+     * any value to Neo4j, which runs `[y IN [p, 1][0] | 1]`, as the compiler does.
      */
     private fun iterated(list: Expression, scope: Scope, what: String) {
-        val type = planned(list, scope)?.takeIf { !listed(it) && it.type !in REFUSED_ELSEWHERE } ?: return
+        val type = planned(list, scope)?.takeIf { !listed(it) && it.type != Type.POINT } ?: return
         throw CompilerException("$what takes a list, not ${nounOf(type)}, as in Neo4j.")
     }
 
@@ -1581,7 +1603,8 @@ internal class VariableKinds(
             // Of its projection's type, any value too, where it has one, and else of its list's items.
             if (expression.projection != null) planned(expression.projection, scope.binding(expression.variable, itemOf(expression.list, scope))) else itemOf(expression.list, scope),
         )
-        is Expression.PatternComprehension -> Planned(Type.LIST)
+        // Of paths, where it gives its pattern's path, `[q = (a)-->() | q]`, as Neo4j types it (#163, measured); else of any value.
+        is Expression.PatternComprehension -> Planned(Type.LIST, Planned(Type.PATH).takeIf { expression.pattern.variable != null && (expression.projection as? Expression.Variable)?.name == expression.pattern.variable })
         is Expression.Slice -> planned(expression.subject, scope)?.takeIf { it.type == Type.LIST }
         is Expression.Index -> planned(expression.subject, scope)?.let { subject ->
             when (subject.type) {
