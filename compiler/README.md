@@ -92,8 +92,10 @@ refuses a value that may hold a path (`Value.Held.path`) as it refuses a path, u
 own on every store (#163's third stage). A property, a key or `properties()` of such an item is refused as Neo4j refuses
 a path's, and `toString()` of a value that may hold one, and an order by one, are refused by name. An item Neo4j types as a
 path when it plans the statement, of `collect(p)`, `[p]`, a map written or a pattern comprehension of its path, is no list:
-an iteration, a slice, an index, `head()`, `last()`, `tail()` and `isEmpty()` of it are refused as Neo4j refuses them, and
-one a list of values of several kinds holds, `[p, 1][0]`, is read as the row tells, as Neo4j reads it.
+an iteration, a slice, an index, `head()`, `last()`, `tail()` and `isEmpty()` of it are refused as Neo4j refuses them. One
+a list of values of several kinds holds, `[p, 1][0]` or an item of `$xs + [p]`, is any value to Neo4j, and is read as the
+row tells, as Neo4j reads it: a comprehension, a quantifier or `reduce()` over it takes it as a list of the path alone,
+and an index of it fails the statement.
 
 ### Long constant literals
 
