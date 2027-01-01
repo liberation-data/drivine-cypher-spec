@@ -193,8 +193,9 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
   earlier Drivine is refused its updates there (#255).
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin; with
   `"failure": "<code>[;<neo4j>]|<message>"` after it where it refuses a value Neo4j fails as the statement runs
-  (`Refusal.failure`, `CompilerException.failure`, liberation-data/drivine-cypher-spec#1047), which a host reads code first,
-  never by `FailCode.PATTERN` (`FailCode.refused`, `host.yaml`'s `failures.refusals`). A fragment's refusal has it too.
+  (`Refusal.failure`, `CompilerException.failure`, liberation-data/drivine-cypher-spec#1047), which a host reads code first:
+  the text before its first `|` is a code only where `FailCode.REFUSAL_PREFIX` matches it whole, never where `FailCode.PATTERN`
+  finds one (`FailCode.refused`, `host.yaml`'s `failures.refusalPrefix` and `failures.refusals`). A fragment's refusal has it too.
 - `{"error": "<message>"}`: the request is no request.
 
 Values are plain JSON, tagged only where JSON, or a host's reading of it, loses what the SQL depends on:

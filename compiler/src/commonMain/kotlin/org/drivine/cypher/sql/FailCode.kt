@@ -207,6 +207,13 @@ enum class FailCode(chain: String, val neo4j: String?) {
         private const val CODE = """(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,$MOST_CAUSES})(?:;($NEO4J))?"""
 
         /**
+         * A refusal's failure's prefix, the text before its first `|`, as [refused] reads it: a code only where this matches the
+         * prefix whole, the code the first group, Neo4j's error code the second. host.yaml's `failures.refusalPrefix` is this,
+         * which each host matches as it is, whole, never by a search (liberation-data/drivine-cypher-spec#1047).
+         */
+        const val REFUSAL_PREFIX = CODE
+
+        /**
          * The code a failure's text starts with, found anywhere in a store's error but its context ([CONTEXT]), as each store wraps the
          * text in words of its own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the code the first
          * group, and Neo4j's error code the second, where the text carries one after the code ([Failure.neo4j]). host.yaml's
@@ -310,7 +317,7 @@ enum class FailCode(chain: String, val neo4j: String?) {
          * A refusal's failure's prefix, `<code>[;<neo4j>]`, whole: the code the first group, Neo4j's error code the second. Never
          * [PATTERN]: that finds a code anywhere in a store's error, where a refusal's failure is the compiler's own, code first.
          */
-        private val prefix = Regex(CODE)
+        private val prefix = Regex(REFUSAL_PREFIX)
 
         /**
          * The code a refusal's failure carries ([org.drivine.cypher.CompilerException.failure], a JSON answer's `failure`,
