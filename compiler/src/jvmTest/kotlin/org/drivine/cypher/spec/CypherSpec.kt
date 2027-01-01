@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
+import org.drivine.cypher.CompilerException
+import org.drivine.cypher.sql.Carried
+import org.drivine.cypher.sql.FailCode
 import org.junit.jupiter.api.DynamicTest
 import kotlin.test.assertEquals
 import kotlin.test.fail
@@ -33,6 +36,11 @@ data class CypherSpec(
         val rows: List<Any?>? = null,
         /** The message expected of the statement's failure, a list of messages any one of which it may give, or true for any failure. */
         val error: Any? = null,
+        /**
+         * The fail channel's code the failure carries, beside [error] alone: its GQLSTATE chain, `22000>22N11`, or DRIVINE_NOT_HELD,
+         * with `;` and Neo4j's error code after it where it is not the code's own ([FailCode.neo4j]) (drivine-cypher-spec#1047).
+         */
+        val code: String? = null,
         /** The stores or groups the step is run on, or that it is not. */
         val only: List<String>? = null,
         val except: List<String> = emptyList(),
@@ -131,17 +139,37 @@ data class CypherSpec(
 
     private fun check(case: Case, index: Int, step: Step, store: String, run: (Step) -> List<Any?>) {
         val where = "${case.name}, step ${index + 1}, on $store: ${step.cypher.trim()}"
+        require(step.code == null || step.error != null) { "$where: a step's code is beside its error alone" }
         if (step.error != null) {
             val failure = runCatching { run(step.copy(parameters = expanded(step.parameters))) }.exceptionOrNull() ?: fail("Expected a failure: $where")
             when (val error = step.error) {
                 is String -> assertEquals(error, failure.message, where)
                 is List<*> -> if (failure.message !in error) fail("Expected one of $error, but was <${failure.message}>: $where")
             }
+            step.code?.let { checkCode(it, failure, where) }
             return
         }
         val rows = run(step.copy(parameters = expanded(step.parameters)))
         val expected = step.rows ?: return
         assertEquals(canonical(expanded(expected), step, step.unordered), canonical(rows, step, step.unordered), where)
+    }
+
+    /**
+     * That [failure] carries the code [expected], a step's `code`: the chain, and Neo4j's error code, the one after its `;`, else
+     * the code's own. A refusal carries it as its [CompilerException.failure]; a store's error, as the fail channel writes it at
+     * the start of its text ([FailCode.carried]). Neither is read past a refusal that carries none.
+     */
+    private fun checkCode(expected: String, failure: Throwable, where: String) {
+        val code = requireNotNull(FailCode.entries.find { it.code == expected.substringBefore(';') }) { "$where: no code $expected" }
+        require(code.neo4j != null || ';' !in expected) { "$where: DRIVINE_NOT_HELD is never one of Neo4j's errors: $expected" }
+        val neo4j = if (';' in expected) expected.substringAfter(';') else code.neo4j
+        var carried: Carried? = null
+        for (error in generateSequence(failure) { it.cause }) {
+            carried = if (error is CompilerException) error.failure?.let { Carried(it.code, it.neo4j) } else error.message?.let(FailCode::carried)
+            if (carried != null || error is CompilerException) break
+        }
+        if (carried == null) fail("Expected the code $expected, but the failure carries none, <${failure.message}>: $where")
+        assertEquals(code.code to neo4j, carried.code.code to carried.neo4j, "The code: $where")
     }
 
     /**
