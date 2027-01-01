@@ -10,6 +10,7 @@ import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.LongNode
 import org.drivine.cypher.json.ObjectNode
 import org.drivine.cypher.json.TemporalValue
+import org.drivine.cypher.sql.Failure
 import org.drivine.cypher.json.jvmDoubleText
 import org.drivine.cypher.json.parseDouble
 import org.drivine.cypher.sql.Temporal
@@ -39,7 +40,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * The answer is [Compiled] (`sql`, `parameters`, `setup`, `warnings`, `nonFinite`, `raisesFloor` where the statement raises
  * the store's write floor (#255), and on Oracle `storedFunctions`:
  * `{"nullsEqual": …, "era": …, "temporalArithmetic": …}`, with `"fail": true` after them where the statement calls the store's
- * function of failure (`failStored`), and `"casing": true` after those where it calls a function of casing (`casingStored`), and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, or
+ * function of failure (`failStored`), and `"casing": true` after those where it calls a function of casing (`casingStored`), and with `typed` `columns`: `[{"name": "p", "kind": "node"}, …]`), `{"refusal": "<message>"}` where the compiler refuses the statement, with `"failure": "<code>[;<neo4j>]|<message>"` after it where it refuses a value Neo4j fails as the statement runs ([Refusal.failure]), or
  * `{"error": "<message>"}` where the request is no request.
  *
  * A request with `search` or `searchIndex` in place of `cypher` is a full-text search, answered by [FullTextSearch]: see
@@ -133,7 +134,7 @@ object CompileJson {
         }
         // A value bound is one given, or text, so it nests no deeper than the request: writing it can't be refused.
         return when (val result = CypherCompiler.compile(call.store, call.graph, call.cypher, call.parameters, call.typed)) {
-            is Refusal -> refusal(result.message)
+            is Refusal -> refusal(result.message, result.failure)
             is Compiled -> StringBuilder().apply {
                 append("{\"sql\":"); TypedJson.write(result.sql, this)
                 append(",\"parameters\":"); TypedJson.write(result.parameters, this, 2)
@@ -276,7 +277,16 @@ object CompileJson {
 
     internal fun error(message: String) = StringBuilder().apply { append("{\"error\":"); TypedJson.write(message, this); append('}') }.toString()
 
-    internal fun refusal(message: String) = StringBuilder().apply { append("{\"refusal\":"); TypedJson.write(message, this); append('}') }.toString()
+    /**
+     * `{"refusal": "<message>"}`, and `"failure": "<code>[;<neo4j>]|<message>"` after it where the refusal carries the fail
+     * channel's code of a value ([Refusal.failure], [Failure.payload], liberation-data/drivine-cypher-spec#1047): a refusal
+     * with none is byte for byte as before.
+     */
+    internal fun refusal(message: String, failure: Failure? = null) = StringBuilder().apply {
+        append("{\"refusal\":"); TypedJson.write(message, this)
+        if (failure != null) { append(",\"failure\":"); TypedJson.write(failure.payload(), this) }
+        append('}')
+    }.toString()
 }
 
 /** The tagged JSON of values that [CompileJson] reads and writes. */

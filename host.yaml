@@ -13,6 +13,7 @@ failures:
   context: '(?<![ \t\n\x0B\f\r])[ \t\n\x0B\f\r]+(?:Where|Detail|Hint|Position|Location|CONTEXT|DETAIL|HINT|QUERY|STATEMENT|LINE [0-9]+):|ORA-06512:|ORA-03301:'
   raises: "A host raises, for a code of Neo4j's, the error its library raises for Neo4j's own failure: its GQLSTATE `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code: group 2 of `pattern` where the text carries one after the chain, else the code's `neo4j`, with the message after the bar. For DRIVINE_NOT_HELD it raises its error for a statement the store can't run as Neo4j would: this store can't hold or compute this; it is not a Neo4j error, and never one of Neo4j's codes, whatever a text gives after it. An error that carries no code is the store's own, raised as before, but for those `native` names, each raised with its entry's `neo4j` where it has one, else its code's."
   adopters: "A host reads a failure from the error its driver raises and the errors beneath it, and owes four things the module can't do for it, as walking a raised error is the host language's. It follows each error's cause alone (Java's getCause, JavaScript's error.cause, Python's __cause__), never the error it was raised while handling: an error raised in a handler of a failure is not that failure. It visits each error once, by identity, since causes can form a cycle (Java's initCause refuses only the error itself; error.cause is a plain property). Where its driver hands an error's message apart from its context (psycopg's diag.message_primary, Postgres JDBC's ServerErrorMessage.getMessage(), node-postgres's error.message), and for SQLite, which writes none, it reads that text whole, with no cut at `context`: a value there may hold a context word. And it reads a field its driver may leave out (a null message, an Oracle error with no error number or no arguments) as no code, never failing on it. A host's own tests drive each: a cycle of two causes, an error raised while handling a coded one, a value holding `Detail:` in a message-alone text, and an error missing each field."
+  refusals: "A refusal of a value the compiler fails as it compiles, where Neo4j fails the same value as the statement runs (liberation-data/drivine-cypher-spec#1047), carries the fail channel's code too: `failure`, the compiler's own payload `<code>[;<neo4j>]|<message>`, whose message is the refusal's, byte for byte. A host that reads the compiler's JSON answer (Drivine for TypeScript, drivine-python) finds it beside `refusal`, `{\"refusal\": \"<message>\", \"failure\": \"<code>[;<neo4j>]|<message>\"}`, only where the refusal carries one: a refusal without it is the answer it was, byte for byte, and raises as before. drivine4j reads the same from the module's `CompilerException`, whose `failure` is the `Failure` itself, and parses nothing. A host reads the payload structured, code first, and never by `pattern`: the prefix is the text before the payload's first `|`, and it is a code only where the whole prefix, from its first character to that bar, is `<code>` or `<code>;<neo4j>`, with `<code>` one of `codes` and `<neo4j>`, where the prefix has a `;`, an error code of Neo4j's form, `Neo.<classification>.<category>.<title>` (`FailCode.refused`). Anything else, a payload with no bar among it, is no code, and the refusal raises as today. The message is the text after that first bar. It may quote a value of the user's, one of a code's shape among them, but it is never read for a code: the compiler writes the code first and the first bar ends it, so no value can stand in for one, where `pattern`, which finds a code anywhere, would take a value's. A host raises, for a code of Neo4j's, the error `raises` says, through the same path as a run-time failure of the code: its `gqlStatus`, a cause for each of `causes` in order, and Neo4j's error code, the prefix's `<neo4j>` where it has one, else the code's `neo4j`, with the message. DRIVINE_NOT_HELD, with or without an error code after it, raises the library's own error for what the store can't hold or work out, never one of Neo4j's, as at run time. A refusal of Cypher not compiled yet (`… is Cypher, and is not compiled to SQL yet.`), and one Neo4j fails as it plans the statement, carry no code; but where the store can't hold or work out a value Neo4j answers and the same failure as the statement runs carries DRIVINE_NOT_HELD (a regular expression the store can't read as Java does, NaN its JSON can't hold), the refusal carries DRIVINE_NOT_HELD too. The steps of the case \"A refusal's code\" pin the read: `refusal` the answer, `code` the code a host reads from it, or null, and `neo4j` the error code it raises it with."
   codes:
     - code: "22G03>22N01"
       name: "TYPE_MISMATCH"
@@ -115,7 +116,13 @@ failures:
       gqlStatus: "22007"
       causes: ["22N03"]
       neo4j: "Neo.ClientError.Statement.ArgumentError"
-      meaning: "A fraction of a second out of its range: `datetime.fromepoch(0, 1000000000)`, `localtime({hour: 1, millisecond: 1000})`."
+      meaning: "A fraction of a second out of its range: `datetime.fromepoch(0, 1000000000)`, `localtime({hour: 1, millisecond: 1000})`; and a temporal text's part past what its year or its form has: `date('2016-W53')`, week 53 of a year of 52, and `duration('P2012-13-01')`, a month of 13 in a duration's alternative form."
+    - code: "22007>22N35"
+      name: "TEMPORAL_TEXT_FORM"
+      gqlStatus: "22007"
+      causes: ["22N35"]
+      neo4j: "Neo.ClientError.Statement.SyntaxError"
+      meaning: "A temporal text Neo4j reads in a form of ISO 8601's but can't parse in it: `date('2015-2')`, a month of one digit."
     - code: "22007>22N36"
       name: "TEMPORAL_PARSE"
       gqlStatus: "22007"
@@ -176,6 +183,54 @@ failures:
       causes: ["22NBG"]
       neo4j: "Neo.ClientError.Statement.ArgumentError"
       meaning: "A vector index queried with a vector it can't measure: of no length where it measures by cosine, or a list of other than numbers."
+    - code: "52N37>22N38>22N03"
+      name: "VECTOR_NEIGHBOURS"
+      gqlStatus: "52N37"
+      causes: ["22N38", "22N03"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A vector index queried for a number of neighbours out of its range, 1 to 2147483647, written or given: `0`, `-1`. The compiler refuses it as the statement compiles, as it reads the number."
+    - code: "22G0I"
+      name: "TEMPORAL_FIELD_UNKNOWN"
+      gqlStatus: "22G0I"
+      causes: []
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A field a temporal value's map names that no temporal value has: `duration({quarters: 1})`."
+    - code: "22G05>22N40"
+      name: "TEMPORAL_FIELD_ASSIGN"
+      gqlStatus: "22G05"
+      causes: ["22N40"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A field a temporal value's map names that its kind, or the calendar its other fields name, hasn't: `localtime({year: 2020})`, `date({date: x, hour: 1})`, `date({year: 2020, month: 1, week: 1})`, a truncation's `{day: 1, dayOfWeek: 1}`."
+    - code: "22007>22N12"
+      name: "TEMPORAL_FIELD_MISSING"
+      gqlStatus: "22007"
+      causes: ["22N12"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A temporal value's map that leaves out a field another it names needs: `date({year: 2020, dayOfWeek: 1})`, `date({week: 1})`, `localtime({minute: 1})`, `datetime({time: t, year: 2020})`."
+    - code: "22007>22N14"
+      name: "TEMPORAL_SELECT_BOTH"
+      gqlStatus: "22007"
+      causes: ["22N14"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A temporal value's map that selects a `datetime` beside a `date` or a `time`."
+    - code: "22007>22N25"
+      name: "TEMPORAL_CONSTRUCT"
+      gqlStatus: "22007"
+      causes: ["22N25"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "A temporal value's map that selects a `date`, a `time` or a `datetime` of a value that is no temporal value: `date({date: 'x'})`."
+    - code: "22000>22N26"
+      name: "ROUNDING_MODE"
+      gqlStatus: "22000"
+      causes: ["22N26"]
+      neo4j: "Neo.ClientError.Statement.ArgumentError"
+      meaning: "`round()` by a mode it has none of: `round(1.5, 0, 'FOO')`."
+    - code: "50N00"
+      name: "TRUNCATE_UNIT"
+      gqlStatus: "50N00"
+      causes: []
+      neo4j: "Neo.DatabaseError.Statement.ExecutionFailed"
+      meaning: "A truncation to a unit there is none of: `date.truncate('foo', d)`. Neo4j 2026.11.0 fails it as an error of the database's, not of the statement's, and the code is its own."
     - code: "DRIVINE_NOT_HELD"
       name: "DRIVINE_NOT_HELD"
       gqlStatus: "DRIVINE_NOT_HELD"
@@ -2817,3 +2872,50 @@ cases:
           text: "drivine_temporal: 22000>22N11;Neo.ClientError.Statement.SyntaxError|'2021-02-30' is no temporal value: Text '2021-02-30' could not be parsed: Invalid date 'FEBRUARY 30'"
         code: "22000>22N11"
         neo4j: "Neo.ClientError.Statement.SyntaxError"
+
+  - name: "A refusal's code"
+    description: "A refusal of a value the compiler fails as it compiles, where Neo4j fails it as the statement runs, carries the fail channel's code in the compiler's JSON answer, `failure`, beside `refusal` (see `failures.refusals`): a host reads it structured, the whole text before its first bar the code and Neo4j's error code, never by `failures.pattern`, and raises the error `failures.codes` says. Each `refusal` step is an answer, `code` the code a host reads out of it, or null where it carries none, and `neo4j`, where a step has it, the error code the host raises it with, null for DRIVINE_NOT_HELD."
+    pairs:
+      refusals.yaml: ["Temporal text that is no such value", "A duration of a map with quarters"]
+    steps:
+      - note: "A value written that Neo4j fails as the statement runs: the code, and the code's own error code."
+        refusal: {"refusal": "substring() takes a start from 0 to 2147483647, as in Neo4j.", "failure": "22N38>22N03|substring() takes a start from 0 to 2147483647, as in Neo4j."}
+        code: "22N38>22N03"
+        neo4j: "Neo.ClientError.Statement.ArgumentError"
+      - note: "An error code after the code, where Neo4j gives the failure another than its code's: a text of a date's form that names no day."
+        refusal: {"refusal": "'2015-366' is no date: Invalid date 'DayOfYear 366' as '2015' is not a leap year", "failure": "22000>22N11;Neo.ClientError.Statement.SyntaxError|'2015-366' is no date: Invalid date 'DayOfYear 366' as '2015' is not a leap year"}
+        code: "22000>22N11"
+        neo4j: "Neo.ClientError.Statement.SyntaxError"
+      - note: "The message after the first bar may quote a value of a code's shape, with a bar of its own: it is never read for a code."
+        refusal: {"refusal": "'22012>22N28|x' is no time zone.", "failure": "22000>22N11;Neo.ClientError.Statement.SyntaxError|'22012>22N28|x' is no time zone."}
+        code: "22000>22N11"
+        neo4j: "Neo.ClientError.Statement.SyntaxError"
+      - note: "Drivine's own code, where Neo4j answers the statement and the store can't hold the value."
+        refusal: {"refusal": "A statement that writes is given NaN, which SQLite's JSON holds as no number: it would store another value in its place.", "failure": "DRIVINE_NOT_HELD|A statement that writes is given NaN, which SQLite's JSON holds as no number: it would store another value in its place."}
+        code: "DRIVINE_NOT_HELD"
+        neo4j: null
+      - note: "DRIVINE_NOT_HELD is never one of Neo4j's errors: an error code after it gives none."
+        refusal: {"refusal": "y", "failure": "DRIVINE_NOT_HELD;Neo.ClientError.Statement.TypeError|y"}
+        code: "DRIVINE_NOT_HELD"
+        neo4j: null
+      - note: "A refusal with no `failure`, of Cypher not compiled yet: no code, and it raises as before."
+        refusal: {"refusal": "A truncation to a unit an expression gives is Cypher, and is not compiled to SQL yet."}
+        code: null
+      - note: "A prefix that is no code from its first character is none, though `pattern` would find one after the space."
+        refusal: {"refusal": "y", "failure": "x 22000>22N11|y"}
+        code: null
+      - note: "A prefix that is no code, before a bar, is none, though the text after its bar starts with one."
+        refusal: {"refusal": "y", "failure": "note|22N38>22N03|y"}
+        code: null
+      - note: "A code of the form that is none of `codes` is no code."
+        refusal: {"refusal": "y", "failure": "22ZZZ|y"}
+        code: null
+      - note: "An error code after the code that is none of Neo4j's form makes the prefix no code."
+        refusal: {"refusal": "y", "failure": "22N38>22N03;ArgumentError|y"}
+        code: null
+      - note: "A prefix with more after the code than an error code is no code."
+        refusal: {"refusal": "y", "failure": "22N38>22N03 |y"}
+        code: null
+      - note: "A payload with no bar is no code."
+        refusal: {"refusal": "y", "failure": "22N38>22N03"}
+        code: null

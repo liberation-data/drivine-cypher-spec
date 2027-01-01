@@ -1308,7 +1308,7 @@ class PostgresCypherCompiler(
     override val pastRangeWorkedOut = true
 
     override fun refuseNonFiniteWrite(parameters: Map<String, Any?>) {
-        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw CompilerException(it) }
+        parameters.values.firstNotNullOfOrNull { StoreValues.nonFiniteRefusal(Store.POSTGRES, it, encoder) }?.let { throw refusedAs(FailCode.DRIVINE_NOT_HELD, it) }
     }
 
     override fun page(skip: String?, limit: String?) = listOfNotNull(skip?.let { "OFFSET $it" }, limit?.let { "LIMIT $it" })

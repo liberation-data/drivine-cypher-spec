@@ -1,5 +1,7 @@
 package org.drivine.cypher.sql
 
+import org.drivine.cypher.CompilerException
+
 /**
  * What a compiled statement fails with as it runs, named the way Neo4j names its own failure of the same value: its GQLSTATE
  * and the GQLSTATE of each cause beneath it (liberation-data/drivine-cypher-spec#1019). Each failure the compiler writes states
@@ -93,8 +95,15 @@ enum class FailCode(chain: String, val neo4j: String?) {
      */
     TEMPORAL_FIELD_RANGE("22007>22N11", "Neo.ClientError.Statement.ArgumentError"),
 
-    /** A fraction of a second out of its range: `datetime.fromepoch(0, 1000000000)`, `localtime({hour: 1, millisecond: 1000})`. */
+    /**
+     * A fraction of a second out of its range: `datetime.fromepoch(0, 1000000000)`, `localtime({hour: 1, millisecond: 1000})`;
+     * and a temporal text's part past what its year or its form has: `date('2016-W53')`, week 53 of a year of 52, and
+     * `duration('P2012-13-01')`, a month of 13 in a duration's alternative form.
+     */
     FRACTION_RANGE("22007>22N03", "Neo.ClientError.Statement.ArgumentError"),
+
+    /** A temporal text Neo4j reads in a form of ISO 8601's but can't parse in it: `date('2015-2')`, a month of one digit. */
+    TEMPORAL_TEXT_FORM("22007>22N35", "Neo.ClientError.Statement.SyntaxError"),
 
     /** A temporal text that can't be parsed: `duration('PT0.0000000001S')`. */
     TEMPORAL_PARSE("22007>22N36", "Neo.ClientError.Statement.SyntaxError"),
@@ -131,6 +140,42 @@ enum class FailCode(chain: String, val neo4j: String?) {
 
     /** A vector index queried with a vector it can't measure: of no length where it measures by cosine, or a list of other than numbers. */
     VECTOR_VALUE("52N37>22NBG", "Neo.ClientError.Statement.ArgumentError"),
+
+    /**
+     * A vector index queried for a number of neighbours out of its range, 1 to 2147483647, written or given: `0`, `-1`. The
+     * compiler refuses it as the statement compiles, as it reads the number (liberation-data/drivine-cypher-spec#1047).
+     */
+    VECTOR_NEIGHBOURS("52N37>22N38>22N03", "Neo.ClientError.Statement.ArgumentError"),
+
+    /** A field a temporal value's map names that no temporal value has: `duration({quarters: 1})`. */
+    TEMPORAL_FIELD_UNKNOWN("22G0I", "Neo.ClientError.Statement.ArgumentError"),
+
+    /**
+     * A field a temporal value's map names that its kind, or the calendar its other fields name, hasn't: `localtime({year: 2020})`,
+     * `date({date: x, hour: 1})`, `date({year: 2020, month: 1, week: 1})`, a truncation's `{day: 1, dayOfWeek: 1}`.
+     */
+    TEMPORAL_FIELD_ASSIGN("22G05>22N40", "Neo.ClientError.Statement.TypeError"),
+
+    /**
+     * A temporal value's map that leaves out a field another it names needs: `date({year: 2020, dayOfWeek: 1})`, `date({week: 1})`,
+     * `localtime({minute: 1})`, `datetime({time: t, year: 2020})`.
+     */
+    TEMPORAL_FIELD_MISSING("22007>22N12", "Neo.ClientError.Statement.ArgumentError"),
+
+    /** A temporal value's map that selects a `datetime` beside a `date` or a `time`. */
+    TEMPORAL_SELECT_BOTH("22007>22N14", "Neo.ClientError.Statement.ArgumentError"),
+
+    /** A temporal value's map that selects a `date`, a `time` or a `datetime` of a value that is no temporal value: `date({date: 'x'})`. */
+    TEMPORAL_CONSTRUCT("22007>22N25", "Neo.ClientError.Statement.ArgumentError"),
+
+    /** `round()` by a mode it has none of: `round(1.5, 0, 'FOO')`. */
+    ROUNDING_MODE("22000>22N26", "Neo.ClientError.Statement.ArgumentError"),
+
+    /**
+     * A truncation to a unit there is none of: `date.truncate('foo', d)`. Neo4j 2026.11.0 fails it as an error of the database's,
+     * not of the statement's, and the code is its own.
+     */
+    TRUNCATE_UNIT("50N00", "Neo.DatabaseError.Statement.ExecutionFailed"),
 
     /**
      * Drivine's own: the statement is Cypher that Neo4j answers, and this store can't hold the value or the compiler can't
@@ -257,8 +302,40 @@ enum class FailCode(chain: String, val neo4j: String?) {
         }
 
         internal fun isNeo4jCode(text: String) = neo4jCode.matches(text)
+
+        /**
+         * A refusal's failure's prefix, `<code>[;<neo4j>]`, whole: the code the first group, Neo4j's error code the second. Never
+         * [PATTERN]: that finds a code anywhere in a store's error, where a refusal's failure is the compiler's own, code first.
+         */
+        private val prefix = Regex("""(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,$MOST_CAUSES})(?:;($NEO4J))?""")
+
+        /**
+         * The code a refusal's failure carries ([org.drivine.cypher.CompilerException.failure], a JSON answer's `failure`,
+         * [Failure.payload]), read as host.yaml's `failures.refusals` reads it (liberation-data/drivine-cypher-spec#1047): the
+         * text before its first `|`, whole, is the code, with `;` and Neo4j's error code after it or not, and the code is one of
+         * [entries]; anything else is no code, null. Neo4j's error code is the one it carries, else the code's [neo4j]; none for
+         * [DRIVINE_NOT_HELD], whatever follows it. The message after the bar, which may quote a value of the user's, is never read.
+         */
+        fun refused(failure: String): Carried? {
+            val bar = failure.indexOf('|')
+            if (bar < 0) return null
+            val match = prefix.matchEntire(failure.substring(0, bar)) ?: return null
+            val code = byCode[match.groupValues[1]] ?: return null
+            return Carried(code, code.neo4j?.let { own -> match.groupValues[2].ifEmpty { own } })
+        }
     }
 }
+
+/**
+ * The compiler's refusal, as it compiles, of a value Neo4j fails as the statement runs: [message], the refusal's message byte
+ * for byte as before, carrying [code]'s failure of it, with Neo4j's error code [neo4j] where it is not the code's own
+ * (liberation-data/drivine-cypher-spec#1047). The code is the one the same failure carries where the value is read from a
+ * row, or, where the compiler fails the value only as it compiles, the one Neo4j 2026.11.0 gives for it. A refusal of Cypher
+ * not compiled yet carries none, but where the store can't hold or work out what Neo4j answers and the same failure at run
+ * time carries [FailCode.DRIVINE_NOT_HELD], it carries that.
+ */
+internal fun refusedAs(code: FailCode, message: String, neo4j: String? = code.neo4j, rootCause: Throwable? = null): CompilerException =
+    CompilerException(message, rootCause, failure = code(message, neo4j))
 
 /** What a store's error carries ([FailCode.carried]): the [code], and Neo4j's error code a host raises it with, [neo4j]. */
 data class Carried(val code: FailCode, val neo4j: String?)

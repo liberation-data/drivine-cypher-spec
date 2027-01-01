@@ -47,7 +47,7 @@ internal object SearchJson {
 
     private fun plan(store: SearchStore, graph: GraphOptions, request: SearchRequest): String =
         when (val result = FullTextSearch.plan(store, graph, request)) {
-            is Refusal -> CompileJson.refusal(result.message)
+            is Refusal -> CompileJson.refusal(result.message, result.failure)
             is SearchPlan -> StringBuilder().apply {
                 if (result.sql != null) { append("{\"sql\":"); TypedJson.write(result.sql, this) } else { append("{\"cypher\":"); TypedJson.write(result.cypher, this) }
                 append(",\"parameters\":"); TypedJson.write(result.parameters, this, 2)

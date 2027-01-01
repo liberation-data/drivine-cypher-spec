@@ -1,8 +1,10 @@
 package org.drivine.cypher.api
 
+import org.drivine.cypher.CompilerException
 import org.drivine.cypher.ParserCaches
 
 import org.drivine.cypher.sql.ColumnKind
+import org.drivine.cypher.sql.Failure
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.ResultColumn
 import org.drivine.cypher.sql.PostgresCypherCompiler
@@ -171,9 +173,11 @@ data class StoredFunctions(
 
 /**
  * The compiler refuses the statement, with [message]: what each library throws, as the spec's refusals pin it. Or a
- * full-text search's query ([FullTextSearch]), or a vector search ([VectorSearch]).
+ * full-text search's query ([FullTextSearch]), or a vector search ([VectorSearch]). [failure] is the fail channel's code of a
+ * value the compiler fails as it compiles where Neo4j fails it as the statement runs ([CompilerException.failure],
+ * liberation-data/drivine-cypher-spec#1047), which a host raises Neo4j's error for; null for every other refusal.
  */
-data class Refusal(val message: String) : CompileResult, SearchResult, VectorResult
+data class Refusal(val message: String, val failure: Failure? = null) : CompileResult, SearchResult, VectorResult
 
 /**
  * Drivine's Cypher compiler: a statement in Drivine's flavour of Cypher, as SQL for Postgres, Oracle or SQLite.
@@ -218,7 +222,7 @@ object CypherCompiler {
         val compiled = try {
             compiler.compile(cypher, parameters, typed)
         } catch (e: Exception) {
-            return Refusal(e.message ?: e.toString())
+            return Refusal(e.message ?: e.toString(), (e as? CompilerException)?.failure)
         }
         val (setup, sql) = if (store == Store.POSTGRES) postgresSetup(compiled.sql) else emptyList<String>() to compiled.sql
         return Compiled(

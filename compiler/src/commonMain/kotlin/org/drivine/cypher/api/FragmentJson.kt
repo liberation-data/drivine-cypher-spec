@@ -44,7 +44,7 @@ internal object FragmentJson {
                 else -> compiler.order(request.cypher, request.descending, request.variables, request.parameters)
             }
         } catch (e: Exception) {
-            return CompileJson.refusal(e.message ?: e.toString())
+            return CompileJson.refusal(e.message ?: e.toString(), (e as? org.drivine.cypher.CompilerException)?.failure)
         }
         return written(fragment, CypherCompiler.storedFunctions(compiler, fragment.terms))
     }
