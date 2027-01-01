@@ -183,7 +183,8 @@ class HostSpecTest {
         assertEquals(Carried(FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID), FailCode.refused(syntax.payload()))
         assertEquals(Carried(FailCode.DRIVINE_NOT_HELD, null), FailCode.refused("DRIVINE_NOT_HELD;Neo.ClientError.Statement.TypeError|y"))
         for (none in listOf("", "|", "y", "25N13", " 25N13|y", "x|25N13|y", "25N13 |y", "25N13;TypeError|y", "22ZZZ|y", "25N13;Neo.ClientError.Statement.TypeError;x|y",
-            "|y", "25N13;|y", "25n13|y", "25N13\uFF5Cy", "25N13\uFF5Cx|y", "22N38>22N03>22N03>22N03>22N03>22N03>22N03>22N03>22N03|y", "DRIVINE_NOT_HELD>22N01|y")) {
+            "|y", "25N13;|y", "25n13|y", "25N13\uFF5Cy", "25N13\uFF5Cx|y", "22N38>22N03>22N03>22N03>22N03>22N03>22N03>22N03>22N03|y", "DRIVINE_NOT_HELD>22N01|y",
+            "TYPE_MISMATCH|y", "25N13;Neo.ClientError.TypeError|y")) {
             assertEquals(null, FailCode.refused(none), none)
         }
     }

@@ -2963,6 +2963,12 @@ cases:
       - note: "The code is one of `codes`, compared as text: a name a JavaScript object has of its own, as a lookup by key would find it, is no code."
         refusal: {"refusal": "y", "failure": "constructor|y"}
         code: null
+      - note: "The code is an entry's `code` in `codes`, never its `name`: a code's name before the bar is no code."
+        refusal: {"refusal": "y", "failure": "TYPE_MISMATCH|y"}
+        code: null
+      - note: "An error code has exactly three parts after `Neo`: two make the prefix no code."
+        refusal: {"refusal": "y", "failure": "22N38>22N03;Neo.ClientError.TypeError|y"}
+        code: null
       - note: "The message runs to the payload's end, line breaks and all: a reader that stops at a line break still reads the code."
         refusal: {"refusal": "a\nb", "failure": "25N13|a\nb"}
         code: "25N13"
