@@ -120,6 +120,23 @@ class HostCallTest {
     }
 
     @Test
+    fun aFunctionCalledInsideAnotherKeepsItsFailureCodedOrUncoded() {
+        // A body that calls another function's call, as the native extension's tests do: the inner call's failure is written
+        // through the outer's wrapper too, a code the inner gave kept (fail(), a CodedFailure) and none found where it gave none
+        // (liberation-data/drivine-cypher-spec#1048).
+        val duration = "{\"\$t\":\"duration\",\"v\":\"P1D\"}"
+        fun nested(inner: HostFunction, args: List<Any?>): String? {
+            val outer = HostFunction("drivine_test_outer", args.size, deterministic = true) { a, n, r -> inner.call(a, n, r) }
+            val failure = runCatching { callHost(listOf(outer), args, "nested") }.exceptionOrNull() ?: error("nested ${inner.name}$args gave no error")
+            return FailCode.carried(failure.message!!)?.code?.code
+        }
+        assertEquals(FailCode.NUMBER_RANGE.code, nested(HostFunctions.toInteger, listOf("99999999999999999999")))
+        assertEquals(FailCode.DIVISION_BY_ZERO.code, nested(HostFunctions.temporalArithmetic, listOf("/", duration, 0L)))
+        assertEquals(null, nested(HostFunctions.round, listOf(2.5, 0L, "22012>22N28|x")))
+        assertEquals(null, nested(HostFunctions.temporalArithmetic, listOf("+", "22012>22N28|x", duration)))
+    }
+
+    @Test
     fun aCallThatCantBeMadeIsAnErrorNamingWhy() {
         for ((name, args, message) in listOf(
             Triple("drivine_nothing", "", "No host function is drivine_nothing"),
