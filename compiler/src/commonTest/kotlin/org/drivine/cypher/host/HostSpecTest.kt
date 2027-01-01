@@ -347,6 +347,8 @@ class HostSpecTest {
             val code = step["code"]!!.let { if (it.isNull) null else it.textValue() ?: throw IllegalArgumentException("$where: code is a text or null") }
             val carried = answer["failure"]?.let { FailCode.refused(it.textValue()!!) }
             assertEquals(code, carried?.code?.code, "$where: the code the refusal carries")
+            // A failure that carries a code has the refusal's message after its first bar, byte for byte.
+            if (carried != null) assertEquals(answer["refusal"]!!.textValue(), answer["failure"]!!.textValue()!!.substringAfter('|'), "$where: the failure's message")
             step["neo4j"]?.let { assertEquals(it.textValue(), carried?.neo4j, "$where: Neo4j's error code the refusal carries") }
             return Outcome.RAN
         }

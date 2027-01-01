@@ -991,16 +991,21 @@ internal class VariableKinds(
             is Expression.ListLiteral -> value.items.forEach { item ->
                 val container = item is Expression.MapLiteral || item is Expression.MapProjection || item is Expression.ListLiteral ||
                     item is Expression.Variable && scope[item.name].let { it == Kind.MAP || it == Kind.LIST }
-                if (container) throw notProperty("a list of maps or lists")
+                // Neo4j fails a list that holds a map as of the wrong type (22N01), and one that holds a list as one no property holds (22N39).
+                val map = item is Expression.MapLiteral || item is Expression.MapProjection || item is Expression.Variable && scope[item.name] == Kind.MAP
+                if (container) throw notProperty("a list of maps or lists", if (map) FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST)
                 stored(item, scope)
             }
             else -> {}
         }
     }
 
-    /** The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s `SET`). */
-    private fun notProperty(what: String) =
-        CompilerException("A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j.")
+    /**
+     * The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s
+     * `SET`), carrying [code], the code Neo4j fails it with as it writes the row (liberation-data/drivine-cypher-spec#1047).
+     */
+    private fun notProperty(what: String, code: FailCode = FailCode.TYPE_MISMATCH) =
+        refusedAs(code, "A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j.")
 
     /**
      * Refuses each entry of [properties], a map written of the properties a write makes or sets, as [stored] refuses a property;

@@ -23,7 +23,7 @@ import org.drivine.cypher.sql.SqlFragment
  * "<alias>", "labels": […]}` or `{"relationship": "<alias>"}`, the alias ending with `_` ([FragmentVariable.row]). Answered `{"terms": […], "parameters": {…}, "nonFinite": false, "hints": […], "impliedLabels": {…}}`
  * ([SqlFragment.impliedLabels], by variable), on Oracle with
  * `storedFunctions` as a statement's answer has it, the parameters written as a statement's are; `{"refusal": …}` where the
- * compiler refuses the expression; `{"error": …}` where the request is no request.
+ * compiler refuses the expression, with `failure` after it as a statement's refusal has it ([CompileJson.refusal]); `{"error": …}` where the request is no request.
  */
 @DrivineInternalApi
 internal object FragmentJson {

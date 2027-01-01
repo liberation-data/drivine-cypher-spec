@@ -5,12 +5,18 @@ import org.drivine.cypher.api.CypherCompiler
 import org.drivine.cypher.api.GraphOptions
 import org.drivine.cypher.api.Refusal
 import org.drivine.cypher.api.Store
+import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.Carried
 import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.Failure
+import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.store.StoreValues
+import org.drivine.schema.SimilarityFunction
+import org.drivine.schema.VectorIndexSpec
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -86,5 +92,69 @@ class RefusalCodeTest {
         val refusal = kotlin.runCatching { Failure(FailCode.ARGUMENT_VALUE, "a") }.getOrThrow()
         assertTrue(kotlin.runCatching { CompilerException("b", failure = refusal) }.isFailure, "a failure of another message")
         assertEquals(refusal, CompilerException("a", failure = refusal).failure)
+    }
+
+    /** The code [cypher], given [parameters], is refused with on SQLite where the graph has the vector index `pv`, or null where it carries none. */
+    private fun refusedCode(cypher: String, parameters: Map<String, Any?> = emptyMap()): String? {
+        val compiler = SqliteCypherCompiler("g", null).also { it.vectorIndexes = listOf(VectorIndexSpec("Chunk", "embedding", 2, SimilarityFunction.COSINE, name = "pv")) }
+        val refused = assertFailsWith<CompilerException>(cypher) { compiler.compile(cypher, parameters) }
+        return refused.failure?.let { "${it.code.code};${it.neo4j}" }
+    }
+
+    @Test
+    fun `a vector search refused as it compiles carries Neo4j's code for each value, and none for one Neo4j fails as it plans`() {
+        // Neo4j 2026.11.0, measured for #1047.
+        val search = "CALL db.index.vector.queryNodes('pv', \$k, \$q) YIELD node RETURN node.id"
+        val q = listOf(1.0, 2.0)
+        val argument = "Neo.ClientError.Statement.ArgumentError"
+        val expected = listOf(
+            mapOf("k" to null, "q" to q) to "52N37>22N06;$argument",
+            mapOf("k" to 0L, "q" to q) to "52N37>22N38>22N03;$argument",
+            mapOf("k" to 2147483648L, "q" to q) to "52N37>22N38>22N03;$argument",
+            mapOf("k" to 1L, "q" to null) to "52N37>22N06;$argument",
+            mapOf("k" to 1L, "q" to "a") to "52N37>22N38>22N01;Neo.ClientError.Statement.TypeError",
+            mapOf("k" to 1L, "q" to listOf("a", "b")) to "52N37>22NBG;$argument",
+            mapOf("k" to 1L, "q" to listOf(Double.NaN, 1.0)) to "52N37>22NBG;$argument",
+            mapOf("k" to 1L, "q" to listOf(Double.POSITIVE_INFINITY, 1.0)) to "52N37>22NBG;$argument",
+            mapOf("k" to 1L, "q" to listOf(1.0, 2.0, 3.0)) to "52N37>51N65;Neo.ClientError.Statement.TypeError",
+            mapOf("k" to 1L, "q" to listOf(0.0, 0.0)) to "52N37>22NBG;$argument",
+            // A text given as the number of neighbours Neo4j types as it plans (22G03>22N27): no code.
+            mapOf("k" to "a", "q" to q) to null,
+        )
+        for ((parameters, code) in expected) assertEquals(code, refusedCode(search, parameters), "$parameters")
+        assertEquals("52N37>22N38>22N03;$argument", refusedCode("CALL db.index.vector.queryNodes('pv', -1, [1.0, 2.0]) YIELD node RETURN node.id"))
+        assertEquals("52N37>22N06;$argument", refusedCode("CALL db.index.vector.queryNodes('pv', null, [1.0, 2.0]) YIELD node RETURN node.id"))
+    }
+
+    @Test
+    fun `a value refused that Neo4j fails as it plans carries no code`() {
+        // LIMIT of a text or a truth value given, typed as Neo4j plans the statement (22G03>22N27).
+        assertEquals(null, refusedCode("RETURN 1 AS x LIMIT \$p", mapOf("p" to "a")))
+        assertEquals(null, refusedCode("RETURN 1 AS x LIMIT \$p", mapOf("p" to true)))
+    }
+
+    @Test
+    fun `a property written as a map or a list of maps or lists carries Neo4j's code, in each write`() {
+        val type = "22G03>22N01;Neo.ClientError.Statement.TypeError"
+        val list = "22G03>22N39;Neo.ClientError.Statement.TypeError"
+        for ((cypher, code) in listOf(
+            "CREATE (n:Q) SET n.x = {a: 1}" to type, "CREATE (n:Q) SET n.x = [{a: 1}]" to type, "CREATE (n:Q) SET n.x = [[1]]" to list,
+            "CREATE (n:Q {x: {a: 1}})" to type, "CREATE (n:Q {x: [[1, 2]]})" to list, "MATCH (n:Q) SET n += {x: [{a: 1}]}" to type,
+            "WITH {a: 1} AS m CREATE (n:Q) SET n.x = [m]" to type, "WITH [1] AS l CREATE (n:Q {x: [l]})" to list,
+        )) assertEquals(code, refusedCode(cypher), cypher)
+    }
+
+    @Test
+    fun `a fragment refused carries its failure in the JSON answer, as a statement's refusal does`() {
+        val answer = CypherJson.readTree(CompileJson.compile("""{"store": "sqlite", "graph": {"name": "g"}, "fragment": {"condition": "n.a = 9223372036854775807 + 1", "variables": {"n": {"node": "people_"}}}}"""))
+        val failure = answer["failure"]!!.textValue()!!
+        assertEquals(Carried(FailCode.ARITHMETIC_OVERFLOW, FailCode.ARITHMETIC_OVERFLOW.neo4j), FailCode.refused(failure))
+        assertEquals(answer["refusal"]!!.textValue(), failure.substringAfter('|'))
+    }
+
+    @Test
+    fun `a store value the store can't hold carries DRIVINE_NOT_HELD`() {
+        val refused = assertFailsWith<CompilerException> { StoreValues.text(Double.NaN, Store.SQLITE) }
+        assertEquals(FailCode.DRIVINE_NOT_HELD(refused.message!!), refused.failure)
     }
 }

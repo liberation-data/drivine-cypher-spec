@@ -3943,7 +3943,8 @@ abstract class SqlCypherCompiler(
             return when {
                 k !is Expression.Literal && k !is Expression.Parameter && !(k is Expression.Unary && value != null) ->
                     unsupported("A vector search whose number of neighbours is an expression")
-                // Null Neo4j fails as the search runs (22N06); a float or a text it types as it plans (22NB1, 22N27).
+                // Null Neo4j fails as the search runs (22N06); a float written or a text given it types as it plans (22NB1, 22N27),
+                // and a float given it answers (measured), which is refused here, with no code, as before.
                 whole == null -> throw "db.index.vector.queryNodes() takes a whole number of neighbours, not ${describedGiven(k, value)}, as in Neo4j.".let {
                     if (value == null) refusedAs(FailCode.VECTOR_NULL, it) else CompilerException(it)
                 }
@@ -3989,7 +3990,8 @@ abstract class SqlCypherCompiler(
                 else -> null
             } ?: throw refusedAs(if (value == null) FailCode.VECTOR_NULL else FailCode.VECTOR_TYPE, "db.index.vector.queryNodes() takes its vector as a list of numbers, not ${if (value == null) "null" else "that"}, as in Neo4j.")
             val numbers = list.map { (it as? Number)?.toDouble() ?: throw refusedAs(FailCode.VECTOR_VALUE, "db.index.vector.queryNodes() takes its vector as a list of numbers, as in Neo4j: its coordinates must be finite.") }
-            if (numbers.any { !it.isFinite() }) throw CompilerException("db.index.vector.queryNodes() takes a vector whose coordinates are finite, as in Neo4j.")
+            // Neo4j fails NaN and an infinity given as a vector it can't measure (22NBG, measured).
+            if (numbers.any { !it.isFinite() }) throw refusedAs(FailCode.VECTOR_VALUE, "db.index.vector.queryNodes() takes a vector whose coordinates are finite, as in Neo4j.")
             if (numbers.size != index.dimensions) {
                 throw refusedAs(FailCode.VECTOR_DIMENSIONS, "The index '${index.effectiveName}' is of vectors of ${index.dimensions} dimensions, and the query vector has ${numbers.size}, as Neo4j fails it.")
             }
@@ -14979,7 +14981,6 @@ abstract class SqlCypherCompiler(
          */
         val UNREAD_FIELDS = setOf("epochSeconds", "epochMillis", "timezone", "offset", "offsetMinutes", "offsetSeconds")
 
-        /** What a field [key] of a temporal value out of its range fails with, as Neo4j fails it: a fraction of a second (22N03), any other field (22N11). */
         /**
          * The code of a temporal value's map that names [key], which the value doesn't take: a field of another kind's or of
          * another calendar's, as Neo4j 2026.11.0 fails one it can't assign (22N40), else a name no temporal value has a field of,
@@ -14989,6 +14990,7 @@ abstract class SqlCypherCompiler(
             if (key in INSTANT_MAP_FIELDS || key in Temporals.CALENDAR_FIELDS || key in Temporals.SELECTORS || key == "weekYear") FailCode.TEMPORAL_FIELD_ASSIGN
             else FailCode.TEMPORAL_FIELD_MISSING
 
+        /** What a field [key] of a temporal value out of its range fails with, as Neo4j fails it: a fraction of a second (22N03), any other field (22N11). */
         fun rangeCode(key: String) = if (key == "millisecond" || key == "microsecond" || key == "nanosecond") FailCode.FRACTION_RANGE else FailCode.TEMPORAL_FIELD_RANGE
 
         /** Why a statement that writes a property that is a list that holds null fails, as Neo4j fails it (drivine4j#557). */

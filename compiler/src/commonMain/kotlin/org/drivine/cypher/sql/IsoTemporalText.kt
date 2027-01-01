@@ -28,9 +28,10 @@ internal object IsoTemporalText {
     /**
      * A text in a form Neo4j reads whose part is past its range, or which it can't read in that form, with the [code] and the
      * error code [neo4j] Neo4j 2026.11.0 fails it with as the statement runs, which the compiler's refusal of it carries
-     * (liberation-data/drivine-cypher-spec#1047): null where that wasn't measured.
+     * (liberation-data/drivine-cypher-spec#1047): null where that wasn't measured. A [CommonTime.TemporalException], as it was
+     * before it carried a code, so each caller that catches one still does.
      */
-    class PastRange(message: String, val code: FailCode?, val neo4j: String? = code?.neo4j) : IllegalArgumentException(message)
+    class PastRange(message: String, val code: FailCode?, val neo4j: String? = code?.neo4j) : CommonTime.TemporalException(message)
 
     /** [text], a text of [kind], as the extended form writes it: itself where it is of that form, or of no form Neo4j reads. */
     fun extended(text: String, kind: Temporal): String = when {
