@@ -1060,7 +1060,7 @@ cases:
         rows: [[4, 11, 41, 1984, 285, 4], [4, 42, 45, 1984, 316, 7]]
 
   - name: "A day past its month's last, cut short or laid over another value"
-    description: "A truncation, or a map laid over a date, given a day its month has none of (31 in February, 29 in February of a common year, the value's or one given, 31 in April), read from the store, written or given as a parameter, fails as Neo4j fails it, as each store fails it. Oracle read such a truncation as null (#882). A day the month has is taken."
+    description: "A truncation, or a map laid over a date, given a day its month has none of (31 in February, 29 in February of a common year, the value's or one given, 31 in April), read from the store, written or given as a parameter, fails as Neo4j fails it, with its code (22007>22N11) on each store: Oracle read such a truncation as null (#882), and Postgres and SQLite failed with their own error, which carried no code (#885). A day the month has is taken."
     steps:
       - cypher: "CREATE (:CyTemporal {id: 'a', l: localdatetime('2024-02-10T10:11:12'), d: date('2024-02-10'), z: datetime('2023-02-10T10:11:12+02:00'), dd: 31, d30: 30, d29: 29, d28: 28})"
         only: [neo4j, sql]
@@ -1183,6 +1183,149 @@ cases:
         parameters: {us: 42}
         note: "In range, written, read or given, each fraction makes the value it did."
         rows: [{read: "01:00:00.999", given: "01:00:00.000042", beside: "01:00:00.005999", nanos: "01:00:00.999999999", moment: "2024-03-01T01:00:00.000999Z"}]
+
+  - name: "A field past its range in a map of fields"
+    description: "A date, a time or a moment made of a map of its fields alone takes each field in its range, as Neo4j takes it: a month from 1 to 12, a day from 1 to 31 and to its month's last, a week from 1 to 53, a day of the week from 1 to 7, an ordinal day from 1 to its year's last, a quarter from 1 to 4, a day of the quarter from 1 to 92, an hour from 0 to 23, and a minute and a second from 0 to 59. One read from the store or given past it fails as the row reaches it, as Neo4j fails it (22007>22N11), as one written so is refused as the statement compiles (refusals.yaml), where Postgres and Oracle read an hour of 24 as midnight or the next day, a second of 60 as the next minute or null, and each store failed a day past its month's last with its own error (#885). A week past a year of 52 and a day of the quarter past a shorter quarter's last are carried into the next, as Neo4j carries them."
+    steps:
+      - cypher: "CREATE (:CyTemporal {id: 'g', h24: 24, neg: -1, m60: 60, mo13: 13, mo6: 6, d32: 32, d31: 31, y2021: 2021, w53: 53, w54: 54, o366: 366, o367: 367, q5: 5, dq92: 92, dq93: 93, h23: 23, y1900: 1900, y2000: 2000, y2020: 2020, n: 1, a: 'a', x: 'x'})"
+        only: [neo4j, sql]
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localtime({hour: n.h24})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localtime({hour: n.neg})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN time({hour: 1, minute: n.m60, timezone: '+01:00'})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localtime({hour: 1, minute: 0, second: n.m60})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localdatetime({year: 2021, month: 4, day: 15, hour: n.neg})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN datetime({year: 2021, month: 4, day: 15, hour: n.h24, timezone: '+01:00'})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, month: n.mo13, day: 1})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, month: 4, day: n.d32})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, month: 4, day: n.d31})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: n.y2021, month: 2, day: 29})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localdatetime({year: 2021, month: n.mo6, day: 31, hour: 10})"
+        only: [neo4j, sql]
+        error: true
+      - note: "1900 is no leap year, as a year of a century is not unless it is of four hundred."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: n.y1900, month: 2, day: 29})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: n.y1900, ordinalDay: n.o366})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, week: n.w54, dayOfWeek: 1})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, week: 1, dayOfWeek: n.neg})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, ordinalDay: n.o367})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: n.y2021, ordinalDay: 366})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, quarter: n.q5, dayOfQuarter: 1})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, quarter: 1, dayOfQuarter: n.dq93})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({date: date('2021-04-15'), day: n.d31})"
+        only: [neo4j, sql]
+        error: true
+      - note: "Of two fields that fail, Neo4j 2026.11.0 fails the first in its order, a date's year, month and day, then a time's hour and minute, whether it is past its range (22007>22N11) or no number (22G06>22N40), and so does each SQL store, naming it: here the year read as a text, not the day of 32."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: n.a, month: 1, day: 31 + n.n})"
+        only: [neo4j, sql]
+        error: true
+      - note: "The month read as a text, 22G06>22N40, not the day of 32."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, month: n.a, day: 31 + n.n})"
+        only: [neo4j, sql]
+        error: true
+      - note: "The month of 13, 22007>22N11, not the day of 32."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN date({year: 2021, month: 13 + 0 * n.n, day: 31 + n.n})"
+        only: [neo4j, sql]
+        error: true
+      - note: "The hour read as a text, 22G06>22N40, not the minute of 60."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localtime({hour: n.x, minute: 59 + n.n})"
+        only: [neo4j, sql]
+        error: true
+      - note: "The hour of 24, 22007>22N11, not the minute read as a text: the order is the fields', not the failure's kind."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localtime({hour: 23 + n.n, minute: n.x})"
+        only: [neo4j, sql]
+        error: true
+      - note: "A day past its month's last, 22007>22N11, before the hour read as a text. Its date's fields all written, the SQL stores refuse that day as the statement compiles (refusals.yaml), so the day fails first there too."
+        cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localdatetime({year: 2021, month: 2, day: 29, hour: n.x})"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN localtime({hour: $h})"
+        only: [neo4j, sql]
+        parameters: {h: 24}
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) SET n.t = localtime({hour: n.h24}) RETURN n.t"
+        only: [neo4j, sql]
+        note: "A statement that writes the value fails so too, and writes nothing."
+        error: true
+      - cypher: "MATCH (n:CyTemporal {id: 'g'}) RETURN n.t"
+        only: [neo4j, sql]
+        rows: [null]
+      - cypher: |
+          MATCH (n:CyTemporal {id: 'g'})
+          RETURN {time: toString(localtime({hour: n.h23, minute: 59, second: 59})),
+                  leap: toString(date({year: n.y2021 - 1, month: 2, day: 29})),
+                  century: toString(date({year: n.y2000, month: 2, day: 29})),
+                  centuryDay: toString(date({year: n.y2000, ordinalDay: n.o366})),
+                  week53: toString(date({year: n.y2020, week: n.w53, dayOfWeek: 7})),
+                  april: toString(date({year: 2021, month: 4, day: n.d31 - 1})),
+                  week: toString(date({year: 2021, week: n.w53, dayOfWeek: 1})),
+                  ordinal: toString(date({year: n.y2021 - 1, ordinalDay: n.o366})),
+                  quarter: toString(date({year: 2021, quarter: 1, dayOfQuarter: n.dq92})),
+                  given: toString(localtime({hour: $h}))}
+        only: [neo4j, sql]
+        parameters: {h: 23}
+        note: "In range, read or given, each field makes the value it did: 2000 is a leap year, and 2020 has 53 weeks."
+        rows: [{time: "23:59:59", leap: "2020-02-29", century: "2000-02-29", centuryDay: "2000-12-31", week53: "2021-01-03", april: "2021-04-30", week: "2022-01-03", ordinal: "2020-12-31", quarter: "2021-04-02", given: "23:00:00"}]
+      - note: "With its year read too, a week 53 of a year of 52 is carried into the next year's first week, and a day of the quarter of 92 into the next quarter, as Neo4j 2026.11.0 carries them."
+        cypher: |
+          MATCH (n:CyTemporal {id: 'g'})
+          RETURN [toString(date({year: 2018 + n.n, week: 53})), toString(date({year: 2022 + n.n, quarter: 1, dayOfQuarter: 91 + n.n}))]
+        only: [neo4j, sql]
+        rows: [["2019-12-30", "2023-04-02"]]
+      - note: "A field read as null is its least, as Neo4j takes it (#534), and in range."
+        cypher: |
+          MATCH (n:CyTemporal {id: 'g'})
+          RETURN [toString(localtime({hour: n.none})), toString(localtime({hour: 1, minute: n.none, second: n.none})),
+                  toString(date({year: 2021, month: n.none, day: n.none})), toString(date({year: 2021, month: 4, day: n.none})),
+                  toString(date({year: 2021, week: n.none, dayOfWeek: n.none})), toString(date({year: 2021, ordinalDay: n.none})),
+                  toString(date({year: 2021, quarter: n.none, dayOfQuarter: n.none})), toString(date({date: date('2021-04-15'), day: n.none}))]
+        only: [neo4j, sql]
+        rows: [["00:00:00", "01:00:00", "2021-01-01", "2021-04-01", "2021-01-04", "2021-01-01", "2021-01-01", "2021-04-01"]]
+      - note: "Neo4j fails a field past its range only as a row reaches it: over no row, or in a CASE not taken, a field written past it gives what the statement gives. The SQL stores refuse a field written so as the statement compiles (refusals.yaml), so these run on Neo4j alone."
+        only: [neo4j]
+        cypher: "UNWIND [] AS x RETURN localtime({hour: 24})"
+        rows: []
+      - only: [neo4j]
+        cypher: "UNWIND [] AS x RETURN date({year: 2021, month: 4, day: 31})"
+        rows: []
+      - only: [neo4j]
+        cypher: "RETURN CASE WHEN false THEN date({year: 2021, month: 13, day: 1}) END"
+        rows: [null]
 
   - name: "Dates, times and moments from another temporal value"
     description: "A map's date, time or datetime gives the value made the fields of another temporal value, and the map's other fields are laid over them."

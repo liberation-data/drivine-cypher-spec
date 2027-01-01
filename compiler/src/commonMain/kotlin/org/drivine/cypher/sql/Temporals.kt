@@ -373,6 +373,7 @@ class Temporals(
      * `hour`, `minute`, `second`, `millisecond`, `microsecond`, `nanosecond`), and [timezone], a text. [givenYear] where the
      * statement gives the year, not where it is read off a value the store holds: see [yearHeld]. [inYearOf], the timestamp
      * a truncation cut, where the fields are of its own year and of six fraction digits at most, as [made] reads them.
+     * [dayGiven] where the statement gives the day, the month or the year, so a day past its month's last fails as [made] tests it.
      */
     fun of(fields: Map<String, String>, timezone: String?, kind: Temporal, givenYear: Boolean = true, inYearOf: String? = null, dayGiven: Boolean = false): String {
         val year = fields["year"]
@@ -420,10 +421,12 @@ class Temporals(
         val date = "${field("year", "1970", 4)} || '-' || ${field("month", "1", 2)} || '-' || ${field("day", "1", 2)}"
         val time = "${field("hour", "0", 2)} || ':' || ${field("minute", "0", 2)} || ':' || ${field("second", "0", 2)} || '.' || ${sql.toChar}($micros, 'FM000000')"
         val zone = timezone ?: "'Z'"
-        // A day a truncation is given ([dayGiven]), past its month's last, fails as the row reaches it, as Neo4j fails it, where the
-        // store would read the text as null (#882). A day every month has, or a date the statement writes that is one, isn't tested.
-        val day = fields["day"]?.takeIf { dayGiven && sql.readsBadDatesAsNull && refuse != null && kind != Temporal.LOCAL_TIME && kind != Temporal.TIME && !aDate(fields) }
-        if (day != null) return shared(listOf(day, fields["year"] ?: "1970", fields["month"] ?: "1")) { (d, y, m) ->
+        // A day given ([dayGiven]) past its month's last fails as the row reaches it, as Neo4j fails it (22007>22N11), where Oracle
+        // read the text as null and Postgres and SQLite failed with their own error, which carries no code (#882, #885). A day every
+        // month has, or a date the statement writes that is one, isn't tested.
+        val day = fields["day"]?.takeIf { dayGiven && refuse != null && kind != Temporal.LOCAL_TIME && kind != Temporal.TIME && !aDate(fields) }
+        // Bound in the order Neo4j reads the fields, so a year or a month of the wrong kind fails before the day (#885).
+        if (day != null) return shared(listOf(fields["year"] ?: "1970", fields["month"] ?: "1", day)) { (y, m, d) ->
             val checked = made(fields + mapOf("day" to d, "year" to y, "month" to m), timezone, kind, inYearOf)
             "CASE WHEN $d > ${sql.daysIn(y, m)} THEN ${refuse!!(FailCode.TEMPORAL_FIELD_RANGE(PAST_MONTH_END), "CAST($d AS ${sql.textType})")} ELSE $checked END"
         }
@@ -514,8 +517,10 @@ class Temporals(
                     }
                 }
             }
+            // An ordinal day past its year's last fails as Neo4j fails it (22007>22N11), where each store failed on the day 0 with
+            // its own error, which carries no code (#885): its range, as a field's, is tested where it is read.
             "ordinalDay" in fields -> shared(listOf(year, given("ordinalDay", 1))) { (y, n) ->
-                calendarDate(sql.addTime(january(y, 1), "$n - 1", "0"), time, timezone, kind) { day ->
+                calendarDate(sql.addTime(january(y, 1), "$n - 1", "0"), time, timezone, kind, past = refuse?.let { sql.number(it(FailCode.TEMPORAL_FIELD_RANGE(PAST_YEAR_END), "CAST($n AS ${sql.textType})")) }) { day ->
                     "${whole(y, n)} AND $n >= 1 AND ${sql.year(day)} = $y"
                 }
             }
@@ -528,13 +533,13 @@ class Temporals(
     }
 
     /**
-     * [of] the date the timestamp [date] reads where [valid] holds of it, else of the day 0, and the fields of the time
-     * [time]. A moment's date is read as a date first: every store fails on a date's day 0, where Oracle reads a moment's
-     * text as a JSON value's, null where it is no moment.
+     * [of] the date the timestamp [date] reads where [valid] holds of it, else of the day 0, or [past] where it is given, a
+     * failure, and the fields of the time [time]. A moment's date is read as a date first: every store fails on a date's day 0,
+     * where Oracle reads a moment's text as a JSON value's, null where it is no moment.
      */
-    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, valid: (String) -> String): String =
+    private fun calendarDate(date: String, time: Map<String, String>, timezone: String?, kind: Temporal, past: String? = null, valid: (String) -> String): String =
         shared(listOf(date)) { (day) ->
-            val dayOfMonth = "CASE WHEN NOT (${valid(day)}) THEN 0 ELSE ${sql.extract("DAY", day)} END"
+            val dayOfMonth = "CASE WHEN NOT (${valid(day)}) THEN ${past ?: "0"} ELSE ${sql.extract("DAY", day)} END"
             dated(mapOf("year" to sql.year(day), "month" to sql.extract("MONTH", day), "day" to dayOfMonth), time, timezone, kind)
         }
 
@@ -688,7 +693,7 @@ class Temporals(
             // Beside a day of the week (no month or day can be), a year moves the date so many years, to February 28th from the
             // 29th of a common year, as Neo4j moves it, where alone it fails there.
             "dayOfWeek" in fields -> moveDay(sql.addMonths(day, "(${own("year")} - ${clockField(day, "year")}) * 12"), fields, time, offset, kind)
-            else -> shared(listOf(sql.local(of(DAY.associateWith { own(it) }, null, Temporal.DATE, givenYear = "year" in fields), Temporal.DATE))) { (checked) -> moveDay(checked, fields, time, offset, kind) }
+            else -> shared(listOf(sql.local(of(DAY.associateWith { own(it) }, null, Temporal.DATE, givenYear = "year" in fields, dayGiven = true), Temporal.DATE))) { (checked) -> moveDay(checked, fields, time, offset, kind) }
         }
     }
 
@@ -1833,8 +1838,11 @@ class Temporals(
         /** A SQL text literal, its text in the group, each `'` written twice. */
         private val LITERAL = Regex("""'((?:[^']|'')*)'""")
 
-        /** A day past its month's last, as a date made of fields on a store that reads it as null fails ([TemporalSql.readsBadDatesAsNull]). */
+        /** A day past its month's last, as a date made of fields fails ([of]'s `dayGiven`). */
         const val PAST_MONTH_END = "A date's day is past the last of its month, as Neo4j fails it:"
+
+        /** An ordinal day past its year's last, as a date made of a year and an ordinal day fails ([ofCalendar]). */
+        const val PAST_YEAR_END = "A date's ordinal day is past the last of its year, as Neo4j fails it:"
 
         /**
          * What a statement that works out a date or a moment whose year the store can't hold fails with, the year or the moment

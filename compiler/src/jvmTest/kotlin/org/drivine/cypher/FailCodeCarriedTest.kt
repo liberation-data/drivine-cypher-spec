@@ -43,7 +43,7 @@ class FailCodeCarriedTest {
                 // The gathered raise carries 22G03>22N01, whichever test held, on each store, as on SQLite.
                 gathered.map { (s, _) -> written(s) to FailCode.TYPE_MISMATCH } +
                 // Postgres and Oracle work these out in the SQL they are given, where SQLite calls a host function: the code is the SQL's.
-                (hosted + aggregates + approximate).filter { it.first in workedOut }.map { (s, code) -> written(s) to code }
+                (hosted + aggregates).filter { it.first in workedOut }.map { (s, code) -> written(s) to code }
         }
         for ((name, compiler) in compilers) for ((statement, code) in expected) {
             // Oracle refuses reduce() in a statement that writes.
@@ -55,25 +55,23 @@ class FailCodeCarriedTest {
             }
         }
         // The rest carry no code: integer division by zero the store fails itself (22012, ORA-01476), which failures.native maps;
-        // a duration scaled by NaN fails inside the store's temporal arithmetic function, whose body keeps its message alone until
-        // the store layout's next change; and a time's hour of 24 the SQL doesn't test, which Postgres and Oracle both read as
-        // midnight (`localtime({hour: 24})` gives 00:00:00, a datetime's the next day's), where Neo4j fails it (22007>22N11).
-        for ((name, compiler) in compilers) for ((statement, code) in (FailCodeSqliteTest.hosted + FailCodeSqliteTest.aggregates + FailCodeSqliteTest.approximate).filter { it.first in storesOwn }) {
+        // and a duration scaled by NaN fails inside the store's temporal arithmetic function, whose body keeps its message alone
+        // until the store layout's next change.
+        for ((name, compiler) in compilers) for ((statement, code) in (FailCodeSqliteTest.hosted + FailCodeSqliteTest.aggregates).filter { it.first in storesOwn }) {
             val sql = compiler().compile(FailCodeSqliteTest.written(statement)).sql
             if (listOf("'${code.code}|", "'${code.code};").any { it in sql }) wrong += "$name: $statement: ${code.code} carried, where the store fails it itself: move it to those carried"
         }
-        for ((statement, _) in FailCodeSqliteTest.hosted + FailCodeSqliteTest.aggregates + FailCodeSqliteTest.approximate) {
+        for ((statement, _) in FailCodeSqliteTest.hosted + FailCodeSqliteTest.aggregates) {
             if (statement !in workedOut + storesOwn + ownReading) wrong += "$statement: name it among those worked out, the store's own or read its own way"
         }
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
 
-    /** Those of [FailCodeSqliteTest.hosted], [FailCodeSqliteTest.aggregates] and [FailCodeSqliteTest.approximate] that Postgres's and Oracle's SQL fails, carrying the code. */
+    /** Those of [FailCodeSqliteTest.hosted] and [FailCodeSqliteTest.aggregates] that Postgres's and Oracle's SQL fails, carrying the code. */
     private val workedOut = setOf(
         "RETURN toInteger(p.big)",
         "RETURN p.n + 9223372036854775807",
         "RETURN duration({seconds: 9223372036854775807}) + duration({days: p.n})",
-        "RETURN date({year: 2021, month: 2, day: 29 + p.n})",
         "UNWIND [p.n, p.name] AS x RETURN percentileDisc(x, 0.5)",
     )
 
@@ -84,7 +82,6 @@ class FailCodeCarriedTest {
         "RETURN p.n / (p.n - 1)",
         "RETURN p.dur / (p.n - 1)",
         "RETURN p.dur * (p.f / 0.0 * 0.0)",
-        "RETURN localtime({hour: 23 + p.n})",
     )
 
     /**

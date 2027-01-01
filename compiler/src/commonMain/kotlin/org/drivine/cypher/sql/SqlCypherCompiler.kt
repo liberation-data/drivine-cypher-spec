@@ -10844,12 +10844,16 @@ abstract class SqlCypherCompiler(
                     writtenDuration(written)?.let { return taggedLiteral(kind, it) }
                     return of(temporals.ofMap(durationOfMap(function, written, fields), fields.keys))
                 }
+                // A date of the calendar's other fields, each written, is worked out here, and refused where a field is past its range
+                // in that year, as Neo4j fails it; one of a field read is the store's to work out.
+                val calendared = if (fields.keys.any { it in Temporals.CALENDAR_FIELDS }) calendarDate(function, written) else null
                 // A field that is null is given as its least, as Neo4j gives it: the year 0, the first month or day, and no time (#534).
-                // A fraction past its range fails, as Neo4j fails it (22N03), where the stores carried it into the wrong digits:
-                // written, as the statement compiles, and read or given, as the row reaches it (#880).
+                // A field past its range fails, as Neo4j fails it (22N11, a fraction 22N03), where the stores carried it into the next
+                // field, gave null or failed with their own error: written, as the statement compiles, and read or given, as the row
+                // reaches it (#880, #885).
                 val numbers = written.entries.filter { it.first != "timezone" }.associate { (key, value) ->
                     val number = wholeField(function.name, key, value, fields.getValue(key), "${OVER_LEAST[key] ?: 0}")
-                    key to (fractionRanged(function.name, key, fields.keys, value, number) ?: number)
+                    key to (fieldRanged(function.name, key, fields.keys, value, number) ?: number)
                 }
                 // A zone the statement writes or a parameter gives is read here: one by name, which no store's text holds yet,
                 // an offset with seconds, and a text that is no zone are refused rather than given as null, or on SQLite failing
@@ -10862,14 +10866,14 @@ abstract class SqlCypherCompiler(
                 val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { zoneText(it) }
                 val guard = zoneGuard(function, zoneWritten, zoneJson)
                 if (fields.keys.any { it in Temporals.CALENDAR_FIELDS }) {
-                    val date = calendarDate(function, written)
-                    if (date != null) {
-                        val day = mapOf("year" to "${date.year}", "month" to "${date.month.number}", "day" to "${date.day}")
+                    if (calendared != null) {
+                        val day = mapOf("year" to "${calendared.year}", "month" to "${calendared.month.number}", "day" to "${calendared.day}")
                         return of(guard(temporals.of(numbers - Temporals.CALENDAR_FIELDS + day, timezone, kind)))
                     }
                     return of(guard(temporals.ofCalendar(numbers, timezone, kind)))
                 }
-                return of(guard(temporals.of(numbers, timezone, kind)))
+                // A time's day is no date's: its fields of a date are taken as they were, untested here or as the row reaches it ([Temporals.of]).
+                return of(guard(temporals.of(numbers, timezone, kind, dayGiven = dated && pastMonthEnd(function.name, written))))
             }
             fun refused(noun: String): Nothing = throw CompilerException("${function.name}() takes a text or a map of its fields, not $noun, as in Neo4j.")
             val given = when (val argument = arguments.single()) {
@@ -10954,26 +10958,59 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * [number], the SQL number of the fraction [key] of a date or a time [function] makes of a map of the fields [keys],
-         * [written] so, tested for its range as Neo4j tests it (#880): a millisecond runs to 999, a microsecond to 999999 or to
-         * 999 beside a millisecond, and a nanosecond to 999999999, or to 999999 beside a millisecond, or to 999 beside a
-         * microsecond. A number written past it is refused as the statement compiles; one read or given fails as the row reaches
-         * it. Null where [number] needs no test: [key] is no fraction, or [written] is null, which is the least, or a number
-         * within the range.
+         * [number], the SQL number of the field [key] of a date or a time [function] makes of a map of the fields [keys], [written]
+         * so, tested for its range as Neo4j tests it ([overRange]): a month runs from 1 to 12, an hour from 0 to 23, a millisecond
+         * to 999, a microsecond to 999999 or to 999 beside a millisecond, and a nanosecond to 999999999, or to 999999 beside a
+         * millisecond, or to 999 beside a microsecond (#880, #885). Null where [number] needs no test: see [ranged].
          */
-        private fun fractionRanged(function: String, key: String, keys: Set<String>, written: Expression, number: String): String? {
-            if (key != "millisecond" && key != "microsecond" && key != "nanosecond") return null
-            val (ranged, beside) = overRange(key, keys)
-            val range = ranged ?: return null
-            val outOfRange = "$function() takes a $key from ${range.first} to ${range.last}${beside?.let { " beside a $it" } ?: ""}, not"
+        private fun fieldRanged(function: String, key: String, keys: Set<String>, written: Expression, number: String): String? {
+            val (range, beside) = overRange(key, keys)
+            return ranged(key, range, range?.let { "$function() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${it.first} to ${it.last}${beside?.let { b -> " beside a $b" } ?: ""}, not" }, written, number)
+        }
+
+        /**
+         * [number], the SQL number of the field [key] of a temporal value a map makes or lays over another, [written] so, tested
+         * for its [range] as Neo4j tests it, failing with [outOfRange] and the number: a number written past it is refused as the
+         * statement compiles, and one read or given fails as the row reaches it, with Neo4j's code ([rangeCode]), where a store
+         * carried it into the next field, dropped it, gave null or failed with its own error (#878, #880, #885). Null where
+         * [number] needs no test: [key] has no [range], or [written] is null, which is the least, or a number within it.
+         */
+        private fun ranged(key: String, range: LongRange?, outOfRange: String?, written: Expression, number: String): String? {
+            if (range == null) return null
             val literal = writtenLiteral(written)
             return when (val value = literal?.value) {
                 null -> if (literal != null) null else shared(number) { (n) ->
-                    "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(FailCode.FRACTION_RANGE(outOfRange), n)} END"
+                    "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(rangeCode(key)(outOfRange!!), n)} END"
                 }
                 is Long, is Int -> if ((value as Number).toLong() in range) null else throw CompilerException("$outOfRange $value.")
                 else -> null
             }
+        }
+
+        /**
+         * Whether the day of the date the map [written], the argument of [function], makes of a year, a month and a day may be past
+         * its month's last, which the store then tests as the row reaches it, as Neo4j fails it (22007>22N11): a day read, or a day
+         * past the 28th beside a year or a month read. Where each is written, a day past its month's last is refused here, as one
+         * past its range is; a field written as null is its least (#885).
+         */
+        private fun pastMonthEnd(function: String, written: Expression.MapLiteral): Boolean {
+            val entries = written.entries.toMap()
+            val day = entries["day"] ?: return false
+            // The number written for [key], its least where it is left out or null; null where it is read.
+            fun literal(key: String): Long? {
+                val value = entries[key] ?: return if (key == "year") 0L else 1L
+                val number = (writtenLiteral(value) ?: return null).value as? Number
+                return number?.toLong() ?: if (key == "year") 0L else 1L
+            }
+            val d = literal("day") ?: return true
+            if (d <= 28) return false
+            val year = literal("year") ?: return true
+            val month = literal("month") ?: return true
+            // A year past Neo4j's fails as the row reaches it ([Temporals.of]), and a month past its range was refused above.
+            val y = runCatching { CommonTime.checkYear(year) }.getOrNull() ?: return false
+            val last = CommonTime.lengthOfMonth(y, month.toInt())
+            if (d > last) throw CompilerException("$function() takes a day from 1 to $last in $year-${month.toString().padStart(2, '0')}, not $d.")
+            return false
         }
 
         /**
@@ -11183,24 +11220,13 @@ abstract class SqlCypherCompiler(
             val date = datetime ?: base("date", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.DATE))
             val time = datetime ?: base("time", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME, Temporal.TIME, Temporal.LOCAL_TIME))
             var fields = entries.filterKeys { it !in Temporals.SELECTORS && it != "timezone" }.mapValues { (key, value) ->
-                val (range, beside) = overRange(key, keys)
-                // What the field fails with past its range, before the number given.
-                val outOfRange = range?.let { "$name() takes ${FIELD_NOUNS[key] ?: "a $key"} from ${it.first} to ${it.last}${beside?.let { b -> " beside a $b" } ?: ""}, not" }
-                when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else {
-                        val read = wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
-                        // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
-                        // fails it (22N03), where a store carried it into the next field or gave null (#878).
-                        if (range == null) read else shared(read) { (n) ->
-                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(rangeCode(key)(outOfRange!!), n)} END"
-                        }
-                    }
-                    is Long, is Int -> {
-                        if (range != null && (literal as Number).toLong() !in range) throw CompilerException("$outOfRange $literal.")
-                        "$literal"
-                    }
+                val number = when (val literal = writtenLiteral(value)?.value) {
+                    null -> if (value is Expression.Literal) "${OVER_LEAST[key] ?: 0}" else wholeRead(name, key, comparable(json(expression(value, scope))), "${OVER_LEAST[key] ?: 0}")
+                    is Long, is Int -> "$literal"
                     else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
+                // Past its field's range, written, it is refused; read from the store or given, it fails as the row reaches it (#878).
+                fieldRanged(name, key, keys, value, number) ?: number
             }
             val zoneRead = entries["timezone"]?.takeUnless { it is Expression.Parameter && given(it) is String }
             val zoneJson = zoneRead?.takeUnless { it is Expression.Literal }?.let { comparable(json(expression(it, scope))) }
@@ -11452,23 +11478,13 @@ abstract class SqlCypherCompiler(
                     "${function.name}() takes $name from ${it.first} to ${it.last}$beside, not"
                 }
                 val number = when (val literal = writtenLiteral(value)?.value) {
-                    null -> if (value is Expression.Literal) "$least" else {
-                        val read = wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
-                        // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
-                        // fails it (22N03), where each store carried it into the next field, dropped it or gave null (#878).
-                        if (range == null) read else shared(read) { (n) ->
-                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(rangeCode(key)(outOfRange!!), n)} END"
-                        }
-                    }
-                    is Long, is Int -> {
-                        if (range != null && (literal as Number).toLong() !in range) {
-                            throw CompilerException("$outOfRange $literal.")
-                        }
-                        "$literal"
-                    }
+                    null -> if (value is Expression.Literal) "$least" else wholeRead(function.name, key, comparable(json(expression(value, scope))), "$least")
+                    is Long, is Int -> "$literal"
                     else -> throw CompilerException("${function.name}() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
-                key to number
+                // Past its range, written, it is refused; read from the store or given, it fails as the row reaches it, where each
+                // store carried it into the next field, dropped it or gave null (#878).
+                key to (ranged(key, range, outOfRange, value, number) ?: number)
             }
             return Temporals.Overrides(numbers, timezone)
         }

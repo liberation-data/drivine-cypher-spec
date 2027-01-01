@@ -27,7 +27,6 @@ class FailCodeSqliteTest {
         for ((statement, code) in reads + hosted + aggregates) expect(written(statement), code)
         for ((statement, code) in writes + hostedWrites) expect(statement, code)
         for ((statement, _) in gathered) expect(written(statement), FailCode.TYPE_MISMATCH)
-        for ((statement, _) in approximate) expect(written(statement), FailCode.INVALID_VALUE)
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
 
@@ -72,7 +71,7 @@ class FailCodeSqliteTest {
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
-            for ((statement, _) in reads + hosted + gathered + approximate) assertEquals("[]", store.run(written(statement, 999)), statement)
+            for ((statement, _) in reads + hosted + gathered) assertEquals("[]", store.run(written(statement, 999)), statement)
             for ((statement, _) in aggregates) assertEquals("[null]", store.run(written(statement, 999)), statement)
         }
     }
@@ -153,6 +152,26 @@ class FailCodeSqliteTest {
             "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hours)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
+            // A field of a map of fields alone read past its range, and a day past its month's or its year's last, as Neo4j 2026.11.0
+            // failed each (#885): where Postgres and Oracle carried it into the next field, gave null or failed with their own error.
+            "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localtime({hour: -p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localtime({hour: 1, minute: 59 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN time({hour: 1, minute: 0, second: 59 + p.n, timezone: '+01:00'})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localdatetime({year: 2021, month: 4, day: 15, hour: -p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN datetime({year: 2021, month: 12 + p.n, day: 1})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2020, month: 1, day: 31 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, month: 4, day: 30 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2020 + p.n, month: 2, day: 29})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN localdatetime({year: 2021, month: 1 + p.n, day: 31, hour: 10})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, week: 53 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, week: 1, dayOfWeek: 7 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, ordinalDay: 365 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2020 + p.n, ordinalDay: 366})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, quarter: 4 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, quarter: 1, dayOfQuarter: 92 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({date: date('2021-04-15'), day: 30 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
+            "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
         )
 
         /** Each statement SQLite fails in `drivine_fail` by name, or in one of the module's host functions, and the code Neo4j failed it with. */
@@ -206,16 +225,6 @@ class FailCodeSqliteTest {
             "RETURN date(p.flag)" to FailCode.TEMPORAL_CALL,
         )
 
-        /**
-         * Each statement SQLite fails in `drivine_temporal`, reading a text the compiled SQL made of a map's fields, and the code Neo4j
-         * failed it with: the function can't tell such a text from one the statement read, so it carries the code of a text read,
-         * 22000>22N11, approximate (host.yaml's "The fail channel's code") until a value made of fields fails such a field itself (#885).
-         */
-        internal val approximate = listOf(
-            "RETURN localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-            "RETURN date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_FIELD_RANGE,
-        )
-
         /** Each statement that writes, and the code Neo4j failed it with. */
         internal val writes = listOf(
             "MERGE (:Q {k: null})" to FailCode.MERGE_NULL,
@@ -242,16 +251,13 @@ class FailCodeSqliteTest {
          * The statements whose failure Neo4j 2026.11.0 reports with another error code than its code's, beside the same chain, and
          * that code, as the host function carries it after the chain: `toInteger()` of a text past a long's range a `TypeError`, a
          * pattern Java can't read a `SemanticError`, and a temporal value's text that names no day or a time zone by no name a zone
-         * has a `SyntaxError`, which `drivine_temporal` carries for a text the compiled SQL made of a map's fields too ([approximate]),
-         * where Neo4j gives `ArgumentError`.
+         * has a `SyntaxError`.
          */
         private val neo4jOwn = mapOf(
             "toInteger(p.big)" to FailCode.TO_INTEGER_RANGE,
             "=~ p.pat" to FailCode.REGEX_INVALID,
             "date(p.bad)" to FailCode.TEMPORAL_TEXT_INVALID,
             "localdatetime(p.bad + 'T10:00')" to FailCode.TEMPORAL_TEXT_INVALID,
-            "localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
-            "date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
         )
 
         /** [statement] over the seed's node [id], in a statement that writes. */

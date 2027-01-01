@@ -36,11 +36,9 @@ internal object HostTemporal {
     /**
      * A text that is no temporal value, as `drivine_temporal` fails on one, naming it, with Neo4j's code for a temporal value's text
      * it can't read, 22000>22N11, and the error code Neo4j gives a text that names no day or a time zone by no name a zone has,
-     * `SyntaxError` ([FailCode.TEMPORAL_TEXT_INVALID]) (liberation-data/drivine-cypher-spec#1019). The code is approximate: the
-     * function can't tell a text the statement read from one the compiled SQL made of a map's fields, which Neo4j fails with
-     * 22007>22N11 and `ArgumentError` where a field is past its range (a day past its month's end, an hour past 23), and gives the
-     * code of the more common, a text read, until a value made of fields fails such a field itself, before it reaches the function
-     * (liberation-data/drivine-cypher-spec#885).
+     * `SyntaxError` ([FailCode.TEMPORAL_TEXT_INVALID]) (liberation-data/drivine-cypher-spec#1019). A text the compiled SQL makes of
+     * a map's fields never reaches it with a field past its range (a day past its month's end, an hour past 23): the SQL fails
+     * such a field first, with Neo4j's 22007>22N11 and `ArgumentError` (liberation-data/drivine-cypher-spec#885).
      */
     private class NoTemporalValue(text: String, reason: String) :
         IllegalArgumentException(FailCode.INVALID_VALUE("'$text' is no temporal value: $reason", FailCode.TEMPORAL_TEXT_INVALID).text)
