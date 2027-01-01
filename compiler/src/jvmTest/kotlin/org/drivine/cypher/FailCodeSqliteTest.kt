@@ -55,15 +55,17 @@ class FailCodeSqliteTest {
 
     @Test
     fun `a zone read as the statement runs that is no offset fails as not held, where SQLite holds a zone by name`() {
-        // zoneText's guard, on a store that holds zones by name (SQLite alone): a zone by name, or an offset of hours alone, that
-        // a row gives is no offset the SQL reads, and fails as not compiled yet (DRIVINE_NOT_HELD) before the host reads it (#255).
-        // A parameter's zone is read as the statement compiles instead, and Postgres and Oracle, which hold none, write no guard.
+        // zoneText's guard, on a store that holds zones by name (SQLite alone): a zone by name that a row gives is no offset the
+        // SQL reads, and fails as not compiled yet (DRIVINE_NOT_HELD) before the host reads it (#255); an offset of hours alone,
+        // which Neo4j reads as no zone, fails as Neo4j fails it, 22000>22N11 and SyntaxError (#1045). A parameter's zone is read as
+        // the statement compiles instead.
         val wrong = mutableListOf<String>()
-        for (zone in listOf("Europe/Berlin", "+01")) SqliteStore().use { store ->
+        for ((zone, code) in listOf("Europe/Berlin" to FailCode.DRIVINE_NOT_HELD, "+01" to FailCode.INVALID_VALUE)) SqliteStore().use { store ->
             store.run("CREATE (:Z {id: 1, zone: '$zone'})")
             val outcome = store.run("MATCH (p:Z {id: 1}) SET p.t = 1 RETURN datetime({year: 2020, timezone: p.zone})")
-            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
-            if (read != FailCode.DRIVINE_NOT_HELD || "is not compiled to SQL yet: $zone" !in outcome) wrong += "$zone: $read read, of $outcome"
+            val read = if (outcome.startsWith("fails: ")) FailCode.carried(outcome) else null
+            val neo4j = if (code == FailCode.INVALID_VALUE) FailCode.TEMPORAL_TEXT_INVALID else null
+            if (read != Carried(code, neo4j) || !outcome.contains(": $zone")) wrong += "$zone: $read read, of $outcome"
         }
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }

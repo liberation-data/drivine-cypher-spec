@@ -31,9 +31,17 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /**
      * The regular expression [pattern], one of [Temporal]'s or of an offset's, as [matches], [group] and [replace] are given it on this store:
-     * as it is, where `^` is the text's start and `$` its end, as Postgres's and Oracle's read them.
+     * as it is, where `^` is the text's start and `$` its end, as Postgres reads them. Oracle's `$` matches before a line
+     * break that ends the text too: [whole] writes a test of the whole of a text.
      */
     open fun regex(pattern: String): String = pattern
+
+    /**
+     * [pattern], which ends with `$`, as [regex] writes it, ending at the text's end alone: a test of the whole of a text, as
+     * of a time zone read as the statement runs. Oracle's `$` matches before a line break that ends the text too, where
+     * `'+01:00\n'` read as an offset gave a value that Neo4j fails (liberation-data/drivine-cypher-spec#1045).
+     */
+    open fun whole(pattern: String): String = regex(pattern)
 
     /** The text [text] as a number: null where it is null or empty. */
     abstract fun number(text: String): String

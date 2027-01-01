@@ -11315,9 +11315,13 @@ abstract class SqlCypherCompiler(
         /**
          * The offset the zone [zone] is, as `CommonTime.offsetId` writes it. A zone by name, which no store's text holds yet,
          * and an offset with seconds, which no store's text or Oracle's TIMESTAMP WITH TIME ZONE holds, are refused, as is a
-         * text that is no zone (drivine4j#424).
+         * text that is no zone (drivine4j#424), and an offset Neo4j doesn't read, though `ZoneOffset.of` does, `+0100` or `+01`
+         * (#1045).
          */
         private fun offset(zone: String): String {
+            // An offset is read only as Neo4j reads one, `+01:00` or `+01:00:00`: `+0100`, `+01` and the rest that
+            // ZoneOffset.of reads Neo4j fails (22000>22N11), so they are no time zone (#1045).
+            if ((zone.startsWith("+") || zone.startsWith("-")) && !Temporal.ZONE_OFFSET_REGEX.matches(zone)) throw CompilerException("'$zone' is no time zone.")
             val id = CommonTime.offsetId(zone)
             if (id == null) {
                 // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
@@ -11344,15 +11348,25 @@ abstract class SqlCypherCompiler(
          * fails it, naming the zone (#255).
          */
         private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
-            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.OFFSET}")))} THEN $z ELSE ${textFailure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), z)} END"
+            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE)))} THEN $z " +
+                "WHEN ${noZoneOffset(z)} THEN ${textFailure(NO_ZONE_OFFSET, z)} ELSE ${textFailure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), z)} END"
         }
+
+        /**
+         * Whether the text [z], a time zone read as the statement runs, starts with a sign and is no offset Neo4j reads, with
+         * seconds or none ([Temporal.ZONE_OFFSET]): Neo4j fails it (22000>22N11, `SyntaxError`), where the store's test of an
+         * offset took `+0100`, `+24:00` and `+01:60` and gave a value (#1045). Null where [z] is.
+         */
+        private fun noZoneOffset(z: String): String =
+            "${temporalSql.matches(z, literal(temporalSql.regex("^[+-]")))} AND NOT ${temporalSql.matches(z, literal(temporalSql.whole("^${Temporal.ZONE_OFFSET_SECONDS}$")))}"
 
         /**
          * What a temporal value [function] makes in the time zone [written] is passed through, its JSON being [zone]. A
          * zone the statement writes, or a parameter gives, as a text is read with [offset] here, and the value is as it is;
          * one written, or a parameter that gives, as no text is refused. A zone an expression gives, which the store reads as the statement
          * runs, fails the statement where it is given and is no offset the store's text reads, as a zone by name or an
-         * offset with seconds is, or as a value that is no text is, rather than give null in its place (drivine4j#424). A zone
+         * offset with seconds is, or as a value that is no text is, rather than give null in its place (drivine4j#424); one
+         * that starts with a sign and is no offset Neo4j reads fails as Neo4j fails it, 22000>22N11 (#1045). A zone
          * that is null fails too, as Neo4j fails it, written or given as the statement compiles (#534).
          */
         private fun zoneGuard(function: Expression.Function, written: Expression?, zone: String?): (String) -> String {
@@ -11371,12 +11385,13 @@ abstract class SqlCypherCompiler(
                     else -> throw CompilerException("${function.name}() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(given)}.")
                 }
             }
-            val read = literal(temporalSql.regex("^${Temporal.OFFSET}"))
+            val read = literal(temporalSql.whole(Temporal.ZONE))
             return { made ->
                 shared(made, zone) { (value, x) ->
                     shared(text(x)) { (z) ->
                         "CASE WHEN $z IS NOT NULL AND ${temporalSql.matches(z, read)} THEN $value " +
                             "WHEN ${isJsonNull(x)} THEN ${text(scalar(failureOf(FailCode.TEMPORAL_FIELD_TYPE(TEMPORAL_FIELD), literal("${function.name}() takes a time zone, not null"), x)))} " +
+                            "WHEN ${noZoneOffset(z)} THEN ${text(scalar(textFailure(NO_ZONE_OFFSET, z)))} " +
                             "ELSE ${text(scalar(failure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), "COALESCE($z, ${typeOf(x)})")))} END"
                     }
                 }
@@ -14935,7 +14950,16 @@ abstract class SqlCypherCompiler(
          * What a statement fails with where a time zone an expression gives is no offset a store's text reads (drivine4j#424),
          * named by its text, or by its kind where it is no text.
          */
-        const val ZONE_NOT_COMPILED = "A time zone that is not Z or an offset of hours and minutes (+hh:mm), such as a zone by name, an offset with seconds, '+01' or a value that is no text, is not compiled to SQL yet:"
+        const val ZONE_NOT_COMPILED = "A time zone that is not Z or an offset of hours and minutes (+hh:mm), such as a zone by name, an offset with seconds or a value that is no text, is not compiled to SQL yet:"
+
+        /**
+         * What a statement fails with where a time zone an expression gives starts with a sign and is no offset Neo4j reads,
+         * as Neo4j fails it: 22000>22N11, with the error code `SyntaxError` it gives a time zone it can't read (#1045).
+         */
+        val NO_ZONE_OFFSET = FailCode.INVALID_VALUE(
+            "A time zone that starts with + or - is an offset of two-digit hours, minutes and seconds, +hh:mm or +hh:mm:ss, at most 18:00, as in Neo4j:",
+            FailCode.TEMPORAL_TEXT_INVALID,
+        )
 
         /** Why a statement that writes [what] as a property fails, as Neo4j fails it, in [NULL_ITEM]'s words (drivine4j#820). */
         fun notProperty(what: String) = "A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j."
