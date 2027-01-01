@@ -69,6 +69,21 @@ class CompileJsonTest {
     }
 
     @Test
+    fun aRefusalsFailureQuotingAQuoteABackslashANewlineAndABarStaysJsonAndReadsItsCodeBack() {
+        // A written text that is no date, quoted in the refusal and its failure (#1047): the answer is JSON on every target, the
+        // failure is the code, its bar, and the refusal's message byte for byte, and the bars the value holds are never read.
+        val text = "a\"b\\c|22N38>22N03|d\ne\t\u0001😀"
+        val cypher = "RETURN date('${text.replace("\\", "\\\\").replace("'", "\\'")}')"
+        val request = StringBuilder("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"cypher\": ").also { TypedJson.write(cypher, it) }.append('}')
+        val answer = CypherJson.readTree(CompileJson.compile(request.toString()))
+        val refusal = answer["refusal"]!!.textValue()!!
+        assertTrue(text in refusal, refusal)
+        val failure = answer["failure"]!!.textValue()!!
+        assertEquals("22007>22N36|$refusal", failure)
+        assertEquals(org.drivine.cypher.sql.Carried(org.drivine.cypher.sql.FailCode.TEMPORAL_PARSE, "Neo.ClientError.Statement.SyntaxError"), org.drivine.cypher.sql.FailCode.refused(failure))
+    }
+
+    @Test
     fun aRequestThatIsNoRequestSaysWhatItLacks() {
         val cases = mapOf(
             "{\"store\": 1, \"graph\": {\"name\": \"g\"}, \"cypher\": \"RETURN 1\"}" to "A request names its store: postgres, oracle or sqlite.",

@@ -45,10 +45,19 @@ internal object Patterns {
      * what each engine last kept, which differ where it may match nothing (`(a?)+b\1`); and under the flag `x` a space may
      * stand between a group and its quantifier. So none of those is answered, rather than each told apart.
      */
-    fun refusal(pattern: String): String? {
+    fun refusal(pattern: String): String? = refusalFailure(pattern)?.message
+
+    /**
+     * [refusal] as the failure it carries (liberation-data/drivine-cypher-spec#1047): a backreference in a character class,
+     * which Java refuses, as Neo4j fails a pattern it can't read (22000>22N11, `SemanticError`), and every other as
+     * [FailCode.DRIVINE_NOT_HELD], as Neo4j answers it, and as a pattern worked out as the statement runs fails. Null where
+     * [refusal] is.
+     */
+    fun refusalFailure(pattern: String): Failure? {
         val read = scan(pattern)
-        val why = read.found.firstNotNullOfOrNull { it.refused(read) } ?: return null
-        return "The regular expression '$pattern' writes a backreference ${why.first}, ${why.second}: $ANSWERED"
+        val (reference, why) = read.found.firstNotNullOfOrNull { found -> found.refused(read)?.let { found to it } } ?: return null
+        val message = "The regular expression '$pattern' writes a backreference ${why.first}, ${why.second}: $ANSWERED"
+        return if (reference.inClass) FailCode.INVALID_VALUE(message, FailCode.REGEX_INVALID) else FailCode.DRIVINE_NOT_HELD(message)
     }
 
     /**

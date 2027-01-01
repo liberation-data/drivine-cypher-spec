@@ -2998,10 +2998,12 @@ cases:
         cypher: "CREATE (n:CyWrite {b: [$i]})"
         parameters: {i: {$float: "Infinity"}}
         error: "A statement that writes is given NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [sqlite]
         cypher: "CREATE (n:CyWrite {a: $p})"
         parameters: {p: {$float: "NaN"}}
         error: "A statement that writes is given NaN, which SQLite's JSON holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - note: "The two infinities stored are summed to NaN by a statement given neither (drivine4j#544)."
         only: [neo4j, oracle, sqlite]
         cypher: "CREATE (:CyWrite {b: $n})"
@@ -3509,26 +3511,32 @@ cases:
         cypher: "MATCH (n:CyWrite {id: 1}) SET n.a = $p"
         parameters: {p: {$float: "NaN"}}
         error: "A statement that writes is given NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [postgres]
         cypher: "MERGE (n:CyWrite {id: 2}) ON CREATE SET n.a = [$i]"
         parameters: {i: {$float: "-Infinity"}}
         error: "A statement that writes is given NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [sqlite]
         cypher: "MATCH (n:CyWrite {id: 1}) SET n.a = $p"
         parameters: {p: {$float: "NaN"}}
         error: "A statement that writes is given NaN, which SQLite's JSON holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [sqlite]
         cypher: "MERGE (n:CyWrite {id: 2}) ON CREATE SET n.a = [$p]"
         parameters: {p: {$float: "NaN"}}
         error: "A statement that writes is given NaN, which SQLite's JSON holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [postgres]
         cypher: "MERGE (n:CyWrite {id: 3, a: $p})"
         parameters: {p: {$float: "Infinity"}}
         error: "A statement that writes is given NaN or an infinity, which Postgres's `jsonb` holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [sqlite]
         cypher: "MERGE (n:CyWrite {id: 3, a: $p})"
         parameters: {p: {$float: "NaN"}}
         error: "A statement that writes is given NaN, which SQLite's JSON holds as no number: it would store another value in its place."
+        code: "DRIVINE_NOT_HELD"
       - only: [postgres, sqlite]
         cypher: "MATCH (n:CyWrite) RETURN [count(n), collect(n.a)]"
         rows: [[1, []]]

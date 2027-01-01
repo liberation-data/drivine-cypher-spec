@@ -12,7 +12,7 @@ import kotlinx.datetime.number
  */
 object CommonTime {
     /** As java.time's `DateTimeException`: a temporal the statement writes that is no date or time. */
-    class TemporalException(message: String) : IllegalArgumentException(message)
+    open class TemporalException(message: String) : IllegalArgumentException(message)
 
     /**
      * The id `ZoneOffset.of` gives [zone] where it is an offset: `Z`, `+h`, `+hh`, `+hh:mm`, `+hhmm`, `+hh:mm:ss`, `+hhmmss`,

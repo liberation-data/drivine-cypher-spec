@@ -1296,8 +1296,9 @@ abstract class SqlCypherCompiler(
      * simplest forms each reads a backreference its own way (#236).
      */
     private fun checkPattern(pattern: String) {
-        Patterns.refusal(pattern)?.let { throw CompilerException(it) }
-        storeRefusal(pattern)?.let { throw CompilerException(it) }
+        Patterns.refusalFailure(pattern)?.let { throw refusedAs(it.code, it.message, it.neo4j) }
+        // A pattern this store can't read as Java does, which Neo4j answers, as it does one worked out as the statement runs (#1047).
+        storeRefusal(pattern)?.let { throw refusedAs(FailCode.DRIVINE_NOT_HELD, it) }
     }
 
     /** The text bound at [marker], as a text of the store's. */
@@ -1309,7 +1310,7 @@ abstract class SqlCypherCompiler(
     /** [pattern] as this store reads it, null where it reads it as Java does: refused where it has nothing to write for it ([PatternWriter]). */
     private fun writtenPattern(pattern: String): String? {
         val written = PatternWriter.written(pattern, patternDialect ?: return null)
-        written.refusal?.let { throw CompilerException(it) }
+        written.refusal?.let { throw refusedAs(FailCode.DRIVINE_NOT_HELD, it) }
         return written.pattern
     }
 
@@ -3942,8 +3943,12 @@ abstract class SqlCypherCompiler(
             return when {
                 k !is Expression.Literal && k !is Expression.Parameter && !(k is Expression.Unary && value != null) ->
                     unsupported("A vector search whose number of neighbours is an expression")
-                whole == null -> throw CompilerException("db.index.vector.queryNodes() takes a whole number of neighbours, not ${describedGiven(k, value)}, as in Neo4j.")
-                whole !in 1..Int.MAX_VALUE -> throw CompilerException("db.index.vector.queryNodes() takes a number of neighbours from 1 to 2147483647, not $whole, as in Neo4j.")
+                // Null Neo4j fails as the search runs (22N06); a float written or a text given it types as it plans (22NB1, 22N27),
+                // and a float given it answers (measured), which is refused here, with no code, as before.
+                whole == null -> throw "db.index.vector.queryNodes() takes a whole number of neighbours, not ${describedGiven(k, value)}, as in Neo4j.".let {
+                    if (value == null) refusedAs(FailCode.VECTOR_NULL, it) else CompilerException(it)
+                }
+                whole !in 1..Int.MAX_VALUE -> throw refusedAs(FailCode.VECTOR_NEIGHBOURS, "db.index.vector.queryNodes() takes a number of neighbours from 1 to 2147483647, not $whole, as in Neo4j.")
                 k is Expression.Parameter -> parameters.count(k.name)
                 else -> whole.toString()
             }
@@ -3983,14 +3988,15 @@ abstract class SqlCypherCompiler(
                 is IntArray -> value.asList()
                 is LongArray -> value.asList()
                 else -> null
-            } ?: throw CompilerException("db.index.vector.queryNodes() takes its vector as a list of numbers, not ${if (value == null) "null" else "that"}, as in Neo4j.")
-            val numbers = list.map { (it as? Number)?.toDouble() ?: throw CompilerException("db.index.vector.queryNodes() takes its vector as a list of numbers, as in Neo4j: its coordinates must be finite.") }
-            if (numbers.any { !it.isFinite() }) throw CompilerException("db.index.vector.queryNodes() takes a vector whose coordinates are finite, as in Neo4j.")
+            } ?: throw refusedAs(if (value == null) FailCode.VECTOR_NULL else FailCode.VECTOR_TYPE, "db.index.vector.queryNodes() takes its vector as a list of numbers, not ${if (value == null) "null" else "that"}, as in Neo4j.")
+            val numbers = list.map { (it as? Number)?.toDouble() ?: throw refusedAs(FailCode.VECTOR_VALUE, "db.index.vector.queryNodes() takes its vector as a list of numbers, as in Neo4j: its coordinates must be finite.") }
+            // Neo4j fails NaN and an infinity given as a vector it can't measure (22NBG, measured).
+            if (numbers.any { !it.isFinite() }) throw refusedAs(FailCode.VECTOR_VALUE, "db.index.vector.queryNodes() takes a vector whose coordinates are finite, as in Neo4j.")
             if (numbers.size != index.dimensions) {
-                throw CompilerException("The index '${index.effectiveName}' is of vectors of ${index.dimensions} dimensions, and the query vector has ${numbers.size}, as Neo4j fails it.")
+                throw refusedAs(FailCode.VECTOR_DIMENSIONS, "The index '${index.effectiveName}' is of vectors of ${index.dimensions} dimensions, and the query vector has ${numbers.size}, as Neo4j fails it.")
             }
             if (index.similarity == SimilarityFunction.COSINE && numbers.all { it == 0.0 }) {
-                throw CompilerException("The index '${index.effectiveName}' measures by cosine, which a vector of no length has none of, as Neo4j fails it.")
+                throw refusedAs(FailCode.VECTOR_VALUE, "The index '${index.effectiveName}' measures by cosine, which a vector of no length has none of, as Neo4j fails it.")
             }
             return numbers
         }
@@ -5999,7 +6005,10 @@ abstract class SqlCypherCompiler(
                     // A map written, or a list written that holds one or a list, is no property, as Neo4j refuses it, and as drivine's saves do.
                     val written = item.value
                     if (written is Expression.MapLiteral || written is Expression.ListLiteral && written.items.any { it is Expression.MapLiteral || it is Expression.ListLiteral }) {
-                        throw CompilerException(notProperty(if (written is Expression.MapLiteral) "a map" else "a list of maps or lists"))
+                        val message = notProperty(if (written is Expression.MapLiteral) "a map" else "a list of maps or lists")
+                        // Neo4j fails a map, and a list that holds one, as of the wrong type (22N01), a list of lists as one no property holds (22N39).
+                        val map = written is Expression.MapLiteral || (written as Expression.ListLiteral).items.any { it is Expression.MapLiteral }
+                        throw refusedAs(if (map) FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST, message)
                     }
                     evaluateWritten(item.value, entries = false, target = row) { scope -> comparable(json(expression(item.value, scope))) }
                     if (table == nodes && item.key == Stamps.PROPERTY) execute("UPDATE $nodes SET stamp = ${text(VALUE)} WHERE nid = $row")
@@ -8162,7 +8171,14 @@ abstract class SqlCypherCompiler(
                         is Number -> org.drivine.cypher.text.JavaText.of(value)
                         else -> givenKind(expression, emptyMap())?.noun ?: "of another kind"
                     }
-                    throw CompilerException("SKIP and LIMIT take a whole number of 0 or more, and $${expression.name} is $described, as in Neo4j.")
+                    val refusal = "SKIP and LIMIT take a whole number of 0 or more, and $${expression.name} is $described, as in Neo4j."
+                    // Neo4j fails a number given that is negative or a float as the statement runs (22003), and null (22G03); a
+                    // value of another kind it types as it plans (22N27).
+                    throw when {
+                        value is Number -> refusedAs(FailCode.NUMBER_RANGE, refusal)
+                        value == null -> refusedAs(FailCode.TYPE_MISMATCH, refusal)
+                        else -> CompilerException(refusal)
+                    }
                 }
                 parameters.count(expression.name)
             }
@@ -10520,7 +10536,7 @@ abstract class SqlCypherCompiler(
             fun written(expression: Expression): Boolean = expression is Expression.Literal ||
                 (expression is Expression.Unary && expression.operator == Expression.Unary.Operator.NEGATE && written(expression.operand))
             if (written(left) && (right == null || written(right))) {
-                throw CompilerException("$LONG_OVERFLOW " + if (operator == null) "-($a)" else "$a ${NUMERIC_SYMBOLS[operator] ?: "+"} $b")
+                throw refusedAs(FailCode.ARITHMETIC_OVERFLOW, "$LONG_OVERFLOW " + if (operator == null) "-($a)" else "$a ${NUMERIC_SYMBOLS[operator] ?: "+"} $b")
             }
             return false
         }
@@ -10800,7 +10816,7 @@ abstract class SqlCypherCompiler(
                     // A text in another form Neo4j reads, ISO 8601's basic form, a week date or an ordinal day among them, is read
                     // as the extended form it is (#737). A text a parameter gives, or the store holds, is read in that form alone (#739).
                     val text = IsoTemporalText.extended(written.value as String, kind)
-                    Temporals.canonical(text, kind) ?: throw CompilerException("'${written.value}' is no ${function.name}.")
+                    Temporals.canonical(text, kind) ?: throw textRefusal(written.value as String, FailCode.TEMPORAL_PARSE, null, "'${written.value}' is no ${function.name}.")
                 } catch (e: IsoTemporalText.OffsetWithSeconds) {
                     // And one in a form the extended form doesn't write it in, `+020559` (#737).
                     unsupported("The offset with seconds '${e.offset}'")
@@ -10808,12 +10824,15 @@ abstract class SqlCypherCompiler(
                     // A moment in a zone by name at its local mean time, an offset of seconds, which no store's text holds yet (#255).
                     unsupported("A moment in the time zone '${e.zone}' at an offset of seconds, its local mean time,")
                 } catch (e: NumberFormatException) {
-                    throw CompilerException("'${written.value}' is no ${function.name}.", e)
+                    throw textRefusal(written.value as String, FailCode.TEMPORAL_PARSE, e, "'${written.value}' is no ${function.name}.")
                 } catch (e: IllegalArgumentException) {
                     // SPIKE: java.time's DateTimeException was caught here; kotlinx-datetime throws IllegalArgumentException.
-                    throw CompilerException("'${written.value}' is no ${function.name}: ${e.message}", e)
+                    val message = "'${written.value}' is no ${function.name}: ${e.message}"
+                    // A text of another form Neo4j reads is failed as Neo4j fails its part, where that was measured.
+                    if (e is IsoTemporalText.PastRange) throw e.code?.let { textRefusal(written.value as String, it, e, message, e.neo4j) } ?: CompilerException(message, e)
+                    throw textRefusal(written.value as String, FailCode.INVALID_VALUE, e, message, FailCode.TEMPORAL_TEXT_INVALID)
                 }
-                if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
+                if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw refusedAs(FailCode.DURATION_OVERFLOW, Temporals.pastRange("'${written.value}'"))
                 // A moment in a zone by name, on a store that holds none yet (#255).
                 Temporal.ZONE_REGEX.find(canonical)?.let {
                     if (!temporalSql.zonesHeld) unsupported("The time zone '${it.groupValues[1]}'")
@@ -10827,20 +10846,20 @@ abstract class SqlCypherCompiler(
                 val dated = kind == Temporal.DATE || kind == Temporal.LOCAL_DATE_TIME || kind == Temporal.DATE_TIME
                 val known = if (kind == Temporal.DURATION) DURATION_MAP_FIELDS else if (dated) INSTANT_MAP_FIELDS + Temporals.CALENDAR_FIELDS else INSTANT_MAP_FIELDS
                 // A time of day has no date to give, as Neo4j has it.
-                if (kind.instant && !dated) fields.keys.firstOrNull { it in Temporals.CALENDAR_FIELDS }?.let { throw CompilerException("${function.name}() takes no field $it.") }
+                if (kind.instant && !dated) fields.keys.firstOrNull { it in Temporals.CALENDAR_FIELDS }?.let { throw refusedAs(FailCode.TEMPORAL_FIELD_ASSIGN, "${function.name}() takes no field $it.") }
                 // Neo4j refuses `quarters` in a duration's map, though a duration has it as a field to read, and leaves it out where
                 // it is null, written or a parameter's, as any field (#533): the SQL stores took it as three months.
                 fun nullField(value: Expression) = value == Expression.Literal(null) || value is Expression.Parameter && given(value) == null
                 written.entries.firstOrNull { (key, value) -> kind == Temporal.DURATION && key == "quarters" && !nullField(value) }
-                    ?.let { throw CompilerException(QUARTERS_REFUSED) }
+                    ?.let { throw refusedAs(FailCode.TEMPORAL_FIELD_UNKNOWN, QUARTERS_REFUSED) }
                 fields.keys.firstOrNull { it !in known && !(kind == Temporal.DURATION && it == "quarters") }?.let { unsupported("${function.name}() of a map with $it") }
                 // A field of the time beside none of the one above it, as Neo4j refuses it (`{hour: 12, nanosecond: 1}`:
                 // "subsecond cannot be specified without minute"), where the stores made it with that one at 0 (#321).
                 if (kind.instant && kind != Temporal.DATE) timeFieldsInOrder(function.name, fields.keys)
                 // A map of no fields is no value, as Neo4j fails it: "missing temporal unit" (#534).
-                if (fields.isEmpty()) throw CompilerException("${function.name}() takes a map of at least one field, as in Neo4j, not {}.")
+                if (fields.isEmpty()) throw refusedAs(FailCode.TEMPORAL_FIELD_NULL, "${function.name}() takes a map of at least one field, as in Neo4j, not {}.")
                 if (kind == Temporal.DURATION) {
-                    durationPastRange(function, written)?.let { throw CompilerException(it) }
+                    durationPastRange(function, written)?.let { throw refusedAs(FailCode.DURATION_OVERFLOW, it) }
                     writtenDuration(written)?.let { return taggedLiteral(kind, it) }
                     return of(temporals.ofMap(durationOfMap(function, written, fields), fields.keys))
                 }
@@ -10871,7 +10890,7 @@ abstract class SqlCypherCompiler(
                 }
                 return of(guard(temporals.of(numbers, timezone, kind)))
             }
-            fun refused(noun: String): Nothing = throw CompilerException("${function.name}() takes a text or a map of its fields, not $noun, as in Neo4j.")
+            fun refused(noun: String): Nothing = throw refusedAs(FailCode.TEMPORAL_CALL, "${function.name}() takes a text or a map of its fields, not $noun, as in Neo4j.")
             val given = when (val argument = arguments.single()) {
                 is Value.Json -> argument.also { if (it.truth) refused("a truth value") }
                 is Value.Bool -> refused("a truth value")
@@ -10913,6 +10932,16 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * The refusal of a temporal value's [text] the statement writes that is none, [message], carrying [code] and Neo4j's error
+         * code [neo4j] (liberation-data/drivine-cypher-spec#1047): Neo4j fails a text of no temporal value's form as one it can't
+         * parse (22007>22N36), and one of the form that names no day, or a field past its range, as an invalid value (22000>22N11,
+         * `SyntaxError`). A text that names a time zone, in brackets, carries none yet: its code waits for the one reading of a zone
+         * that compile time and run time will share.
+         */
+        private fun textRefusal(text: String, code: FailCode, cause: Throwable?, message: String, neo4j: String? = code.neo4j): CompilerException =
+            if ('[' in text) CompilerException(message, cause) else refusedAs(code, message, neo4j, cause)
+
+        /**
          * The duration text [function] makes of the map [written], its fields' values [fields], as Neo4j makes one (#534): a field
          * that is null is left out, and one that is no number fails, the first written; then where every field is null it fails,
          * as there is no field ("missing temporal unit"); then a field that is NaN fails, and then one that is an infinity, as
@@ -10931,10 +10960,10 @@ abstract class SqlCypherCompiler(
                     null -> if (literal == null && key == "quarters") parameters.mayLeaveUnread((value as Expression.Parameter).name)
                         else if (literal == null) read += key to fields.getValue(key)
                     is Number -> given[key] = number(comparable(json(fields.getValue(key))))
-                    else -> throw CompilerException("$name() takes a number for $key, not ${writtenText(number)}.")
+                    else -> throw refusedAs(FailCode.DURATION_FIELD_TYPE, "$name() takes a number for $key, not ${writtenText(number)}.")
                 }
             }
-            if (given.isEmpty() && read.isEmpty()) throw CompilerException("$name() takes a field that isn't null, as in Neo4j.")
+            if (given.isEmpty() && read.isEmpty()) throw refusedAs(FailCode.TEMPORAL_FIELD_NULL, "$name() takes a field that isn't null, as in Neo4j.")
             if (read.isEmpty()) return temporals.duration(given)
             return shared(*read.map { comparable(json(it.second)) }.toTypedArray()) { xs ->
                 val keys = read.map { it.first }
@@ -10971,7 +11000,7 @@ abstract class SqlCypherCompiler(
                 null -> if (literal != null) null else shared(number) { (n) ->
                     "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(FailCode.FRACTION_RANGE(outOfRange), n)} END"
                 }
-                is Long, is Int -> if ((value as Number).toLong() in range) null else throw CompilerException("$outOfRange $value.")
+                is Long, is Int -> if ((value as Number).toLong() in range) null else throw refusedAs(FailCode.FRACTION_RANGE, "$outOfRange $value.")
                 else -> null
             }
         }
@@ -11000,7 +11029,7 @@ abstract class SqlCypherCompiler(
             return when (val number = literal?.value) {
                 null -> if (literal != null) least else wholeRead(function, key, comparable(json(value)), least, (value as? Value.Json)?.known == Value.Known.INTEGER)
                 is Long, is Int -> number(comparable(json(value)))
-                else -> throw CompilerException("$function() takes a whole number for $key, not ${writtenText(number)}.")
+                else -> throw refusedAs(FailCode.TEMPORAL_FIELD_TYPE, "$function() takes a whole number for $key, not ${writtenText(number)}.")
             }
         }
 
@@ -11071,24 +11100,24 @@ abstract class SqlCypherCompiler(
             val name = function.name
             val keys = written.entries.map { it.first }.toSet()
             val calendars = calendars(name, keys)
-            if ("dayOfWeek" in keys && "week" !in keys) throw CompilerException("$name() takes a day of the week beside a week.")
-            if ("dayOfQuarter" in keys && "quarter" !in keys) throw CompilerException("$name() takes a day of the quarter beside a quarter.")
+            if ("dayOfWeek" in keys && "week" !in keys) throw refusedAs(FailCode.TEMPORAL_FIELD_MISSING, "$name() takes a day of the week beside a week.")
+            if ("dayOfQuarter" in keys && "quarter" !in keys) throw refusedAs(FailCode.TEMPORAL_FIELD_MISSING, "$name() takes a day of the quarter beside a quarter.")
             if ("year" !in keys) {
                 // Neo4j makes an ordinal day of no year one of the year 0, which no store's date reaches.
                 if ("ordinalDay" in keys) unsupported("$name() of an ordinal day without a year")
-                throw CompilerException("$name() takes a year beside ${calendars.single().first}.")
+                throw refusedAs(FailCode.TEMPORAL_FIELD_MISSING, "$name() takes a year beside ${calendars.single().first}.")
             }
             val numbers = written.entries.filter { (key, _) -> key == "year" || key in Temporals.CALENDAR_FIELDS }.associate { (key, value) ->
                 key to when (val literal = (writtenLiteral(value) ?: return null).value) {
                     null -> CALENDAR_LEAST.getValue(key)
                     is Long -> literal
                     is Int -> literal.toLong()
-                    else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
+                    else -> throw refusedAs(FailCode.TEMPORAL_FIELD_TYPE, "$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
             }
             val year = numbers.getValue("year")
             fun field(key: String, label: String, last: Long, of: String = "") = (numbers[key] ?: 1L).also {
-                if (it !in 1L..last) throw CompilerException("$name() takes $label from 1 to $last$of, not $it.")
+                if (it !in 1L..last) throw refusedAs(FailCode.TEMPORAL_FIELD_RANGE, "$name() takes $label from 1 to $last$of, not $it.")
             }
             return try {
                 // A year past java.time's, as Neo4j's, fails here, where toInt() would wrap it into range.
@@ -11108,7 +11137,7 @@ abstract class SqlCypherCompiler(
                     }
                 }
             } catch (e: CommonTime.TemporalException) {
-                throw CompilerException("$name() takes no year $year: ${e.message}", e)
+                throw refusedAs(FailCode.TEMPORAL_FIELD_RANGE, "$name() takes no year $year: ${e.message}", rootCause = e)
             }
         }
 
@@ -11121,7 +11150,7 @@ abstract class SqlCypherCompiler(
                 "a month" to setOf("month", "day"), "a week" to setOf("week", "dayOfWeek"), "an ordinal day" to setOf("ordinalDay"),
                 "a quarter" to setOf("quarter", "dayOfQuarter"),
             ).filter { (_, fields) -> fields.any { it in keys } }
-            if (calendars.size > 1) throw CompilerException("$name() takes ${calendars[0].first} or ${calendars[1].first}, not both.")
+            if (calendars.size > 1) throw refusedAs(FailCode.TEMPORAL_FIELD_ASSIGN, "$name() takes ${calendars[0].first} or ${calendars[1].first}, not both.")
             return calendars
         }
 
@@ -11132,7 +11161,7 @@ abstract class SqlCypherCompiler(
          */
         private fun timeFieldsInOrder(name: String, keys: Set<String>) {
             listOf("minute" to "hour", "second" to "minute", "millisecond" to "second", "microsecond" to "second", "nanosecond" to "second").forEach { (field, above) ->
-                if (field in keys && above !in keys) throw CompilerException("$name() takes a $field beside ${FIELD_NOUNS[above] ?: "a $above"}.")
+                if (field in keys && above !in keys) throw refusedAs(FailCode.TEMPORAL_FIELD_MISSING, "$name() takes a $field beside ${FIELD_NOUNS[above] ?: "a $above"}.")
             }
         }
 
@@ -11156,27 +11185,29 @@ abstract class SqlCypherCompiler(
             val takes = (if (kind == Temporal.DATE) setOf("date") else if (!dated) setOf("time") else Temporals.SELECTORS) +
                 (if (dated) setOf("year", "month", "day") + Temporals.CALENDAR_FIELDS else emptySet()) +
                 (if (timed) TRUNCATION_TIME_FIELDS else emptySet()) + (if (kind.zoned) setOf("timezone") else emptySet())
-            keys.firstOrNull { it !in takes }?.let { throw CompilerException("$name() takes no field $it.") }
-            if ("datetime" in keys && ("date" in keys || "time" in keys)) throw CompilerException("$name() takes a datetime, or a date and a time, not both.")
+            keys.firstOrNull { it !in takes }?.let { throw refusedAs(fieldNotTaken(it), "$name() takes no field $it.") }
+            if ("datetime" in keys && ("date" in keys || "time" in keys)) throw refusedAs(FailCode.TEMPORAL_SELECT_BOTH, "$name() takes a datetime, or a date and a time, not both.")
             val calendar = calendars(name, keys).singleOrNull()
             if (dated && "date" !in keys && "datetime" !in keys) {
                 val whole = mapOf("a month" to setOf("year", "month", "day"), "a week" to setOf("year", "week", "dayOfWeek"),
                     "an ordinal day" to setOf("year", "ordinalDay"), "a quarter" to setOf("year", "quarter", "dayOfQuarter"))
                 if (calendar == null || !keys.containsAll(whole.getValue(calendar.first))) {
-                    throw CompilerException("$name() takes a date beside a time: a date, or a year with a month and a day, a week and a day of the week, an ordinal day, or a quarter and a day of the quarter.")
+                    throw refusedAs(FailCode.TEMPORAL_FIELD_MISSING, "$name() takes a date beside a time: a date, or a year with a month and a day, a week and a day of the week, an ordinal day, or a quarter and a day of the quarter.")
                 }
             }
             if (timed && "time" !in keys && "datetime" !in keys) timeFieldsInOrder(name, keys)
             fun base(key: String, kinds: List<Temporal>): Temporals.Base? {
                 val value = entries[key] ?: return null
                 val nouns = kinds.reversed().map { "a ${it.function}" }
-                fun refused(given: String): Nothing =
-                    throw CompilerException("$name() takes ${nouns.dropLast(1).joinToString(", ")} or ${nouns.last()} for $key, not $given.")
+                // Neo4j fails a value that is no temporal value as one it can't make the value of (22N25), and one of another
+                // kind as one whose date or time it can't read (22N15).
+                fun refused(given: String, code: FailCode = FailCode.TEMPORAL_CONSTRUCT): Nothing =
+                    throw refusedAs(code, "$name() takes ${nouns.dropLast(1).joinToString(", ")} or ${nouns.last()} for $key, not $given.")
                 if (value is Expression.Literal) refused(when (val v = value.value) { null -> "null"; is String -> "'$v'"; else -> org.drivine.cypher.text.JavaText.of(v) })
                 val given = expression(value, scope)
                 if (given !is Value.Json || given.truth) refused(if (given is Value.Bool || truthTyped(given)) "a truth value" else "a node, a relationship or a path")
                 given.known?.let { refused(it.noun) }
-                given.temporal?.let { if (it !in kinds) refused("a ${it.function}") }
+                given.temporal?.let { if (it !in kinds) refused("a ${it.function}", FailCode.TEMPORAL_FIELD_NAME) }
                 return Temporals.Base(if (given.temporal != null) tagTextOf(given) else tagText(comparable(inFlight(given))), given.temporal?.let { listOf(it) } ?: kinds)
             }
             val datetime = base("datetime", listOf(Temporal.DATE_TIME, Temporal.LOCAL_DATE_TIME))
@@ -11196,10 +11227,10 @@ abstract class SqlCypherCompiler(
                         }
                     }
                     is Long, is Int -> {
-                        if (range != null && (literal as Number).toLong() !in range) throw CompilerException("$outOfRange $literal.")
+                        if (range != null && (literal as Number).toLong() !in range) throw refusedAs(rangeCode(key), "$outOfRange $literal.")
                         "$literal"
                     }
-                    else -> throw CompilerException("$name() takes a whole number for $key, not ${writtenText(literal)}.")
+                    else -> throw refusedAs(FailCode.TEMPORAL_FIELD_TYPE, "$name() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
             }
             val zoneRead = entries["timezone"]?.takeUnless { it is Expression.Parameter && given(it) is String }
@@ -11411,12 +11442,12 @@ abstract class SqlCypherCompiler(
             val takes = (if (kind != Temporal.LOCAL_TIME && kind != Temporal.TIME) TRUNCATION_DATE_FIELDS else emptySet()) +
                 (if (kind != Temporal.DATE) TRUNCATION_TIME_FIELDS else emptySet()) + (if (kind.zoned) setOf("timezone") else emptySet())
             entries.forEach { (key, _) ->
-                if (key !in takes) throw CompilerException("${function.name}() takes no field $key.")
+                if (key !in takes) throw refusedAs(fieldNotTaken(key), "${function.name}() takes no field $key.")
                 if (key in TRUNCATION_FIELDS_NOT_COMPILED) unsupported("${function.name}() of a map with $key")
             }
             val keys = entries.map { it.first }.toSet()
-            if ("day" in keys && "dayOfWeek" in keys) throw CompilerException("${function.name}() takes a day or a day of the week, not both.")
-            if ("month" in keys && "dayOfWeek" in keys) throw CompilerException("${function.name}() takes a month or a day of the week, not both.")
+            if ("day" in keys && "dayOfWeek" in keys) throw refusedAs(FailCode.TEMPORAL_FIELD_ASSIGN, "${function.name}() takes a day or a day of the week, not both.")
+            if ("month" in keys && "dayOfWeek" in keys) throw refusedAs(FailCode.TEMPORAL_FIELD_ASSIGN, "${function.name}() takes a month or a day of the week, not both.")
             // The day of the week moves the value through the store's timestamp, which keeps no nanosecond past the microsecond.
             if ("nanosecond" in keys && "dayOfWeek" in keys) unsupported("${function.name}() of a map with nanosecond and dayOfWeek")
             val millis = "millisecond" in keys || unit == "millisecond"
@@ -11462,11 +11493,11 @@ abstract class SqlCypherCompiler(
                     }
                     is Long, is Int -> {
                         if (range != null && (literal as Number).toLong() !in range) {
-                            throw CompilerException("$outOfRange $literal.")
+                            throw refusedAs(rangeCode(key), "$outOfRange $literal.")
                         }
                         "$literal"
                     }
-                    else -> throw CompilerException("${function.name}() takes a whole number for $key, not ${writtenText(literal)}.")
+                    else -> throw refusedAs(FailCode.TEMPORAL_FIELD_TYPE, "${function.name}() takes a whole number for $key, not ${writtenText(literal)}.")
                 }
                 key to number
             }
@@ -13112,7 +13143,7 @@ abstract class SqlCypherCompiler(
                     arguments.forEach { requireKind(it, Value.Known.INTEGER) { kind -> "range() takes integers, not $kind, as in Neo4j." } }
                     // A step written or given as 0 would never reach the end.
                     if (function.arguments.getOrNull(2)?.let(::known).let { it is Long && it == 0L || it is Int && it == 0 }) {
-                        throw CompilerException("range() takes a step other than 0, as in Neo4j.")
+                        throw refusedAs(FailCode.ARGUMENT_VALUE, "range() takes a step other than 0, as in Neo4j.")
                     }
                     val (from, to) = arguments.map { number(comparable(json(it))) }
                     Value.Json(range(from, to, arguments.getOrNull(2)?.let { number(comparable(json(it))) } ?: "1"), list = true)
@@ -13255,7 +13286,7 @@ abstract class SqlCypherCompiler(
                     val given = arguments[1] as? Value.Json ?: throw CompilerException("${function.name}() takes a unit and a value.")
                     val fields = function.arguments.getOrNull(2)?.let { truncationFields(function, unit, to, it, scope) }
                     fun cut(text: String, from: Temporal) = temporals.truncate(unit, text, from, to, fields)
-                        ?: throw CompilerException("${function.name}() truncates to ${TemporalSql.UNITS.dropLast(1).joinToString(", ")} or ${TemporalSql.UNITS.last()}, not $unit.")
+                        ?: throw refusedAs(FailCode.TRUNCATE_UNIT, "${function.name}() truncates to ${TemporalSql.UNITS.dropLast(1).joinToString(", ")} or ${TemporalSql.UNITS.last()}, not $unit.")
                     val known = given.temporal?.takeIf { it.instant }
                     if (known != null) tagged(to, cut(tagTextOf(given), known))
                     else tagged(to, shared(comparable(inFlight(given))) { (x) -> temporals.byTag(tagKind(x), tagText(x)) { from, t -> cut(t, from) } })
@@ -14004,7 +14035,7 @@ abstract class SqlCypherCompiler(
             if (mode !is Expression.Literal && mode !is Expression.Parameter) unsupported("A rounding mode an expression gives")
             val name = given(mode) ?: return null
             val known = RoundingMode.entries.firstOrNull { it.name == name }
-                ?: throw CompilerException("round() rounds by CEILING, FLOOR, UP, DOWN, HALF_EVEN, HALF_UP, HALF_DOWN or UNNECESSARY, not ${org.drivine.cypher.text.JavaText.of(name)}.")
+                ?: throw refusedAs(FailCode.ROUNDING_MODE, "round() rounds by CEILING, FLOOR, UP, DOWN, HALF_EVEN, HALF_UP, HALF_DOWN or UNNECESSARY, not ${org.drivine.cypher.text.JavaText.of(name)}.")
             // It fails where rounding would change the number, which SQL has no way to say in a query.
             if (known == RoundingMode.UNNECESSARY) unsupported("round() by UNNECESSARY")
             return known
@@ -14034,7 +14065,8 @@ abstract class SqlCypherCompiler(
                 // Where the text is given, it is null, so the function gives null, or it is refused.
                 if (isGiven(subject)) {
                     if (given(subject) == null) return "CAST(NULL AS INTEGER)"
-                    throw CompilerException(outOfRange)
+                    // Neo4j fails a count below 0 as an argument out of its range (22N38), and one past an integer's as a number (22003).
+                    throw refusedAs(if (whole < 0) FailCode.ARGUMENT_VALUE else FailCode.NUMBER_RANGE, outOfRange)
                 }
                 // A failure of constants alone may be worked out before any row: this one reads the text.
                 val code = if (whole < 0) FailCode.ARGUMENT_VALUE else FailCode.NUMBER_RANGE
@@ -14948,6 +14980,15 @@ abstract class SqlCypherCompiler(
          * fails the key as a field by no name it has (22G05), not as one of another kind it can't process (22000).
          */
         val UNREAD_FIELDS = setOf("epochSeconds", "epochMillis", "timezone", "offset", "offsetMinutes", "offsetSeconds")
+
+        /**
+         * The code of a temporal value's map that names [key], which the value doesn't take: a field of another kind's or of
+         * another calendar's, as Neo4j 2026.11.0 fails one it can't assign (22N40), else a name no temporal value has a field of,
+         * as it fails one it can't process (22N12).
+         */
+        fun fieldNotTaken(key: String) =
+            if (key in INSTANT_MAP_FIELDS || key in Temporals.CALENDAR_FIELDS || key in Temporals.SELECTORS || key == "weekYear") FailCode.TEMPORAL_FIELD_ASSIGN
+            else FailCode.TEMPORAL_FIELD_MISSING
 
         /** What a field [key] of a temporal value out of its range fails with, as Neo4j fails it: a fraction of a second (22N03), any other field (22N11). */
         fun rangeCode(key: String) = if (key == "millisecond" || key == "microsecond" || key == "nanosecond") FailCode.FRACTION_RANGE else FailCode.TEMPORAL_FIELD_RANGE

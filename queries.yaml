@@ -1346,19 +1346,24 @@ cases:
       - note: "Below 0, written, bound or read from data, it fails."
         cypher: "RETURN left('hello', -1)"
         error: true
+        code: "22N38>22N03"
       - cypher: "RETURN substring('hello', -1, 2)"
         error: true
+        code: "22N38>22N03"
       - cypher: "RETURN substring('hello', 1, -1)"
         error: true
+        code: "22N38>22N03"
       - cypher: "RETURN right('hello', $n)"
         parameters: {n: -1}
         error: true
+        code: "22N38>22N03"
       - cypher: "UNWIND [-1] AS n RETURN left('hello', n)"
         error: true
       - note: "A negated parameter is negated first."
         cypher: "RETURN left('hello', -$n)"
         parameters: {n: 1}
         error: true
+        code: "22N38>22N03"
       - cypher: "RETURN [left('hello', -$m), substring('hello', -$m, -$l)]"
         parameters: {m: -1, l: -2}
         rows: [["h", "el"]]
@@ -1367,6 +1372,7 @@ cases:
         cypher: "RETURN left('hello', $n)"
         parameters: {n: 2147483648}
         error: true
+        code: "22003>22N03"
       - cypher: "RETURN [left('hello', 2147483647), right('hello', 2147483647), substring('hello', 1, 2147483647), left('hello', $m), substring('hello', 1, $m)]"
         parameters: {m: 2147483647}
         rows: [["hello", "hello", "ello", "hello", "ello"]]
@@ -1416,12 +1422,15 @@ cases:
         cypher: "RETURN left('hello', $n)"
         parameters: {n: -1.5}
         error: true
+        code: "22N38>22N03"
       - cypher: "RETURN left('hello', -$n)"
         parameters: {n: 2.7}
         error: true
+        code: "22N38>22N03"
       - cypher: "RETURN left('hello', $n)"
         parameters: {n: 1.0e+20}
         error: true
+        code: "22003>22N03"
       - cypher: "UNWIND $xs AS n RETURN left('hello', n)"
         parameters: {xs: [-1.5]}
         error: true
@@ -1685,6 +1694,7 @@ cases:
         cypher: "RETURN ['abb' =~ $p, 'bb' =~ $q, 'abab' =~ $r]"
         parameters: {p: "(a|b)+\\1", q: "(a|b)\\1", r: "((a)b)\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Written in the statement."
         only: [neo4j, sql]
         cypher: "RETURN ['abab' =~ '(ab)\\\\1', 'abac' =~ '(ab)\\\\1']"
@@ -1698,76 +1708,91 @@ cases:
         cypher: "RETURN 'a1' =~ $p"
         parameters: {p: "(a)[\\1]"}
         error: true
+        code: "22000>22N11;Neo.ClientError.Statement.SemanticError"
       - note: "Refused: past \\8."
         only: [sql]
         cypher: "RETURN 'abcdefghii' =~ $p"
         parameters: {p: "(a)(b)(c)(d)(e)(f)(g)(h)(i)\\9"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: with a digit after it, which Java reads apart and Postgres as one number."
         only: [sql]
         cypher: "RETURN 'aa0' =~ $p"
         parameters: {p: "(a)\\10"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group the pattern doesn't have."
         only: [sql]
         cypher: "RETURN 'a2' =~ $p"
         parameters: {p: "(a)\\2"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group that follows it."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "\\1(a)"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group that holds it."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "(a\\1)"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group in an alternative."
         only: [sql]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "(a)|\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group a quantifier lets match no times."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "(a)?\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group in a lookaround."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "(?=(a))\\1a"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: in a lookaround, where Postgres reads no backreference."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "(a)(?=\\1)a"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: past a group in a lookaround, which Postgres doesn't number, so Java's second group here is its first."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "(?=(a))(a)\\2"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: to a group repeated that may match nothing, which each engine repeats its own way once it has matched nothing: Java matches aba here."
         only: [sql]
         cypher: "RETURN 'aba' =~ $p"
         parameters: {p: "(a?)+b\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: in a pattern with a class within a class, which Postgres, reading no class within a class, reads as a group: Java matches acc here."
         only: [sql]
         cypher: "RETURN 'acc' =~ $p"
         parameters: {p: "[[a](b)](c)\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: in a pattern with a group of its own syntax, (?:…) among them, which Oracle reads none of, but for a leading flag group."
         only: [sql]
         cypher: "RETURN 'aca' =~ $p"
         parameters: {p: "(a)(?:b|c)\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: in a pattern with the flag x, where a space may stand between a group and its quantifier: Java reads this one as (a)?\\1."
         only: [sql]
         cypher: "RETURN 'aa' =~ $p"
         parameters: {p: "(?x)(a) ?\\1"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused as the statement runs: a pattern worked out then, here a parameter's key, which the compiler can't read for its form."
         only: [sql]
         cypher: "RETURN 'aa' =~ $m.p"
@@ -1809,6 +1834,7 @@ cases:
         cypher: "RETURN 'ab' =~ $p"
         parameters: {p: "a(?=b)b"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "(?: in a character class is three characters of it."
         only: [neo4j, postgres, sqlite]
         cypher: "RETURN [':' =~ $p, 'x' =~ $p]"
@@ -1819,6 +1845,7 @@ cases:
         cypher: "RETURN ':' =~ $p"
         parameters: {p: "[(?:]"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Worked out as the statement runs."
         only: [neo4j, postgres, sqlite]
         cypher: "WITH '(?:' + $b AS p RETURN 'x' =~ p"
@@ -1912,6 +1939,7 @@ cases:
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "\\R{2}"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Worked out: a negated class that holds a line break by a range or an escape, and one that holds a backslash and an n."
         only: [neo4j, postgres]
         cypher: "WITH $a + $b AS p, $a + $c AS q RETURN [$n =~ p, 'a' =~ p, $n =~ q, $t =~ ($a + $d)]"
@@ -1942,36 +1970,43 @@ cases:
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "[a-z&&[b]]"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: a negated class within a class."
         only: [postgres, oracle]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "[a[^b]]"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: a negated class that holds a negated one and more."
         only: [postgres, oracle]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "[^\\P{Alpha}b]"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: a property of Unicode's."
         only: [postgres, oracle]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "\\p{L}"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: \\X."
         only: [postgres, oracle]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "\\X"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: a word boundary on Oracle."
         only: [oracle]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "\\ba"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: ^ under (?m) past the first character, on Oracle."
         only: [oracle]
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "(?m)a\\n^b"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused: a possessive quantifier, on Oracle, and by Postgres itself."
         only: [postgres, oracle]
         cypher: "RETURN 'a' =~ $p"
@@ -1982,6 +2017,7 @@ cases:
         cypher: "RETURN 'a' =~ $p"
         parameters: {p: "(?m)a$\\nb"}
         error: true
+        code: "DRIVINE_NOT_HELD"
       - note: "Refused as the statement runs, worked out: \\b."
         only: [postgres, oracle]
         cypher: "WITH $a + $b AS p RETURN 'a' =~ p"
@@ -10212,6 +10248,7 @@ cases:
       - note: Neo4j names the modes it takes; the compiler's message is in refusals.yaml.
         cypher: "RETURN round(2.5, 0, 'up')"
         error: true
+        code: "22000>22N26"
 
   - name: "Labels and relationship types"
     description: "CALL db.labels() and CALL db.relationshipTypes() give each label the graph's nodes have and each type its relationships have, once each, alone or within a query."
@@ -10844,9 +10881,11 @@ cases:
       - only: [neo4j, sql]
         cypher: "RETURN 9223372036854775807 + 1"
         error: true
+        code: "22003>22N28"
       - only: [neo4j, sql]
         cypher: "RETURN -9223372036854775808 - 1"
         error: true
+        code: "22003>22N28"
       - only: [neo4j, sql]
         cypher: "UNWIND [9223372036854775807] AS x RETURN x + 1"
         error: true
@@ -11241,3 +11280,70 @@ cases:
         rows: [6]
       - cypher: "MATCH (n:Movie) WITH collect(n) AS ns WITH ns[0..1] + ns[0..1] + ns[1..] + ns[1..] AS l RETURN size(l)"
         rows: [6]
+
+  - name: "A value Neo4j fails carries Neo4j's code, written, given or read"
+    description: "A value Neo4j fails as the statement runs fails with Neo4j's code on every store, whether it is written in the statement, which the SQL stores refuse as it compiles, given as a parameter, or read as the statement runs (liberation-data/drivine-cypher-spec#1047), as Neo4j 2026.11.0 gives each: a start below 0 (22N38>22N03), a step of 0 (22N38>22N03), integer arithmetic past a long's range (22003>22N28), a SKIP or LIMIT given below 0 or as a float (22003>22N03) or as null (22G03>22N01), and round() by no mode it has (22000>22N26). A pattern with a backreference past \\8, which Neo4j answers and the SQL stores can't read as Java does, fails there with DRIVINE_NOT_HELD, the library's own, never one of Neo4j's."
+    steps:
+      - only: [neo4j, sql]
+        cypher: "RETURN substring('a', -1)"
+        error: true
+        code: "22N38>22N03"
+      - only: [neo4j, sql]
+        cypher: "RETURN substring('a', $i)"
+        parameters: {i: -1}
+        error: true
+        code: "22N38>22N03"
+      - only: [neo4j, sql]
+        cypher: "UNWIND [-1] AS i RETURN substring('a', i)"
+        error: true
+        code: "22N38>22N03"
+      - only: [neo4j, sql]
+        cypher: "RETURN range(1, 3, 0)"
+        error: true
+        code: "22N38>22N03"
+      - only: [neo4j, sql]
+        cypher: "RETURN range(1, 3, $s)"
+        parameters: {s: 0}
+        error: true
+        code: "22N38>22N03"
+      - only: [neo4j, sql]
+        cypher: "RETURN 9223372036854775807 + 1"
+        error: true
+        code: "22003>22N28"
+      - only: [neo4j, sql]
+        cypher: "UNWIND [9223372036854775807] AS x RETURN x + 1"
+        error: true
+        code: "22003>22N28"
+      - only: [neo4j, sql]
+        cypher: "RETURN 1 AS x LIMIT $p"
+        parameters: {p: -1}
+        error: true
+        code: "22003>22N03"
+      - only: [neo4j, sql]
+        cypher: "RETURN 1 AS x SKIP $p"
+        parameters: {p: 1.5}
+        error: true
+        code: "22003>22N03"
+      - only: [neo4j, sql]
+        cypher: "RETURN 1 AS x LIMIT $p"
+        parameters: {p: null}
+        error: true
+        code: "22G03>22N01"
+      - only: [neo4j, sql]
+        cypher: "RETURN round(1.5, 0, 'FOO')"
+        error: true
+        code: "22000>22N26"
+      - only: [neo4j, sql]
+        cypher: "RETURN round(1.5, 0, $m)"
+        parameters: {m: "FOO"}
+        error: true
+        code: "22000>22N26"
+      - only: [neo4j]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "(a)\\9"}
+        rows: [false]
+      - only: [sql]
+        cypher: "RETURN 'a' =~ $p"
+        parameters: {p: "(a)\\9"}
+        error: true
+        code: "DRIVINE_NOT_HELD"

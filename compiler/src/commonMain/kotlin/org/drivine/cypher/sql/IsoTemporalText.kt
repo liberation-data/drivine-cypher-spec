@@ -3,7 +3,6 @@ package org.drivine.cypher.sql
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
 import org.drivine.cypher.time.CommonTime
-import org.drivine.cypher.time.CommonTime.TemporalException
 
 /**
  * A temporal text in the other forms Neo4j reads, written again in the extended form [Temporals.canonical] reads
@@ -25,6 +24,14 @@ internal object IsoTemporalText {
 
     /** An offset with seconds, which the store holds none of: [Temporals.canonical]'s caller refuses it by name. */
     class OffsetWithSeconds(val offset: String) : IllegalArgumentException("The offset with seconds '$offset' isn't held by the store.")
+
+    /**
+     * A text in a form Neo4j reads whose part is past its range, or which it can't read in that form, with the [code] and the
+     * error code [neo4j] Neo4j 2026.11.0 fails it with as the statement runs, which the compiler's refusal of it carries
+     * (liberation-data/drivine-cypher-spec#1047): null where that wasn't measured. A [CommonTime.TemporalException], as it was
+     * before it carried a code, so each caller that catches one still does.
+     */
+    class PastRange(message: String, val code: FailCode?, val neo4j: String? = code?.neo4j) : CommonTime.TemporalException(message)
 
     /** [text], a text of [kind], as the extended form writes it: itself where it is of that form, or of no form Neo4j reads. */
     fun extended(text: String, kind: Temporal): String = when {
@@ -77,7 +84,7 @@ internal object IsoTemporalText {
         return when {
             month.isNotEmpty() -> {
                 if (day.isEmpty() && month.length == 1) {
-                    throw TemporalException("Text '${g[0]}' could not be parsed: a year and month write the month in two digits, as Neo4j reads them")
+                    throw PastRange("Text '${g[0]}' could not be parsed: a year and month write the month in two digits, as Neo4j reads them", FailCode.TEMPORAL_TEXT_FORM)
                 }
                 "${year(year)}-${two(month.toInt())}-${two(day.ifEmpty { "1" }.toInt())}"
             }
@@ -111,29 +118,29 @@ internal object IsoTemporalText {
      * from the 4th of January, which is in week 1, and week 53 only where the year has one.
      */
     private fun weekDate(year: Int, week: Int, dow: Int): LocalDate {
-        if (week !in 1..53) throw TemporalException("Invalid value for WeekOfWeekBasedYear (valid values 1 - 52/53): $week")
+        if (week !in 1..53) throw PastRange("Invalid value for WeekOfWeekBasedYear (valid values 1 - 52/53): $week", FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID)
         val jan1 = CommonTime.date(year, 1, 1).dayOfWeek.isoDayNumber
         val weeks = if (jan1 == 4 || (jan1 == 3 && CommonTime.lengthOfYear(year) == 366)) 53 else 52
-        if (week > weeks) throw TemporalException("Year $year does not contain $week weeks.")
-        if (dow !in 1..7) throw TemporalException("Invalid value for DayOfWeek (valid values 1 - 7): $dow")
+        if (week > weeks) throw PastRange("Year $year does not contain $week weeks.", FailCode.FRACTION_RANGE)
+        if (dow !in 1..7) throw PastRange("Invalid value for DayOfWeek (valid values 1 - 7): $dow", FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID)
         return CommonTime.plusDays(CommonTime.isoWeekOne(year), (week - 1) * 7L + (dow - 1))
     }
 
     /** The day [doy] of [year], as java.time's `LocalDate.ofYearDay` gives it, and refuses it past the year's days. */
     private fun ordinalDate(year: Int, doy: Int): LocalDate {
-        if (doy !in 1..366) throw TemporalException("Invalid value for DayOfYear (valid values 1 - 365/366): $doy")
-        if (doy == 366 && CommonTime.lengthOfYear(year) == 365) throw TemporalException("Invalid date 'DayOfYear 366' as '$year' is not a leap year")
+        if (doy !in 1..366) throw PastRange("Invalid value for DayOfYear (valid values 1 - 365/366): $doy", FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID)
+        if (doy == 366 && CommonTime.lengthOfYear(year) == 365) throw PastRange("Invalid date 'DayOfYear 366' as '$year' is not a leap year", FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID)
         return CommonTime.plusDays(CommonTime.date(year, 1, 1), doy - 1L)
     }
 
     /** The day [doq] of the quarter [quarter] of [year], as Neo4j's `DateValue.localQuarterDate` works it out and checks it. */
     private fun quarterDate(year: Int, quarter: Int, doq: Int): LocalDate {
-        if (quarter == 2 && doq == 92) throw TemporalException("Quarter 2 of $year only has 91 days.")
+        if (quarter == 2 && doq == 92) throw PastRange("Quarter 2 of $year only has 91 days.", null)
         ordinalDate(year, doq)
         val leap = CommonTime.lengthOfYear(year) == 366
-        if (quarter == 1 && doq > 90 && (!leap || doq == 92)) throw TemporalException("Quarter 1 of $year only has ${if (leap) 91 else 90} days.")
-        if (quarter !in 1..4) throw TemporalException("Invalid value for QuarterOfYear (valid values 1 - 4): $quarter")
-        if (doq > 92) throw TemporalException("Invalid value for DayOfQuarter (valid values 1 - 90/92): $doq")
+        if (quarter == 1 && doq > 90 && (!leap || doq == 92)) throw PastRange("Quarter 1 of $year only has ${if (leap) 91 else 90} days.", null)
+        if (quarter !in 1..4) throw PastRange("Invalid value for QuarterOfYear (valid values 1 - 4): $quarter", FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID)
+        if (doq > 92) throw PastRange("Invalid value for DayOfQuarter (valid values 1 - 90/92): $doq", FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID)
         return CommonTime.plusDays(CommonTime.date(year, quarter * 3 - 2, 1), doq - 1L)
     }
 
@@ -149,7 +156,7 @@ internal object IsoTemporalText {
         val f = if (g[7].isNotEmpty()) 6 else 10
         if (!date && g[f + 1].isEmpty()) return null
         fun over(unit: String, value: Long, most: Int) {
-            if (value > most) throw TemporalException("A duration in ISO 8601's alternative form gives its $unit up to $most, as Neo4j reads it, not $value.")
+            if (value > most) throw PastRange("A duration in ISO 8601's alternative form gives its $unit up to $most, as Neo4j reads it, not $value.", FailCode.FRACTION_RANGE)
         }
         val days = if (!date) "" else {
             val month = g[3].ifEmpty { g[5] }.toLong().also { over("months", it, 12) }

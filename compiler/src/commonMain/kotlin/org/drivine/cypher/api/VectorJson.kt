@@ -50,7 +50,7 @@ internal object VectorJson {
 
     private fun plan(store: SearchStore, graph: GraphOptions, request: VectorRequest): String =
         when (val result = VectorSearch.plan(store, graph, request)) {
-            is Refusal -> CompileJson.refusal(result.message)
+            is Refusal -> CompileJson.refusal(result.message, result.failure)
             is VectorPlan -> StringBuilder().apply {
                 if (result.sql != null) { append("{\"sql\":"); TypedJson.write(result.sql, this) } else { append("{\"cypher\":"); TypedJson.write(result.cypher, this) }
                 append(",\"parameters\":"); TypedJson.write(result.parameters, this, 2)

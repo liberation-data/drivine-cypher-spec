@@ -10,6 +10,8 @@ import org.drivine.cypher.json.CypherEncoder
 import org.drivine.cypher.json.CypherJson
 import org.drivine.cypher.json.DecimalNode
 import org.drivine.cypher.json.DoubleNode
+import org.drivine.cypher.sql.FailCode
+import org.drivine.cypher.sql.refusedAs
 import org.drivine.cypher.json.FloatNode
 import org.drivine.cypher.json.JsonNode
 import org.drivine.cypher.json.JsonNodeFactory
@@ -49,7 +51,8 @@ object StoreValues {
      */
     fun text(value: Any?, store: Store, encoder: CypherEncoder? = null, widen: Boolean = true): String {
         val tree = CypherJson.valueToTree(value, encoder).let { if (widen) widened(it) else it }
-        nonFiniteRefusal(store, tree)?.let { throw CompilerException(it) }
+        // Neo4j stores it: the store can't hold it (#1047).
+        nonFiniteRefusal(store, tree)?.let { throw refusedAs(FailCode.DRIVINE_NOT_HELD, it) }
         // A moment in a time zone by name, which only SQLite holds yet, refused elsewhere as a statement given one is (#255).
         if (store != Store.SQLITE) zoneHeld(tree)?.let { throw CompilerException("The time zone '$it' is Cypher, and is not compiled to SQL yet.") }
         return when (store) {
