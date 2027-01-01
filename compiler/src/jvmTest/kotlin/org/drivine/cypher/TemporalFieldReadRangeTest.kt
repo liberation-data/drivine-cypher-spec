@@ -142,6 +142,35 @@ class TemporalFieldReadRangeTest {
     }
 
     @Test
+    fun `a field past its range beside a time zone by name fails by name with Neo4j's code, on SQLite`() {
+        // SQLite holds a moment in a zone by name (#255): a map of fields in one, a moment in one the fields are laid over or
+        // that is cut short, and one moved into one each resolve the wall clock in the zone, after each field is tested, so a
+        // field past its range fails as it does beside an offset, with 22007>22N11, as Neo4j fails it (#885).
+        SqliteStore().use { store ->
+            store.run("CREATE (:N {n: 1, z: datetime('2021-04-15T10:11:12+02:00'), zz: datetime('2021-04-15T10:11:12[Europe/Berlin]')})")
+            mapOf(
+                "datetime({year: 2021, month: 4, day: 30 + n.n, hour: 10, timezone: 'Europe/Berlin'})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "datetime({year: 2021, month: 4, day: 15, hour: 23 + n.n, timezone: 'Europe/Berlin'})" to "datetime() takes an hour from 0 to 23, not 24",
+                "datetime({year: 2021, month: 12 + n.n, day: 1, timezone: 'Europe/Berlin'})" to "datetime() takes a month from 1 to 12, not 13",
+                "datetime({year: 2021, ordinalDay: 365 + n.n, timezone: 'Europe/Berlin'})" to "A date's ordinal day is past the last of its year, as Neo4j fails it: 366",
+                "datetime({datetime: n.zz, day: 30 + n.n})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "datetime({datetime: n.zz, hour: 23 + n.n})" to "datetime() takes an hour from 0 to 23, not 24",
+                "datetime({datetime: n.z, day: 30 + n.n, timezone: 'Europe/Berlin'})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "datetime({date: n.zz, time: n.zz, day: 30 + n.n})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+                "datetime.truncate('month', n.zz, {day: 30 + n.n})" to "A date's day is past the last of its month, as Neo4j fails it: 31",
+            ).forEach { (made, named) ->
+                val failure = runCatching { store.rows("MATCH (n:N) RETURN $made") }.exceptionOrNull()
+                assertContains(failure?.message.orEmpty(), "${FailCode.TEMPORAL_FIELD_RANGE.code}|$named", message = made)
+            }
+            // In range, the value is made in the zone as before.
+            mapOf(
+                "datetime({year: 2021, month: 4, day: 29 + n.n, hour: 10, timezone: 'Europe/Berlin'})" to "2021-04-30T10:00:00+02:00[Europe/Berlin]",
+                "datetime({datetime: n.zz, day: 29 + n.n})" to "2021-04-30T10:11:12+02:00[Europe/Berlin]",
+            ).forEach { (made, value) -> assertEquals(listOf("\"$value\""), store.rows("MATCH (n:N) RETURN toString($made) AS t"), made) }
+        }
+    }
+
+    @Test
     fun `a field of a map of fields alone written past its range is refused as the statement compiles`() {
         val compiler = PostgresCypherCompiler("g")
         mapOf(

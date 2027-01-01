@@ -830,14 +830,14 @@ tested first, or of a number's characters alone, which hold no bar. A cast of a 
 pattern, the context it excludes, what a host raises and what a host owes beside them (`adopters`). A
 regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
 fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
-A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
-fix/885-map-field-ranges), where the compiler tests the day itself, so those rules then see a date's text alone. The module's SQLite host functions fail with the same text, the code
+A date made of a map of its fields whose day is past its month's end the compiled SQL tests itself, with 22007>22N11 (#885),
+so those rules see a date's text alone. The module's SQLite host functions fail with the same text, the code
 first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
 answers `e` and the text, which the pattern finds once the `e` is taken off. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
 `drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
-read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them; it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a
-field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
-value made of fields fails such a field itself, before it reaches the function (#885). A moment moved
+read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them. A text the
+compiled SQL makes of a map's fields never reaches it with a field past its range (a day past its month's end, an hour past
+23): the SQL fails such a field first, with Neo4j's 22007>22N11 and `ArgumentError` (#885). A moment moved
 past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time`, and in `drivine_temporal_arithmetic`, with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
 bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
 with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
