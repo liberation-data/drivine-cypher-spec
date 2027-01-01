@@ -455,8 +455,11 @@ abstract class SqlStoreDdl(val name: String, final override val engine: String, 
         /**
          * The form this version makes every item in, on Postgres, Oracle and SQLite, as its record says. A change to what
          * an item's create makes is a new form, and its record says so: `store.yaml` pins each case's form, and a digest
-         * of its create statements, so a change of the DDL that keeps the form fails its tests. It is a counter of its own,
-         * apart from the store layout (`ValueLayout`): layout 2's DDL made it form 2.
+         * of its create statements, so a change of the DDL that keeps the form fails its tests. A change to how a create or
+         * a catch-up fills an item, which leaves what is stored the same (its objects, and the rows and words they hold), is
+         * no new form: its digest moves and its form stays, so an item made before isn't made again for nothing
+         * (drivine-cypher-spec#959). It is a counter of its own, apart from the store layout (`ValueLayout`): layout 2's DDL
+         * made it form 2.
          */
         const val CURRENT_FORM = 2
 

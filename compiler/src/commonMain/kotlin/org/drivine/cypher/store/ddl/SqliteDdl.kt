@@ -469,7 +469,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         /**
          * The form a full-text index is made in: form 3, an FTS5 side table and what keeps it (drivine-cypher-spec#834).
          * One made in form 2 was a record alone, and a search read every node of its label; it is kept, and searched so,
-         * until it is made again.
+         * until it is made again. Its catch-up reading its queue first (drivine-cypher-spec#959) stores the same, so is no
+         * new form ([SqlStoreDdl.CURRENT_FORM]).
          */
         const val FULL_TEXT_FORM = 3
 

@@ -68,6 +68,60 @@ class FullTextSideTableTest {
     }
 
     @Test
+    fun `the catch-up reads the queued nodes from the queue, not every node of the store`() = store().use { store ->
+        store.run("UNWIND range(1, 2000) AS i CREATE (:Doc {id: i, body: 'alpha ' + toString(i)})")
+        store.fullTextIndex("Doc", "body")
+        SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
+        store.run("MATCH (n:Doc) WHERE n.id <= 3 SET n.body = 'beta'")
+        val (delete, insert) = SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body"))
+        // SQLite's plan, step by step: the queue scanned, each node found by its key (#959). Joined the other way, it was SCAN c.
+        val plan = store.sql("EXPLAIN QUERY PLAN $insert").map { it.last()!! }
+        assertEquals(listOf("SCAN d", "SEARCH c USING INTEGER PRIMARY KEY (rowid=?)"), plan, "the catch-up's plan")
+        // The rows taken out first are found each by its rowid (FTS5's `=`), one for each queued node, not by a scan of the side table.
+        val deletes = store.sql("EXPLAIN QUERY PLAN $delete").map { it.last()!! }
+        assertEquals(listOf("SCAN $side VIRTUAL TABLE INDEX 0:=", "USING ROWID SEARCH ON TABLE ${side}_q FOR IN-OPERATOR"), deletes, "the catch-up's delete's plan")
+        assertIndexed(store, "three nodes changed among 2,000")
+    }
+
+    @Test
+    fun `the catch-up reading its queue first writes the very rows and words the join the other way wrote, so it is no new form`() = store().use { store ->
+        store.run("UNWIND range(1, 200) AS i CREATE (:Doc {id: i, body: 'alpha ' + toString(i)})")
+        store.fullTextIndex("Doc", "body")
+        SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
+        // Every shape a write leaves: text changed, the label lost and a node deleted (each taken out of the queue by its
+        // trigger), no text, a node of two labels, words of other scripts and cases, a node made, and a plain write queued
+        // beside the compiled ones.
+        listOf(
+            "MATCH (n:Doc) WHERE n.id <= 5 SET n.body = 'Ünïcödé ΣΊΣΥΦΟΣ straße ' + toString(n.id)",
+            "MATCH (n:Doc {id: 6}) REMOVE n:Doc",
+            "MATCH (n:Doc {id: 7}) DETACH DELETE n",
+            "MATCH (n:Doc {id: 8}) REMOVE n.body",
+            "MATCH (n:Doc {id: 9}) SET n:Other, n.body = 'two labels'",
+            "CREATE (:Doc {id: 1000, body: '日本語のテキスト and words'})",
+        ).forEach { store.run(it) }
+        store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'plain sqlite3 write') WHERE nid = (SELECT nid FROM $nodes WHERE props ->> '$.id' = 10)")
+        // And two no trigger queues, as a queue written outside them could hold: a node gone from the store, and one not of the label.
+        store.sql("INSERT INTO ${side}_q (nid) SELECT 999999 UNION ALL SELECT nid FROM $nodes WHERE props ->> '$.id' = 6")
+        val queued = store.sql("SELECT nid FROM ${side}_q ORDER BY nid").map { it.single()!! }
+        assertTrue(queued.size >= 11 && "999999" in queued, "the queue holds every shape: $queued")
+        // The join as it was written before #959, from the node table to the queue, into a table of its own.
+        store.sql("CREATE VIRTUAL TABLE was USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1)")
+        store.sql("CREATE VIRTUAL TABLE was_v USING fts5vocab(was, 'instance')")
+        store.sql(
+            "INSERT INTO was (rowid, w) SELECT c.nid, ${SqliteFunctions.FTS_WORDS}(${SqliteSql.joinedText("c", listOf("body"))}) FROM $nodes c " +
+                "JOIN ${side}_q d ON d.nid = c.nid WHERE ${SqliteSql.holdsLabel("c.labels", "Doc")}",
+        )
+        SqliteSql.fullTextCatchUp(nodes, side, "Doc", listOf("body")).forEach { store.sql(it) }
+        val words = "SELECT term, doc, offset FROM %s WHERE doc IN (${queued.joinToString()}) ORDER BY term, doc, offset"
+        val rows = "SELECT rowid FROM %s WHERE rowid IN (${queued.joinToString()}) ORDER BY rowid"
+        assertEquals(store.sql(rows.format("was")), store.sql(rows.format(side)), "the rows of the queued nodes, the join either way")
+        val was = store.sql(words.format("was_v"))
+        assertTrue(was.isNotEmpty(), "the queued nodes hold words")
+        assertEquals(was, store.sql(words.format("${side}_v")), "the rows and words of the queued nodes, the join either way")
+        assertIndexed(store, "every shape queued")
+    }
+
+    @Test
     fun `a node made and deleted in one statement, or between two catch-ups, leaves nothing in the queue or the side table`() = store().use { store ->
         store.run("CREATE (:Doc {id: 'a', body: 'alpha'})")
         store.fullTextIndex("Doc", "body")

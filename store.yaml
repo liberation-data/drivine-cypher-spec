@@ -2,7 +2,9 @@
 # probe that finds them made, each index and constraint, and the catalog's statements. Captured from drivine4j's grammars,
 # the reference, before the module wrote them; since then each record says the form its item is made in ("form": 2),
 # which drivine4j's grammars didn't write, and each SQL store's create, and a uniqueness constraint's safe recreate
-# (recreate), is pinned to its form by a digest. Read with no
+# (recreate), is pinned to its form by a digest. A change to how a create or a catch-up fills an item, which leaves what
+# is stored the same (its objects, and the rows and words they hold), moves its digest and keeps its form: only a change
+# to what is stored is a new form (#959, the full-text catch-up reading its queue first). Read with no
 # store. See README.md.
 
 graph: "drivine"
@@ -5480,7 +5482,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
+        digest: "928499652fb1470e0b0704f8c13fcda3e16e5672fb3df377930870b395d28660"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5516,7 +5518,7 @@ cases:
           - |-
               DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid IN (SELECT nid FROM drivine_t2_Doctitlebody_f4762232_q)
           - |-
-              INSERT INTO drivine_t2_Doctitlebody_f4762232 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), '')) FROM drivine_node c JOIN drivine_t2_Doctitlebody_f4762232_q d ON d.nid = c.nid WHERE instr(c.labels, '"Doc"') > 0
+              INSERT INTO drivine_t2_Doctitlebody_f4762232 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), '')) FROM drivine_t2_Doctitlebody_f4762232_q d CROSS JOIN drivine_node c ON c.nid = d.nid WHERE instr(c.labels, '"Doc"') > 0
           - |-
               DELETE FROM drivine_t2_Doctitlebody_f4762232_q
           - |-
@@ -5694,7 +5696,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "c991f5cef46adfbf08308b48308f7a980fe4e110c582182fdeedfad4df4d8381"
+        digest: "928499652fb1470e0b0704f8c13fcda3e16e5672fb3df377930870b395d28660"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitlebody_f4762232 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5730,7 +5732,7 @@ cases:
           - |-
               DELETE FROM drivine_t2_Doctitlebody_f4762232 WHERE rowid IN (SELECT nid FROM drivine_t2_Doctitlebody_f4762232_q)
           - |-
-              INSERT INTO drivine_t2_Doctitlebody_f4762232 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), '')) FROM drivine_node c JOIN drivine_t2_Doctitlebody_f4762232_q d ON d.nid = c.nid WHERE instr(c.labels, '"Doc"') > 0
+              INSERT INTO drivine_t2_Doctitlebody_f4762232 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '') || ' ' || COALESCE(COALESCE(c.props ->> '$."body".v', (CASE json_type(c.props, '$."body"') WHEN 'text' THEN c.props ->> '$."body"' WHEN 'null' THEN NULL ELSE c.props -> '$."body"' END)), '')) FROM drivine_t2_Doctitlebody_f4762232_q d CROSS JOIN drivine_node c ON c.nid = d.nid WHERE instr(c.labels, '"Doc"') > 0
           - |-
               DELETE FROM drivine_t2_Doctitlebody_f4762232_q
           - |-
@@ -5911,7 +5913,7 @@ cases:
             END;
       sqlite:
         form: 3
-        digest: "003b9ac536e27afb6bbfe417449c3e864512027bd4602f1d6da382ba1b7a7123"
+        digest: "b7b2ebac58f37ae28394164086cce90bc8418b88fbf079f13d4aa9154391432f"
         create:
           - |-
               CREATE VIRTUAL TABLE IF NOT EXISTS drivine_t2_Doctitle_e86cfd70 USING fts5(w, tokenize = 'ascii', detail = full, content = '', contentless_delete = 1, prefix = '2 4 6')
@@ -5947,7 +5949,7 @@ cases:
           - |-
               DELETE FROM drivine_t2_Doctitle_e86cfd70 WHERE rowid IN (SELECT nid FROM drivine_t2_Doctitle_e86cfd70_q)
           - |-
-              INSERT INTO drivine_t2_Doctitle_e86cfd70 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '')) FROM drivine_node c JOIN drivine_t2_Doctitle_e86cfd70_q d ON d.nid = c.nid WHERE instr(c.labels, '"Doc"') > 0
+              INSERT INTO drivine_t2_Doctitle_e86cfd70 (rowid, w) SELECT c.nid, drivine_fts_words(COALESCE(COALESCE(c.props ->> '$."title".v', (CASE json_type(c.props, '$."title"') WHEN 'text' THEN c.props ->> '$."title"' WHEN 'null' THEN NULL ELSE c.props -> '$."title"' END)), '')) FROM drivine_t2_Doctitle_e86cfd70_q d CROSS JOIN drivine_node c ON c.nid = d.nid WHERE instr(c.labels, '"Doc"') > 0
           - |-
               DELETE FROM drivine_t2_Doctitle_e86cfd70_q
           - |-

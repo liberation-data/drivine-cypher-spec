@@ -252,7 +252,9 @@ class StoreDdlTest {
      * Each SQL store's create is pinned to the form its record says ([SqlStoreDdl.currentForm]), with a digest of its
      * statements: SHA-256 of their UTF-8, each after the first behind U+0000. A change to what a create makes changes its
      * digest, and is a new form: [SqlStoreDdl.CURRENT_FORM] goes up, or the form of the item's kind alone on that store, and each case's `form` with it, so a store made in
-     * the form before is told apart from one made now (`store.schema`'s `ItemForm`). Each statement is digested as it
+     * the form before is told apart from one made now (`store.schema`'s `ItemForm`). A change to how a create or a catch-up
+     * fills an item, which leaves what is stored the same (its objects, and the rows and words they hold), changes its
+     * digest alone: it is no new form (drivine-cypher-spec#959). Each statement is digested as it
      * blocks writes ([StoreDdl.blocking]): how an index is built, online or not, is no part of what it makes, so the same
      * index built online is of the same form.
      */
@@ -275,7 +277,8 @@ class StoreDdlTest {
                 val statements = ddl.create(made, existing).drop(tables.getValue(id).size).map { ((ddl.blocking(it) ?: it) as DdlStatement.Text).statement }
                 assertEquals(
                     expected["digest"]?.textValue(), digest(statements),
-                    "$name on $id: its create is not the form $form it is pinned to. A change to what a create makes is a new form",
+                    "$name on $id: its create is not the form $form it is pinned to. A change to what a create makes is a new form; " +
+                        "one to how it fills the item, which stores the same objects, rows and words, moves the digest alone (#959)",
                 )
                 checked++
             }
