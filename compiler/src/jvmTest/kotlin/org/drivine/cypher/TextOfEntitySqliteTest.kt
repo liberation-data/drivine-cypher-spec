@@ -6,7 +6,6 @@ import org.drivine.cypher.spec.CypherSpec
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
-import org.drivine.cypher.store.SqliteFunctions
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -35,18 +34,8 @@ class TextOfEntitySqliteTest {
 
     private fun rows(table: List<List<String>>): List<Any?> = table.map { row -> row.map { value(json.readTree(it)) }.let { if (it.size == 1) it[0] else it } }
 
-    /** A store with each library's own `drivine_split` and `drivine_reverse`, which the module doesn't implement, as Java gives them. */
-    private fun store() = SqliteStore().also { store ->
-        store.register(SqliteFunctions.SPLIT, object : org.sqlite.Function() {
-            override fun xFunc() {
-                val text = value_text(0) ?: return result()
-                result(json.writeValueAsString(text.split(value_text(1) ?: return result())))
-            }
-        }, 2)
-        store.register(SqliteFunctions.REVERSE, object : org.sqlite.Function() {
-            override fun xFunc() = value_text(0)?.let { result(StringBuilder(it).reverse().toString()) } ?: result()
-        }, 1)
-    }
+    /** A store with each library's own `drivine_split` and `drivine_reverse`, as Java gives them. */
+    private fun store() = SqliteStore().also { it.registerTextFunctions() }
 
     /** How a failure of [cypher], a step's, reads: named by the function or the operator, and the node or the relationship. */
     private val named = Regex("""(\w+\(\)|\+ of a (node|relationship)|=~) takes (a text|texts|a text or a list|a list), not a (node|relationship|text|number), as in Neo4j\.""")

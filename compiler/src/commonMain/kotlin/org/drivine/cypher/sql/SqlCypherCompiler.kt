@@ -11900,7 +11900,7 @@ abstract class SqlCypherCompiler(
                         "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(FailCode.DRIVINE_NOT_HELD(COMPUTED_BACKREFERENCE), text(x)))} $construct$misread" + "ELSE $x END"
                     }
                     // Its own: toString()'s check of a name matches a pattern of its own after it (#977). A pattern that is a node or a
-                    // relationship as the row reads it fails, as in Neo4j; a text matched that is one is null there, as here (#932).
+                    // relationship as the row reads it fails, as in Neo4j (22G03>22N01); a text matched that is one is null there, as here (#932).
                     Value.Bool(matchedText(a, pattern).let { matched ->
                         if (!mayBeToken(right)) matched else shared(b) { (p) ->
                             "(CASE WHEN ${isEntityToken(p)} THEN ${failureOf(FailCode.TYPE_MISMATCH("=~ takes a text, not a"), entityNounOf(p), p)} WHEN $matched THEN 1 WHEN NOT ($matched) THEN 0 END) = 1"
@@ -13439,7 +13439,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * [made], what [function] gives, failing as a row reads it where an argument the function takes as a text ([TEXT_TAKEN]) may
-         * be a node or a relationship ([mayBeToken]), as Neo4j 2026.11.0 fails it then (22N01, "Expected a string value for `trim`"),
+         * be a node or a relationship ([mayBeToken]), as Neo4j 2026.11.0 fails it then (22N38>22N01, "Expected a string value for `trim`"; 22G03>22N01 at a text it reads after the first),
          * where the SQL read the node's properties and gave null (liberation-data/drivine-cypher-spec#932, measured): an item of a
          * list of a node and a text, a `CASE` of one, `coalesce()` with one among its values, and `reverse()` of a node itself, which
          * Neo4j fails only as a row reads it. A node or a relationship it types as one at the other functions is refused before
@@ -13447,22 +13447,25 @@ abstract class SqlCypherCompiler(
          */
         private fun entityTexted(function: Expression.Function, arguments: List<Value>, made: Value): Value {
             val made = made as? Value.Json ?: return made
-            val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty().mapNotNull { arguments.getOrNull(it) }.filter(::mayBeToken)
+            val tested = TEXT_TAKEN[function.name.lowercase()].orEmpty().mapNotNull { at -> arguments.getOrNull(at)?.let { at to it } }.filter { mayBeToken(it.second) }
             if (tested.isEmpty()) return made
             val takes = "${function.name}() takes " + when {
                 function.name.equals("reverse", ignoreCase = true) -> "a text or a list"
                 TEXT_TAKEN.getValue(function.name.lowercase()).size > 1 -> "texts"
                 else -> "a text"
             } + ", not a"
-            return made.copy(sql = shared(*tested.map { comparable(carried(it)) }.toTypedArray()) { xs ->
-                "CASE ${xs.joinToString(" ") { x -> "WHEN ${isEntityToken(x)} THEN ${failed(failureOf(FailCode.ARGUMENT_TYPE(takes), entityNounOf(x), x))}" }} ELSE ${made.sql} END"
+            // Neo4j 2026.11.0 fails the text a function reads first as an argument of the wrong kind (22N38>22N01), and the others,
+            // replace()'s search and replacement and split()'s separator, as a value of the wrong kind (22G03>22N01).
+            val codes = tested.map { (at, _) -> if (at == 0) FailCode.ARGUMENT_TYPE else FailCode.TYPE_MISMATCH }
+            return made.copy(sql = shared(*tested.map { comparable(carried(it.second)) }.toTypedArray()) { xs ->
+                "CASE ${xs.zip(codes).joinToString(" ") { (x, code) -> "WHEN ${isEntityToken(x)} THEN ${failed(failureOf(code(takes), entityNounOf(x), x))}" }} ELSE ${made.sql} END"
             })
         }
 
         /**
          * [sum], `+` of [left] and [right], whose JSON is [x] and [y], each node or relationship its token ([carried]), failing as a
          * row reads it where a side that may be a node or a relationship ([mayBeToken]) is one and the other is neither a list nor
-         * null, as Neo4j 2026.11.0 fails `[n, 'x'][0] + 'x'`, `'x' + [n, 'x'][0]` and `1 + [n, 'x'][0]` then (22N01), where the SQL
+         * null, as Neo4j 2026.11.0 fails `[n, 'x'][0] + 'x'`, `'x' + [n, 'x'][0]` and `1 + [n, 'x'][0]` then (22G03>22N01), where the SQL
          * gave null (liberation-data/drivine-cypher-spec#932, measured). A side the statement knows is a list, `n + [1]`, is a list
          * as before; a node or a relationship Neo4j types as one beside a text or a number is refused before (`VariableKinds.entitySummed`).
          */

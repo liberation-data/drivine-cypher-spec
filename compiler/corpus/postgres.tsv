@@ -5978,7 +5978,7 @@ a2f6d35511f5	ecb8c0ab99f248f3	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDE
 a2fc7ff02137	00a19ec9d174aa51	-	CREATE (x:CyMade {p: {a: 1}}) RETURN count(x)
 a30963ec4021	fc4aa4dd19cd5384	search	search: {"labels":["Chunk"],"properties":["text"],"query":"\"Graph data\" +snake_case data* -python
 a30b7a0c9d22	7f548bb526ecba07	-	MATCH (x:CyWrite) RETURN [x.id, x.n] ORDER BY x.id
-a30fde80afb6	2d81a179f11129f1	-	MATCH (n:A)-[r:R]->() RETURN replace('a', [n, 'x'][0], 'b')
+a30fde80afb6	ace567b055dfbe24	-	MATCH (n:A)-[r:R]->() RETURN replace('a', [n, 'x'][0], 'b')
 a3125bf7f426	e40622f1a666e458	-	MATCH (n:CyTemporal) RETURN n.id ORDER BY n.t DESC
 a31536245857	69546c7258e22ff4	-	MATCH (m:Movie) RETURN m.title, COUNT { UNWIND range(1995, m.released) AS y RETURN y } ORDER BY m.ti
 a3204ec25ef2	33cd1a3c127d82eb	-	MATCH (n:CyWrite) WHERE n.seen = 1 RETURN n.i
@@ -7926,7 +7926,7 @@ d83bfed2df94	9b8b250d1c36e578	-	MATCH (n:CyWrite)-[r:CY_HAS]->(m:CyWriteT) RETUR
 d83dae4701ae	b06126cd125e6080	-	MATCH (n:A)-[r:R]->() RETURN rtrim([n, 'x'][0])
 d83fae8ebee7	d58a17d5ee5b49b8	-	UNWIND [2147483648] AS p RETURN round(2.5, p)
 d84020a3922b	93bc453c8124754b	-	CREATE (:CyUnique {u: duration({days: 1})})
-d849f1e1dfb1	7011247371dfbb91	-	MATCH (n:A)-[r:R]->() RETURN split('a', [r, 'x'][0])
+d849f1e1dfb1	2366b647e9f2c870	-	MATCH (n:A)-[r:R]->() RETURN split('a', [r, 'x'][0])
 d85160cf01c2	294b82d5131ac88d	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 d85253a14f55	c926b78a2c411e9c	-	MATCH (me:Person)--(you:Person) RETURN me.born + you.born AS s, count(*) AS cnt ORDER BY (me.born +
 d852d3945168	8f963d42d0be8ea1	-	WITH datetime('2020-03-28T12:00[Europe/Stockholm]') AS a, datetime('2020-03-29T12:00[Europe/Stockhol

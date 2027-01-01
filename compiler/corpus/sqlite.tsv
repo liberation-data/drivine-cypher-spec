@@ -3164,7 +3164,7 @@
 56fdab2899e2	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { (q)-->(m1) WHERE size([(m1)-->() WHERE
 5706960d62fb	e8576166a68a20f7	-	UNWIND range(1, 2000) AS i WITH i ORDER BY (i * 7919) % 2000 WITH DISTINCT i % 37 AS k SKIP 32 RETUR
 5715fe0c3d76	be8f712ef705fb66	-	RETURN [round(exp(1), 10), round(log(10), 10), round(log10(2), 10), round(sqrt(2), 10), round(sin(1)
-5719509a8cf4	18717b539d28aa9a	-	MATCH (n:A)-[r:R]->() RETURN split('a', [r, 'x'][0])
+5719509a8cf4	b02dcc650b5931b9	-	MATCH (n:A)-[r:R]->() RETURN split('a', [r, 'x'][0])
 57281ec93131	ef5656911cd71a54	-	WITH date('2024-01-01') AS d, 1 AS k RETURN d - k
 572dc5a5a0ea	dea534408d5d364e	-	MATCH ()-[r]->() RETURN r =~ 'a'
 572e2cdc9516	5726a0baa081db78	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE EXISTS { (q)-->(m1) WHERE size([(m1) ((a)-->(b))+ () | 1
@@ -7263,7 +7263,7 @@ c99568d291b7	90f20298bf2bacff	-	RETURN localtime('12:31:14.5').quarter
 c9b88060dad0	117060f88dc821b8	-	MATCH (n:Person) MERGE (a:A)-[:R]->(b {f: NOT (a)-->()})
 c9c301bab178	03e453d106d60ee8	-	MATCH (p:Person) WITH p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1)-->() WHERE p.name IS
 c9c4c9e24a97	252a722160864a3e	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY COUNT { MATCH (q)-->(m1) WITH m1 WHERE EXISTS {
-c9c7548abfb3	3d2b3642a70b3d5f	-	MATCH (n:A)-[r:R]->() RETURN replace('a', [n, 'x'][0], 'b')
+c9c7548abfb3	1722c7aa58829719	-	MATCH (n:A)-[r:R]->() RETURN replace('a', [n, 'x'][0], 'b')
 c9c813eeced1	31dd671c672329b6	-	MATCH (n:CyWrite) WHERE n.l[0] = 'x' SET n.z = n.l[1]
 c9cc0e397c23	46a1b6c35764bb55	-	MATCH (a:CyWrite) RETURN [a.i, a.r, a.n] ORDER BY a.i
 c9ccb32cc19a	4e7dce70fdbf6e8d	-	MATCH (n:Person) MERGE (m {f: EXISTS { MATCH (n)-->() }})
