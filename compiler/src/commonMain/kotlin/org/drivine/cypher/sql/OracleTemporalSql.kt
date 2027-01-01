@@ -400,6 +400,9 @@ class OracleTemporalSql(
 
     override fun matches(text: String, pattern: String) = "REGEXP_LIKE($text, $pattern)"
 
+    /** [pattern] ending at `\z`, in place of its `$`, which Oracle matches before a line break that ends the text too. */
+    override fun whole(pattern: String) = pattern.removeSuffix("$") + "\\z"
+
     override fun group(text: String, pattern: String, group: Int) = "REGEXP_SUBSTR($text, $pattern, 1, 1, NULL, $group)"
 
     override fun number(text: String) = "TO_NUMBER($text)"

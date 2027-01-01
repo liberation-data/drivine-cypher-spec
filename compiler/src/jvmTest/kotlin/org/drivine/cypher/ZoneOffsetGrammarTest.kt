@@ -19,7 +19,7 @@ class ZoneOffsetGrammarTest {
 
     private fun statement(zone: String) = "toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $zone}))"
 
-    private fun quoted(text: String) = "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    private fun quoted(text: String) = "'" + text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n").replace("\r", "\\r") + "'"
 
     /** Each form the zone is given in: read as the statement runs, written, and a parameter. */
     private fun forms(zone: String) = listOf(
@@ -81,6 +81,27 @@ class ZoneOffsetGrammarTest {
     }
 
     @Test
+    fun `the run-time test ends at the text's end, not before a line break that ends it`() {
+        // Oracle's `$` matches before a line break that ends the text too: `'+01:00\n'` and `'Z\n'` read as rows gave a value
+        // there, `12:00:00+01:00`, where Neo4j fails them (22000>22N11). Postgres's `$` is the text's end alone, and SQLite's
+        // is written `\z`. Each of Oracle's requests, its rows as text, its values encoded again and its reads as text, too.
+        val offset = "[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00)"
+        val seconds = "[+-]((0[0-9]|1[0-7]):[0-5][0-9]:[0-5][0-9]|18:00:00)"
+        val ends = listOf(
+            PostgresCypherCompiler("g") to "$",
+            OracleCypherCompiler("g") to "\\z",
+            OracleCypherCompiler("g", true, true, emptySet(), null, true, true, true) to "\\z",
+            SqliteCypherCompiler("g") to "\\z",
+        )
+        for ((compiler, end) in ends) {
+            val sql = compiler.compile("UNWIND ['+01:00'] AS tz RETURN ${statement("tz")}").sql
+            val name = compiler::class.simpleName
+            assertTrue("'^(Z|$offset)$end'" in sql, "$name: $sql")
+            assertTrue("'^$seconds$end'" in sql, "$name: $sql")
+        }
+    }
+
+    @Test
     fun `a written or given offset Neo4j refuses is refused on each store`() {
         val compilers = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
         val wrong = mutableListOf<String>()
@@ -98,8 +119,14 @@ class ZoneOffsetGrammarTest {
     }
 
     companion object {
-        /** The texts #1045 names, each of which Neo4j 2026.11.0 fails with 22000>22N11 (SyntaxError) in every form. */
-        val refused = listOf("+0100", "+0130", "+18:01", "+24:00", "+01:60", "+01", "+1", "+010000", "+00", "+18", "-0", "+19", "+1:00", "+01:0")
+        /**
+         * The texts #1045 names, offsets with seconds past their range, and an offset with a line break, a space or fullwidth
+         * digits: each of them Neo4j 2026.11.0 fails with 22000>22N11 (SyntaxError) in every form.
+         */
+        val refused = listOf(
+            "+0100", "+0130", "+18:01", "+24:00", "+01:60", "+01", "+1", "+010000", "+00", "+18", "-0", "+19", "+1:00", "+01:0",
+            "+18:00:01", "-18:00:01", "+01:00:60", "+01:00\n", "+01:00\r\n", "+01:00 ", "+０１:００",
+        )
 
         /** Offsets Neo4j 2026.11.0 reads, and the value it gives of each. */
         val accepted = listOf(

@@ -11348,7 +11348,7 @@ abstract class SqlCypherCompiler(
          * fails it, naming the zone (#255).
          */
         private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
-            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex(Temporal.ZONE)))} THEN $z " +
+            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE)))} THEN $z " +
                 "WHEN ${noZoneOffset(z)} THEN ${textFailure(NO_ZONE_OFFSET, z)} ELSE ${textFailure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), z)} END"
         }
 
@@ -11358,7 +11358,7 @@ abstract class SqlCypherCompiler(
          * offset took `+0100`, `+24:00` and `+01:60` and gave a value (#1045). Null where [z] is.
          */
         private fun noZoneOffset(z: String): String =
-            "${temporalSql.matches(z, literal(temporalSql.regex("^[+-]")))} AND NOT ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.ZONE_OFFSET_SECONDS}$")))}"
+            "${temporalSql.matches(z, literal(temporalSql.regex("^[+-]")))} AND NOT ${temporalSql.matches(z, literal(temporalSql.whole("^${Temporal.ZONE_OFFSET_SECONDS}$")))}"
 
         /**
          * What a temporal value [function] makes in the time zone [written] is passed through, its JSON being [zone]. A
@@ -11385,7 +11385,7 @@ abstract class SqlCypherCompiler(
                     else -> throw CompilerException("${function.name}() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(given)}.")
                 }
             }
-            val read = literal(temporalSql.regex(Temporal.ZONE))
+            val read = literal(temporalSql.whole(Temporal.ZONE))
             return { made ->
                 shared(made, zone) { (value, x) ->
                     shared(text(x)) { (z) ->

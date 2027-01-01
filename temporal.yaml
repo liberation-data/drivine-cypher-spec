@@ -1597,6 +1597,10 @@ cases:
         cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
         parameters: {tz: "+18"}
         error: true
+      - note: "An offset with a line break after it fails too, read as the statement runs, where Oracle's test of an offset matched before the line break and gave the offset."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['+01:00\\n'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
 
   - name: "Converting between temporal kinds"
     description: "A temporal value of one kind is made from a value of another."
