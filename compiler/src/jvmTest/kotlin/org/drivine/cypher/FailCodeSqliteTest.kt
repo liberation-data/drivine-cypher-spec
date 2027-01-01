@@ -16,7 +16,7 @@ class FailCodeSqliteTest {
     @Test
     fun `each statement Neo4j fails as it runs fails on SQLite with Neo4j's code`() {
         val wrong = mutableListOf<String>()
-        fun expect(statement: String, code: FailCode) = SqliteStore().use { store ->
+        fun expect(statement: String, code: FailCode) = SqliteStore().also { it.registerTextFunctions() }.use { store ->
             store.run(seed)
             val outcome = store.run(statement)
             val read = if (outcome.startsWith("fails: ")) FailCode.carried(outcome) else null
@@ -70,7 +70,7 @@ class FailCodeSqliteTest {
 
     @Test
     fun `a statement over no rows fails nothing`() {
-        SqliteStore().use { store ->
+        SqliteStore().also { it.registerTextFunctions() }.use { store ->
             store.run(seed)
             for ((statement, _) in reads + hosted + gathered + approximate) assertEquals("[]", store.run(written(statement, 999)), statement)
             for ((statement, _) in aggregates) assertEquals("[null]", store.run(written(statement, 999)), statement)
@@ -94,6 +94,29 @@ class FailCodeSqliteTest {
             "RETURN p.xs[p.name]" to FailCode.TYPE_MISMATCH,
             "WITH [1, 2] AS l, p RETURN l[p.flag]" to FailCode.TYPE_MISMATCH,
             "RETURN p.n.foo" to FailCode.TYPE_MISMATCH,
+            // A node as the row reads it where a function of texts, +, or =~'s pattern takes one (#932): a function's first text
+            // 22N38>22N01, as Neo4j fails an argument of the wrong kind, and replace()'s and split()'s others, + and =~ 22G03>22N01.
+            "RETURN trim([p, 'x'][p.n - 1])" to FailCode.ARGUMENT_TYPE,
+            "RETURN substring([p, 'x'][p.n - 1], 0)" to FailCode.ARGUMENT_TYPE,
+            "RETURN reverse([p, 'x'][p.n - 1])" to FailCode.ARGUMENT_TYPE,
+            "RETURN split([p, 'x'][p.n - 1], ',')" to FailCode.ARGUMENT_TYPE,
+            "RETURN split('a', [p, 'x'][p.n - 1])" to FailCode.TYPE_MISMATCH,
+            "RETURN replace('a', [p, 'x'][p.n - 1], 'b')" to FailCode.TYPE_MISMATCH,
+            "RETURN replace('a', 'a', [p, 'x'][p.n - 1])" to FailCode.TYPE_MISMATCH,
+            "RETURN [p, 'x'][p.n - 1] + 'x'" to FailCode.TYPE_MISMATCH,
+            "RETURN 1 + [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
+            "RETURN 'a' =~ [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
+            // A count of a text function that is no number as the row reads it (#997) 22N38>22N01, as Neo4j fails an argument of
+            // the wrong kind, of each kind alike; + of a node beside a temporal value or a truth value 22G03>22N01, as + of one beside a text.
+            "RETURN left('abc', [p, 1][p.n - 1])" to FailCode.ARGUMENT_TYPE,
+            "RETURN right('abc', p.name)" to FailCode.ARGUMENT_TYPE,
+            "RETURN substring('abc', p.flag)" to FailCode.ARGUMENT_TYPE,
+            "RETURN substring('abc', 0, p.xs)" to FailCode.ARGUMENT_TYPE,
+            "RETURN [p, 'x'][p.n - 1] + date()" to FailCode.TYPE_MISMATCH,
+            "RETURN date() + [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
+            "RETURN [p, 'x'][p.n - 1] + duration('P1D')" to FailCode.TYPE_MISMATCH,
+            "RETURN [p, 'x'][p.n - 1] + true" to FailCode.TYPE_MISMATCH,
+            "RETURN true + [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
             "WITH [p, 1][p.n] AS x RETURN keys(x)" to FailCode.ARGUMENT_TYPE,
             "WITH [p, 1][p.n] AS x RETURN labels(x)" to FailCode.ARGUMENT_TYPE,
             "RETURN abs(-9223372036854775807 - p.n)" to FailCode.ARITHMETIC_OVERFLOW,
