@@ -9786,3 +9786,244 @@ cases:
       - only: [neo4j, sql]
         cypher: "MATCH (n:CyWrite) WHERE n.g = 'a' RETURN sum(DISTINCT n.v)"
         rows: [9.223372036854776e+18]
+
+  - name: "A function of texts, + or =~ of a value that may be a node or a relationship"
+    description: "Neo4j 2026.11.0 fails a function of texts, + beside a value that is no list, and =~'s pattern, where a value it types as any value is a node or a relationship as the row reads it (22N01), where the SQL stores gave null; and it refuses those of a value it types as a node or a relationship when it plans the statement (refusals.yaml, \"A function of texts of a node or a relationship\"). The SQL stores fail each as the row reads a node there too: a value the statement builds holds the node by its token (#931), which they test for (liberation-data/drivine-cypher-spec#932). Each step's answer was recorded on Neo4j 2026.11.0, over the graph the first step writes."
+    steps:
+      - cypher: "CREATE (:CyWrite:A {name: 'x'})-[:R]->(:CyWrite:B)"
+      - note: "A function of texts of a value Neo4j types as any value, an item of a list of a node and a text or a CASE of one and a text, fails as the row reads a node or a relationship there (22N01, \"Expected a string value for `trim`\"), where the SQL stores gave null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN trim([n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN ltrim([n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN rtrim([n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toUpper([n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toLower([n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring([n, 'x'][0], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left([n, 'x'][0], 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right([n, 'x'][0], 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace([n, 'x'][0], 'a', 'b')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN split([n, 'x'][0], ',')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN reverse([n, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN trim(CASE WHEN n.name = 'x' THEN n ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN ltrim(CASE WHEN n.name = 'x' THEN n ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN rtrim(CASE WHEN n.name = 'x' THEN n ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toUpper(CASE WHEN n.name = 'x' THEN n ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toLower(CASE WHEN n.name = 'x' THEN n ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring(CASE WHEN n.name = 'x' THEN n ELSE 'x' END, 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left(CASE WHEN n.name = 'x' THEN n ELSE 'x' END, 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right(CASE WHEN n.name = 'x' THEN n ELSE 'x' END, 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace(CASE WHEN n.name = 'x' THEN n ELSE 'x' END, 'a', 'b')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN split(CASE WHEN n.name = 'x' THEN n ELSE 'x' END, ',')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN reverse(CASE WHEN n.name = 'x' THEN n ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN trim([r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN ltrim([r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN rtrim([r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toUpper([r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toLower([r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring([r, 'x'][0], 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left([r, 'x'][0], 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right([r, 'x'][0], 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace([r, 'x'][0], 'a', 'b')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN split([r, 'x'][0], ',')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN reverse([r, 'x'][0])"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN trim(CASE WHEN n.name = 'x' THEN r ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN ltrim(CASE WHEN n.name = 'x' THEN r ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN rtrim(CASE WHEN n.name = 'x' THEN r ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toUpper(CASE WHEN n.name = 'x' THEN r ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN toLower(CASE WHEN n.name = 'x' THEN r ELSE 'x' END)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN substring(CASE WHEN n.name = 'x' THEN r ELSE 'x' END, 0)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN left(CASE WHEN n.name = 'x' THEN r ELSE 'x' END, 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN right(CASE WHEN n.name = 'x' THEN r ELSE 'x' END, 1)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace(CASE WHEN n.name = 'x' THEN r ELSE 'x' END, 'a', 'b')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN split(CASE WHEN n.name = 'x' THEN r ELSE 'x' END, ',')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN reverse(CASE WHEN n.name = 'x' THEN r ELSE 'x' END)"
+        error: true
+      - note: "At any argument the function takes as a text."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN replace('a', [n, 'x'][0], 'b')"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN split('a', [r, 'x'][0])"
+        error: true
+      - note: "coalesce() with a node among values of any type, head() of a list of a node and a text, a variable a WITH or an UNWIND binds to one, and a comprehension's."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN trim(coalesce(n.missing, n))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN trim(head([n, 'x']))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() WITH [n, 'x'][0] AS x RETURN trim(x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() UNWIND [n, 'x'] AS x RETURN trim(x)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [x IN [n, 'x'] | toUpper(x)]"
+        error: true
+      - note: "reverse() of a node itself, which Neo4j fails only as a row reads it (22N01, \"Expected the value (id=0) to be of type STRING or LIST<ANY>\"); over no rows it gives none."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A) RETURN reverse(n)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:Nothing) RETURN reverse(n)"
+        rows: []
+      - only: [neo4j, sql]
+        cypher: "MATCH ()-[r:R]->() RETURN reverse(r)"
+        error: true
+      - note: "+ of a value Neo4j types as any value that is a node or a relationship as the row reads it, beside a value that is no list or null, fails (22N01, \"Expected the value 'x' to be of type LIST\")."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN 'x' + [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][0] + 'x'"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN 1 + [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][0] + 1"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][0] + [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN 'x' + coalesce(n.missing, n)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN 'x' + CASE WHEN n.name = 'x' THEN r ELSE 'x' END"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [r, 'x'][0] + 'x'"
+        error: true
+      - note: "=~ of a pattern that is a node or a relationship as the row reads it fails (22N01); a text matched that is one is null, as Neo4j gives it."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN 'a' =~ [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN 'a' =~ CASE WHEN n.name = 'x' THEN r ELSE 'x' END"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [[n, 'x'][0] =~ 'a', [r, 'x'][0] =~ 'a']"
+        rows: [[null, null]]
+      - note: "STARTS WITH, ENDS WITH and CONTAINS of a node or a relationship are null, on either side, as the SQL stores gave them."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n STARTS WITH 'a', n ENDS WITH 'a', n CONTAINS 'a', 'a' STARTS WITH n, 'a' ENDS WITH n, 'a' CONTAINS n, r STARTS WITH 'a', 'a' CONTAINS r]"
+        rows: [[null, null, null, null, null, null, null, null]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [[n, 'x'][0] STARTS WITH 'a', 'a' ENDS WITH [n, 'x'][0], CASE WHEN n.name = 'x' THEN r ELSE 'x' END CONTAINS 'a']"
+        rows: [[null, null, null]]
+      - note: "A text where a node might be is read as before, and null as null."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [trim([n, 'x'][1]), toUpper([n, ' y '][1]), substring([r, 'xyz'][1], 1), left(CASE WHEN n.name = 'y' THEN n ELSE 'xyz' END, 2), replace([n, 'xa'][1], 'a', 'b'), 'x' + [n, 'x'][1], [n, 'x'][1] + 1, [n, 'x'][1] =~ 'x', reverse([n, 'xy'][1])]"
+        rows: [["x", " Y ", "yz", "xy", "xb", "xx", "x1", true, "yx"]]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [trim([n, null][1]), 'x' + [n, null][1], [n, null][1] + 'x', 'a' =~ [n, null][1]]"
+        rows: [[null, null, null, null]]
+      - note: "Beside a list it is a list, as before."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() RETURN [n, 'x'][0] + [1] = [n, 1]"
+        rows: [true]
+      - note: "Over no rows, nothing fails."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A) WHERE n.name = 'none' RETURN trim([n, 'x'][0])"
+        rows: []
+      - note: "In a statement that writes too, which then writes nothing."
+        only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() CREATE (:CyWrite:Z {v: trim([n, 'x'][0])})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A)-[r:R]->() SET n.v = 'x' + [n, 'x'][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (z:Z) RETURN count(z)"
+        rows: [0]
+      - only: [neo4j, sql]
+        cypher: "MATCH (n:A) RETURN n.v"
+        rows: [null]

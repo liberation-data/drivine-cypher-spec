@@ -459,6 +459,17 @@ internal class VariableKinds(
          */
         private val NUMBER_FUNCTIONS = setOf("size", "abs", "sign", "round", "tointeger", "tofloat", "count", "length")
 
+        /**
+         * Functions of texts, by the places of the arguments each takes as a text, which Neo4j refuses a node or a relationship at
+         * when it plans the statement ([texts], liberation-data/drivine-cypher-spec#932, each measured on Neo4j 2026.11.0), and
+         * which the compiler fails as a row reads one there (`SqlCypherCompiler`'s `TEXT_TAKEN`).
+         */
+        val TEXT_ARGUMENTS = mapOf(
+            "trim" to listOf(0), "ltrim" to listOf(0), "rtrim" to listOf(0), "btrim" to listOf(0), "toupper" to listOf(0), "tolower" to listOf(0),
+            "upper" to listOf(0), "lower" to listOf(0), "substring" to listOf(0), "left" to listOf(0), "right" to listOf(0),
+            "replace" to listOf(0, 1, 2), "split" to listOf(0, 1),
+        )
+
         /** Functions of a list alone, which Neo4j refuses of a value that is no list when it plans the statement ([iterated]). */
         private val LIST_FUNCTIONS = setOf("head", "last", "tail")
 
@@ -1093,6 +1104,12 @@ internal class VariableKinds(
                 if (expression.operator == Operator.IN) planned(expression.right, scope)?.takeIf { it.type in SCALARS }?.let {
                     defer(CompilerException("IN takes a list, not ${nounOf(it)}, as in Neo4j."))
                 }
+                // =~ of a node or a relationship, on either side, is refused, as Neo4j 2026.11.0 refuses it when it plans the
+                // statement, over no rows too (22NB1, "expected to be STRING but was 'NODE'"), where the SQL stores gave null (#932,
+                // measured). STARTS WITH, ENDS WITH and CONTAINS of one are null in Neo4j, as on the SQL stores.
+                if (expression.operator == Operator.MATCHES) listOf(expression.left, expression.right).firstNotNullOfOrNull { side -> planned(side, scope)?.takeIf(::entityTyped) }?.let {
+                    throw CompilerException("=~ takes a text, not ${nounOf(it)}, as in Neo4j.")
+                }
                 if (expression.operator == Operator.ADD) summed(expression, scope)
                 if (expression.operator == Operator.SUBTRACT) subtracted(expression, scope)
             }
@@ -1269,12 +1286,13 @@ internal class VariableKinds(
      * `size((a)-->())` (Neo4j's 42I52), and `size()` of a map written, `{a: 1}` or `n {.a}`, of a variable a `WITH` binds to
      * one, a map projection, or of one an `UNWIND` gives of a list written of maps, and `size()` of a node or a relationship (Neo4j's 22G03,
      * drivine-cypher-spec#364; the SQL stores gave null), and a function of numbers of a value Neo4j types as no number
-     * ([numbers], #632). Read after its arguments, so a pattern there that
-     * names a new variable is refused for that first, as Neo4j does.
+     * ([numbers], #632), and a function of texts of a node or a relationship ([texts], #932). Read after its arguments, so a
+     * pattern there that names a new variable is refused for that first, as Neo4j does.
      */
     private fun function(function: Expression.Function, scope: Scope) {
         numbers(function, scope)
         entity(function, scope)
+        texts(function, scope)
         if (function.name.lowercase() in LIST_FUNCTIONS) function.arguments.singleOrNull()?.let { iterated(it, scope, "${function.name}()") }
         if (!function.name.equals("size", ignoreCase = true)) return
         val argument = function.arguments.singleOrNull() ?: return
@@ -1312,6 +1330,27 @@ internal class VariableKinds(
         val type = planned(function.arguments.singleOrNull() ?: return, scope) ?: return
         if (type.type != wanted && !(type.type == Type.UNION && wanted in type.union)) defer(CompilerException(refusal))
     }
+
+    /**
+     * Refuses [function], a function of texts ([TEXT_ARGUMENTS]), where an argument it takes as a text is of a [Planned] type that
+     * is a node or a relationship, or a union of only those ([entityTyped]): `trim(n)`, `substring(r, 0)`, `replace('a', n, 'b')`,
+     * `split('a', n)`, through a `WITH`, `coalesce(n, n)`, `head([n])`, `[n][0]` or `{k: n}.k` too, as Neo4j 2026.11.0 refuses each
+     * when it plans the statement, over no rows too (22N27, "Invalid input 'NODE' for argument at index 0 of function trim().
+     * Expected to be STRING."), where the SQL stores gave null (liberation-data/drivine-cypher-spec#932, measured). `reverse()` of
+     * one Neo4j fails only as a row reads it, and so does a function of texts of a value it types as any value, `[n, 'x'][0]` or
+     * a `CASE` of a node and a text: the compiler fails those as the row reads a node there.
+     */
+    private fun texts(function: Expression.Function, scope: Scope) {
+        val positions = TEXT_ARGUMENTS[function.name.lowercase()] ?: return
+        positions.mapNotNull { function.arguments.getOrNull(it) }.forEach { argument ->
+            val type = planned(argument, scope)?.takeIf(::entityTyped) ?: return@forEach
+            throw CompilerException("${function.name}() takes ${if (positions.size > 1) "texts" else "a text"}, not ${nounOf(type)}, as in Neo4j.")
+        }
+    }
+
+    /** Whether [type] is a node or a relationship, or a union of only those, as Neo4j types `CASE WHEN c THEN n ELSE r END`. */
+    private fun entityTyped(type: Planned): Boolean =
+        type.type == Type.NODE || type.type == Type.RELATIONSHIP || type.type == Type.UNION && type.union.all { it == Type.NODE || it == Type.RELATIONSHIP }
 
     /** Whether [type] may be a list or a text, as `size()` takes: a list, a text, or a union of either. */
     private fun sized(type: Planned): Boolean = listed(type) || type.type == Type.TEXT || type.type == Type.UNION && Type.TEXT in type.union
@@ -1368,6 +1407,27 @@ internal class VariableKinds(
     }
 
     /**
+     * Refuses a `+` of [left] and [right] where a side is a node or a relationship, or a union of only those ([entityTyped]), and
+     * the other a text, a number, a node or a relationship, or a union of only those, as Neo4j 2026.11.0 refuses `'x' + n`,
+     * `n + 'x'`, `1 + n`, `n + 1` and `'x' + coalesce(n, n)` when it plans the statement, over no rows too (22NB1, "expected to be
+     * LIST but was 'STRING'"), where the SQL stores gave null (liberation-data/drivine-cypher-spec#932, measured). A node beside
+     * a list is a list, as before; beside a value Neo4j types as any value, `[n, 'x'][0] + 'x'` or `'x' + coalesce(n.x, n)`, it
+     * fails as the row reads a node there, as Neo4j fails it then. A map beside one is [summed]'s.
+     */
+    private fun entitySummed(left: Planned?, right: Planned?) {
+        fun beside(other: Planned?): Boolean = other != null && when (other.type) {
+            Type.UNION -> other.union.all { beside(Planned(it)) }
+            else -> other.type == Type.TEXT || other.type == Type.NUMBER || other.type == Type.NODE || other.type == Type.RELATIONSHIP
+        }
+        val (entity, other) = when {
+            left != null && entityTyped(left) && beside(right) -> left to right!!
+            right != null && entityTyped(right) && beside(left) -> right to left!!
+            else -> return
+        }
+        throw CompilerException("+ of ${nounOf(entity)} takes a list, not ${nounOf(other)}, as in Neo4j.")
+    }
+
+    /**
      * Refuses [sum], a `+`, where a side is a map Neo4j types as one when it plans the statement and the other a value Neo4j
      * types as no map or list: a number, a text, a truth value, a temporal value, or a union of only such values, as Neo4j refuses
      * `properties(n) + 1`, `properties(n) + 'a'`, `1 + properties(n)` and `properties(n) + size(n.l)` (22NB1, "expected to be
@@ -1383,6 +1443,7 @@ internal class VariableKinds(
         val left = planned(sum.left, scope)
         val right = planned(sum.right, scope)
         temporalBesideNumber(sum, left, right)
+        entitySummed(left, right)
         // A path and a point are left as before, and so is a union with any value not refused alone.
         fun refused(other: Planned?): Boolean = other != null && when (other.type) {
             Type.UNION -> other.union.all { refused(Planned(it)) }
