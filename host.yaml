@@ -2899,6 +2899,10 @@ cases:
         code: "25N13"
         neo4j: "Neo.ClientError.Statement.EntityNotFound"
         message: "a"
+      - note: "An error code is read by its form alone, not from a list: one that no entry of `codes` or `native` names is raised with as it is."
+        refusal: {"refusal": "y", "failure": "25N13;Neo.ClientError.Statement.ParameterMissing|y"}
+        code: "25N13"
+        neo4j: "Neo.ClientError.Statement.ParameterMissing"
       - note: "DRIVINE_NOT_HELD is never one of Neo4j's errors: an error code after it gives none."
         refusal: {"refusal": "y", "failure": "DRIVINE_NOT_HELD;Neo.ClientError.Statement.TypeError|y"}
         code: "DRIVINE_NOT_HELD"
