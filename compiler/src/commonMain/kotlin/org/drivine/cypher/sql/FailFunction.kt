@@ -10,7 +10,7 @@ import org.drivine.DrivineInternalApi
  * this function, `<function>('<message> ' || …)`, and the user reads the message alone: on Postgres as the error's text, on
  * Oracle as `ORA-20419: <message>`. Compiled without it, as by default, the failure casts the message to a number, as before:
  * Postgres's error then reads `invalid input syntax for type integer: "<message> …"`, and Oracle's ORA-01722 names only the
- * first character it couldn't convert, so the message is lost.
+ * first character it couldn't convert, and gives the message in its ORA-03302 detail line (`FailCode.beforeContext`).
  *
  * It is optional: the cast is the fallback, and fails the same statements at the same rows. A store an earlier version made
  * gains it when it is next ensured (`PostgresDdl.ensuring`, `OracleDdl.ensuring`), where its user may make a function; the

@@ -103,6 +103,20 @@ class CompileJsonTest {
         CompileJson.compile("{\"store\": \"$store\", \"graph\": $graph, \"cypher\": \"RETURN \$x\", \"parameters\": {\"x\": $parameters}}")
 
     @Test
+    fun aWriteThatMayMakeAZonedMomentAnswersRaisesFloorAndNoOtherAnswerHasIt() {
+        // A host's tagged moment in a zone by name, as TypeScript and Python give one, raises the store's write floor (#255).
+        fun compiled(cypher: String, parameters: String = "{}") =
+            CypherJson.readTree(CompileJson.compile("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"cypher\": \"$cypher\", \"parameters\": $parameters}"))
+        val zoned = "{\"d\": {\"\$temporal\": \"DATE_TIME\", \"text\": \"2020-06-01T12:00+02:00[Europe/Stockholm]\"}}"
+        assertEquals(1L, compiled("CREATE (n:Z {d: \$d})", zoned)["raisesFloor"]?.longValue())
+        assertEquals(1L, compiled("CREATE (n:Z {d: datetime('2020-06-01T12:00[Europe/Stockholm]')})")["raisesFloor"]?.longValue())
+        for ((cypher, parameters) in listOf("RETURN \$d" to zoned, "CREATE (n:Z {d: datetime('2020-06-01T12:00+02:00')})" to "{}")) {
+            val answer = compiled(cypher, parameters)
+            assertTrue(answer["sql"] != null && answer["raisesFloor"] == null, "$cypher: $answer")
+        }
+    }
+
+    @Test
     fun aBytesParameterIsBoundAsTheListOfItsSignedValuesOnEachStore() {
         // As a graph engine holds bytes, and as a save writes them (liberation-data/drivine-cypher-spec#329): not base64 text.
         for (store in listOf("postgres", "oracle", "sqlite")) {

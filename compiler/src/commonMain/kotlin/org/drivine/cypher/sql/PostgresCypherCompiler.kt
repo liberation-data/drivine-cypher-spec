@@ -439,7 +439,7 @@ class PostgresCypherCompiler(
      */
     override fun longRanged(result: String, a: String, b: String, integers: Boolean) = rangeTested(result) { r ->
         val integral = if (integers) "" else "scale($r) = 0 AND " + listOf(a, b).distinct().joinToString("") { "${number(it)} BETWEEN $LONG_MIN AND $LONG_MAX AND " }
-        "CASE WHEN $integral$r NOT BETWEEN $LONG_MIN AND $LONG_MAX THEN ${failure(LONG_OVERFLOW, r)} ELSE $r END"
+        "CASE WHEN $integral$r NOT BETWEEN $LONG_MIN AND $LONG_MAX THEN ${failure(FailCode.ARITHMETIC_OVERFLOW(LONG_OVERFLOW), r)} ELSE $r END"
     }
 
     /** Whether either of the JSON numbers [x] and [y] is a float, where the statement writes both, or one a float: else null. */
@@ -1213,7 +1213,7 @@ class PostgresCypherCompiler(
      * `sum(toInteger(n.a))` project its argument first and test its kind as it ran, where a known number needs no test.
      */
     private fun longOfText(text: String) = shared("CAST($text AS numeric)") { (n) ->
-        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure("integer,", "btrim($text, E' \\t\\n\\x0b\\f\\r') || ', is too large'")} ELSE $n END"
+        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure(FailCode.NUMBER_RANGE("integer,", FailCode.TO_INTEGER_RANGE), "btrim($text, E' \\t\\n\\x0b\\f\\r') || ', is too large'")} ELSE $n END"
     }
 
     /**
@@ -1616,18 +1616,21 @@ class PostgresCypherCompiler(
 
     /**
      * The vector as pgvector reads it, its text: `[1.0, 0.0, 0.0]` as JSON writes a list is a vector's text. Where it is null,
-     * of another size than the index's, or of no length measured by cosine, the statement fails as it runs ([failure]); a
-     * list of anything but numbers fails as pgvector reads it.
+     * no list, a list of anything but numbers, of another size than the index's, or of no length measured by cosine, the
+     * statement fails as it runs ([failure]), with the code Neo4j gives each, where pgvector's own failure to read it carried none.
      */
     override fun queryVector(json: String, index: org.drivine.schema.VectorIndexSpec): String {
         val text = "CAST($json AS text)"
         val vector = "CAST($text AS vector)"
         val name = index.effectiveName
         val noLength = if (index.similarity == org.drivine.schema.SimilarityFunction.COSINE) {
-            "WHEN vector_norm($vector) = 0 THEN CAST(${failure("The index '$name' measures by cosine, which a vector of no length has none of:", text)} AS text) "
+            "WHEN vector_norm($vector) = 0 THEN CAST(${failure(FailCode.VECTOR_VALUE("The index '$name' measures by cosine, which a vector of no length has none of:"), text)} AS text) "
         } else ""
-        return "CASE WHEN ${isJsonNull(json)} THEN CAST(${failure("db.index.vector.queryNodes() takes its vector as a list of numbers, not", "'null'")} AS text) " +
-            "WHEN vector_dims($vector) <> ${index.dimensions} THEN CAST(${failure("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has", "vector_dims($vector)")} AS text) " +
+        return "CASE WHEN ${isJsonNull(json)} THEN CAST(${failure(FailCode.VECTOR_NULL("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), "'null'")} AS text) " +
+            "WHEN jsonb_typeof($json) <> 'array' THEN CAST(${failure(FailCode.VECTOR_TYPE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), text)} AS text) " +
+            "WHEN EXISTS (SELECT 1 FROM jsonb_array_elements($json) e WHERE jsonb_typeof(e) <> 'number') " +
+            "THEN CAST(${failure(FailCode.VECTOR_VALUE("db.index.vector.queryNodes() takes its vector as a list of numbers, not"), text)} AS text) " +
+            "WHEN vector_dims($vector) <> ${index.dimensions} THEN CAST(${failure(FailCode.VECTOR_DIMENSIONS("The index '$name' is of vectors of ${index.dimensions} dimensions, and the query vector has"), "vector_dims($vector)")} AS text) " +
             noLength + "ELSE $text END"
     }
 
@@ -1650,9 +1653,9 @@ class PostgresCypherCompiler(
      * [failStored], the text is given to the store's function, which fails with it alone, and is volatile, so Postgres works
      * it out only where a row takes its branch ([FailFunction.postgres]).
      */
-    override fun failure(message: String, value: String) =
-        if (failStored) "$storedFail(concat(${literal("$message ")}, $value))"
-        else "CAST(concat(${literal("$message ")}, $value) AS integer)"
+    override fun carried(text: String, value: String) =
+        if (failStored) "$storedFail(concat(${literal("$text ")}, $value))"
+        else "CAST(concat(${literal("$text ")}, $value) AS integer)"
 
     /**
      * [failure] with an empty text read out of [of] beside it: `concat` keeps an `IF` or a `CASE` from working out a failure
@@ -1666,9 +1669,9 @@ class PostgresCypherCompiler(
      * either way, or out of an earlier `WITH`'s subquery, which Postgres then plans on its own rather than flattening it, as
      * it does a subquery whose columns call a volatile function, and whose column the comparison reads, as an index serves.
      */
-    override fun failureOf(message: String, text: String, of: String) =
-        if (failStored) "$storedFail(concat(${literal("$message ")}, $text))"
-        else "CAST(concat(${literal("$message ")}, $text, left(CAST($of AS text), 0)) AS integer)"
+    override fun carriedOf(text: String, value: String, of: String) =
+        if (failStored) "$storedFail(concat(${literal("$text ")}, $value))"
+        else "CAST(concat(${literal("$text ")}, $value, left(CAST($of AS text), 0)) AS integer)"
 
     override fun raise(message: String) = "RAISE EXCEPTION USING MESSAGE = ${literal(message)};"
 

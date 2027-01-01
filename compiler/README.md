@@ -187,7 +187,10 @@ relationships tagged and for the columns: see [Columns and typed rows](#columns-
   `{"$numberDouble": "NaN"}`. `storedFunctions` says which of the graph's stored functions the statement calls: a store
   without them is compiled for again with `nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored` or
   `casingStored` false.
-  With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`.
+  With `typed`, it has `"columns"` too: `[{"name": "p", "kind": "node"}, …]`. On SQLite, a statement that writes and may make
+  a moment in a time zone by name has `"raisesFloor": 1`: the library runs the store's `raiseFloor` (`storeStatements`)
+  before it, once for each store in each process, remembered as raised only once the transaction it ran in commits, so an
+  earlier Drivine is refused its updates there (#255).
 - `{"refusal": "<message>"}`: the compiler refuses the statement, with the message the spec's refusals pin.
 - `{"error": "<message>"}`: the request is no request.
 
@@ -797,6 +800,57 @@ makes it where it is missing, as it does each function of another version, and P
 DDL, where the session finds none, so a store made before gains it when it is next ensured. A user who may not make a
 function leaves it unmade. Without the flag, every statement compiles as before, byte for byte, on every store.
 
+#### The failure's code
+
+Each such failure states Neo4j's code for it (`FailCode`, liberation-data/drivine-cypher-spec#1019): the GQLSTATE Neo4j
+2026.11.0 gives for the same statement over the same row, and the GQLSTATE of each cause beneath it, `22G03>22N01`, or
+`DRIVINE_NOT_HELD`, Drivine's own, where Neo4j answers the statement and the store can't hold it or the compiler can't
+work it out on it yet. Its text is `<code>|<message> <value>` (`Failure.payload`), or `<code>;<neo4j>|<message> <value>`
+where Neo4j gives the site another error code than the chain's (`Failure.neo4j`: `toInteger()` of a text past a long's
+range is a `TypeError`, the chain's other failures `ArgumentError`s), so every carrier hands the code on at
+the start of what it raises: `<graph>_fail`'s 22000 and ORA-20419, the cast's 22P02 inside its quotes, a write's `RAISE`
+(P0001, ORA-20000), Oracle's cast in the ORA-03302 detail line of its ORA-01722 (Oracle 23ai), and SQLite's `drivine_fail` and a write
+program's `raise` step. A host
+reads it with `FailCode.PATTERN` anywhere in the store's error but its context (`FailCode.CONTEXT`, `beforeContext`):
+Postgres's `Where:`, `Detail:` and `Hint:` parts (libpq's `CONTEXT:`), as `Where:` quotes a write's procedure and so the
+text of the statement's other failures; Oracle's call stack, `ORA-06512:` and every line after it, so ORA-01722's
+ORA-03302 detail line is read; and the ORA-03301 detail line of Oracle 23ai's ORA-00001, a unique constraint broken,
+which quotes the row's values, so a value there that looks like a code is none (`failures.native` maps ORA-00001 to
+22N79>22N80). A word of Postgres's is context after a run of ASCII white space, `[ \t\n\x0B\f\r]`, never Unicode's,
+which `\s` is in JavaScript and Python, so every host cuts a text alike. `CONTEXT` starts a match only at a run's first
+character (a lookbehind), so an engine tries each run once: a bare `\s+`, tried from each character of a run, took time
+quadratic in it, 12.8 s for an error of 40,000 spaces. The module's own engine on Kotlin/Native and Wasm tries a
+lookbehind in time that grows with how far into the text it is, so `beforeContext` finds the same match by a scan, and
+`PATTERN` reads a chain of `MOST_CAUSES` (7) causes at most, as that engine repeats a group by recursion and an unbounded
+chain overflowed its stack at 5,000. A cast's error, 22P02 or ORA-01722's ORA-03302 line, quotes the text cast, and a
+host can't tell a user's value there from a failure's text. It needn't: the carriers cast the failure's text, its code
+first, and every other cast of a text to a number in the compiled SQL is of a text the store always reads or that the SQL
+tested first, or of a number's characters alone, which hold no bar. A cast of a user's text otherwise would break it
+(`failures.excludes`). It raises the error Neo4j would have; `host.yaml`'s `failures` pins the codes, the
+pattern, the context it excludes, what a host raises and what a host owes beside them (`adopters`). A
+regular expression or a temporal value's text the store can't read the compiled SQL hands the store, whose own error
+fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01839, ORA-01843 and ORA-01847): `failures.native` maps those to Neo4j's code.
+A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
+fix/885-map-field-ranges), where the compiler tests the day itself, so those rules then see a date's text alone. The module's SQLite host functions fail with the same text, the code
+first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
+answers `e` and the text, which the pattern finds once the `e` is taken off. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
+`drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
+read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them; it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a
+field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
+value made of fields fails such a field itself, before it reaches the function (#885). A moment moved
+past java.time's year, ±999999999, fails in `drivine_temporal`'s `add_months` and `add_time`, and in `drivine_temporal_arithmetic`, with 22003>22N28, as Neo4j's arithmetic does. A failure raised inside a function the store keeps has no code yet: the
+bodies of `<graph>_list_text` and `<graph>_temporal_arith` on Postgres and Oracle, which are the compiler's own SQL compiled
+with `storedBody`, Postgres's `<graph>_held` and Oracle's `<graph>_era` are part of the store layout (`PostgresDdl.VERSION`,
+Oracle's function versions), and they take the code with its next change. The same SQL written out in a statement, where
+the store keeps no such function, carries it. A statement that writes gathers the tests of kinds only the row tells and raises once, before it writes
+(`KIND_ONLY_THE_ROW_TELLS`): that raise carries `22G03>22N01`, the code of the operators, conditions, indexes and keys
+among them, whichever test held, where Neo4j gives `abs()`, `head()`, `toInteger()` or `toBoolean()` of the wrong kind
+`22N38>22N01`, `date()` of a number or a truth value `42001>42I51`, a date's or a time's field that only another of
+those kinds has (`date().hour`) `22000>22N11`, and a temporal value's field by no name it has `22G05>22N15`: a host takes that code as the failure's kind, not as Neo4j's exact code, until each test raises its own
+(#1028). `FailureSites` numbers the
+failures a statement defers and writes the `CASE` of each number's payload, byte for byte the eager failure's text, for the
+raise to give each test's own; nothing calls it yet.
+
 ### The parser's caches
 
 ANTLR keeps what it learns of the grammar as it parses, its DFA states and the prediction contexts they share, for the
@@ -871,7 +925,10 @@ of its own, so the three libraries read rows, key a temporal value and judge a g
   the value (`StoreValues.text` on the JVM; each compiler's parameters are spelled as it spells them but not widened, as a
   statement may read one, and a list given to be stored is widened as the statement writes it), so a library's save plan
   and a node's properties are held as `CREATE` holds them, and as the other libraries hold them, with no writer of its own.
-  `host.yaml`'s "Values a save writes" pins it.
+  `host.yaml`'s "Values a save writes" pins it. A value that holds a moment in a time zone by name is
+  `{"value": …, "raisesFloor": 1}` on SQLite, and the library runs the store's `raiseFloor` before it saves it, as before a
+  statement whose answer has it (`StoreValues.raisesFloor`); on Postgres and Oracle, which hold none yet, it is refused by
+  name (#255).
 - **`rewrite`** takes a row of a layout-1 store, a node's or a relationship's `props` as the store gives their text
   (Postgres's `props::text`, SQLite's text, Oracle's `JSON_SERIALIZE(props EXTENDED)`), the store, the node's labels or the
   relationship's type, and what the migration is told of the properties' kinds,
@@ -937,6 +994,11 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     are there. They are not in `ddl`, so a store made before them is made still and a connection that may only read the
     file opens it: the library runs them after the store is made or found where `indexesMade` is fewer, and carries on
     where SQLite refuses the write (`SQLITE_READONLY`, `SQLITE_BUSY`, `SQLITE_LOCKED`);
+  - on SQLite, `raiseFloor`, the statements that raise the store's write floor, run before a statement or a save whose
+    answer has `raisesFloor`, once for each store in each process, remembered only once its transaction commits (a
+    rolled-back one leaves no floor): the floor's table, and a trigger on each update of the
+    node and the relationship tables that calls `drivine_writes_1()`, which an earlier Drivine doesn't register, so its
+    updates are refused and its reads, inserts and deletes go on (#255);
   - on Oracle, `functions` and `versions` (each function's `-- drivine:<hash>`), and `storedFunctions`, `{"probes": {…}, "functions": {…}, "noFunction": […]}`:
     in `probes`, by each compiler flag's name (`nullsEqualStored`, `eraStored`, `temporalArithmeticStored`, `failStored`, `casingStored`), the statement
     that finds whether the session may call the functions the flag names (`nullsEqualStored`'s calls `<graph>_nulls_equal`
@@ -985,7 +1047,12 @@ JSON entry, so TypeScript and Python run what drivine4j runs from the Kotlin typ
     alone, for a pooler in transaction mode; Oracle's `statement` joins `session` when the gate is made. And `refusals`, the
     store's two refusals by their words, `version` ("upgrade Drivine") and `migrating` ("wait for the migration"), each
     its `sqlState` on Postgres (`ZD623`, `ZD624`) and on Oracle its `errorCode` (20623, 20624) and the codes that wrap it
-    on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message;
+    on a `TRUNCATE` (`wrappedBy`, 4088): a library tells them apart by these codes, never by a message. Beside the layout,
+    `declaration` gives the write level a store's write floor reads (#255): `writesSetting` (`drivine.writes`), `writes` (1)
+    and `writesStatement`, and on Postgres `writesTransaction`, its startup `options` declaring both. On SQLite, which has no
+    session a trigger can read, `gate` is `{"declaration": {"writes": 1, "function": "drivine_writes_1"}, "refusals":
+    {"version": {"message": "no such function: drivine_writes_"}}}`: the level is the host function each connection
+    registers, and an earlier client's update of a floored store fails with that message, the one refusal told by it;
   - `stamp` and `marker`, the statements of each node's stamp and of the schema marker, as `marker.yaml` pins them, each with
     the `constraint` that keeps one, after `prepare`.
 
@@ -1249,6 +1316,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_regexp_replace(text, pattern, replacement)` | the text with each match replaced, `\1` in the replacement naming a group as Postgres's and Oracle's do, anything else itself; null where any is null. A match whose replacement names a group the pattern hasn't fails the statement, as Java's does. Deterministic. |
 | `drivine_temporal(operation, …)` | what compiled SQL works out of a timestamp, the text of a wall clock to the microsecond (`2024-03-15T10:30:00.000000`), as java.time works it out, by its operation: `local(text, kind)` and `utc(text, kind)`, the wall clock an ISO text of a kind (`DATE_TIME` …) reads, its offset (`Z`, `±hh:mm` or `±hhmm`; one with seconds is none) left out or moved to UTC; `extract(timestamp, field)`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE` or `NANOSECOND_OF_MINUTE` (no `SECOND`); `day_of_week(timestamp)`; `add_months(timestamp, months)`; `add_time(timestamp, days, seconds, nanos)`, added as Java's `plusDays`, `plusSeconds` and `plusNanos` add them; `months_between(from, to)`; `seconds_between(from, to)`, whole seconds, floored, and `nanos_between(from, to)`, the nanoseconds past them, 0 to 999,999,999, so the two are exact over the whole range of years; `truncate(timestamp, unit)`; `duration(field, number, …)`, each field named as Cypher's duration map names it, the canonical text of the duration of the fields, worked out exactly in decimals, a float read as the decimal Java's `Double.toString` writes of it, as the compiler reads a float the statement writes, failing by name where its length passes a 64-bit integer's seconds (#498), only the duration made checked, never a sum of some of its fields on the way; a name of no field, one named twice, or a number that is a text, NaN or an infinity fails, naming it. Whole numbers each, but for the timestamps and `duration`'s numbers; a count given as a float or a text is read as a decimal rounded half away from zero. A timestamp it writes keeps the microsecond, cut, never rounded. Null where an argument after the operation is null; a text that is no temporal value fails the statement, naming it. Deterministic. |
 | `drivine_temporal_arithmetic(operator, x, y)` | Cypher's `x + y`, `x - y`, `x * y` or `x / y` where either is the tag of a temporal value read from the store, as JSON text, or a duration the statement scales by a number or two durations it adds or takes one from the other, which SQLite's SQL worked out in doubles (#262, #275), as Postgres and Oracle work it out by the function they keep (`TemporalArithmeticFunction`, drivine4j#418): a moment moved by a duration, as the inline SQLite SQL moves one: its timestamp to the microsecond, and the nanoseconds past it, the moment's and the duration's, beside it, carried into it where they come to one (#246), but for a date, which takes a duration's whole days alone; two durations added or taken away, exactly, each part to nine places; a duration times or divided by a number as Neo4j works it out (drivine-cypher-spec#254), times a whole number each part exactly, by a float or divided by any number in doubles, each step in Neo4j's order (`DurationValue.approximate`), which Kotlin's doubles give alike on every target; a duration divided by an integer zero fails (`/ by zero`), as on the other stores, and by a float zero, NaN or an infinity is scaled as Java scales doubles, and a duration it makes whose length passes a 64-bit integer's seconds, or one scaled one of whose parts, each scaled on their own, passes one, fails, naming it (`Temporals.PAST_LONG`), as Neo4j fails it (drivine-cypher-spec#498), and so does one scaled to a part of NaN, by a float zero, NaN or an infinity, since version 12, as Neo4j 2026.11.0 fails it, where 2026.10.1 made the part 0 (#899). `x` and `y` are JSON texts or SQL numbers; null where either is null, SQL's or JSON's. A pair Cypher has no arithmetic of fails the statement, naming it, as does a date or a moment with a date moved past the year 9999 or before -9999, as the inline SQL fails (#263). The wasm build exports it as `temporalArithmetic(operator, x, y)`, a JSON text or null for each side, which throws where the function fails. Deterministic. |
+| `drivine_zone(operation, …)` | a time zone by name as Neo4j's JVM reads it, of the IANA database it holds (the module's `ZoneTables`): the moment at a wall clock in a zone (`at`, an offset preferred where the zone repeats the hour), a moment moved into a zone (`in`), and the duration between two moments counted on the first's wall clock in its zone (`between`), each in `host.yaml`; and `id`, `offset`, `utc` and `check`, which a host's checks call. Compiled SQL calls it where a moment in a time zone by name is made, moved or measured, on SQLite alone (#255). Deterministic. |
 | `drivine_trunc(number)` | the number with its fraction cut off, a whole number where one holds it, as Postgres's and Oracle's `TRUNC` give it; a float within two units of its last place of a whole number is that whole number (SQLite's binary misses `33.001 * 1e6` by that much); past a whole number's range, the float. Null of null. Deterministic. |
 | `drivine_to_char(value, pattern)` | a timestamp in a pattern of `YYYY`, `MM`, `DD`, `HH24`, `MI`, `SS`, `IYYY`, `IW`, `DDD` and quoted text, its year signed before 0 (`-0044`), or a number in an `FM` pattern (`FM0000`, `FM9999999999990.999999999`), rounded half away from zero, as Postgres's and Oracle's `to_char` write those compiled SQL writes; null where either is null. Deterministic. |
 | `drivine_lower(text)` | the text lowered as Java's `toLowerCase(Locale.ROOT)` lowers it, as Neo4j's `toLower()` does and as `drivine_fts_words` lowers a node's words: İ to i and a combining dot, a final Σ to ς, Georgian Mtavruli to Mkhedruli; null of null. Compiled `toLower()`, a full-text search without an FTS5 index, and a uniqueness constraint's sample call it (liberation-data/drivine-cypher-spec#916). Deterministic. |
@@ -1256,6 +1324,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 | `drivine_text(operation, text, …)` | SQLite's own `length(text)`, `substr(text, start[, length])` and `replace(text, search, replacement)`, by the text's code points and reading their arguments as SQLite's do, but past a NUL (U+0000), where SQLite's own stop; null where an argument is null. Compiled `size()`, `substring()`, `left()`, `right()` and `replace()` call it where a text holds a NUL, and SQLite's own where none does: `substring()` with a length and `left()` search only the bytes up to what they take (liberation-data/drivine-cypher-spec#927). Deterministic. |
 | `drivine_vector_pack(embedding, dimensions)` | the JSON array of numbers packed as SQLite's vector side table holds it, a BLOB: the byte `01`, its form, then each number rounded to the nearest 32-bit float, little-endian; null where it isn't an array of `dimensions` numbers, or is null. A vector search's catch-up packs each node queued since with it, and the search packs its query vector (liberation-data/drivine-cypher-spec#834). Deterministic. |
 | `drivine_similarity(embedding, vector, similarity)` | a vector search's score of the embedding against the vector, each packed (`drivine_vector_pack`'s) or a JSON array of numbers, by `COSINE`, `(1 + cos) / 2`, or `EUCLIDEAN`, `1 / (1 + d²)`, as the other stores score them: each value a double, summed in their order. Null where either is neither (an empty BLOB, one of another form's byte, or of a length that is no whole number of floats among them), where they differ in size, or where a cosine is asked of one with no length; another similarity fails the statement, naming it. Each library had its own before version 14 (#834). Deterministic. |
+| `drivine_writes_1()` | 1, the write level a host of the module writes at (`LayoutGate.WRITES`), which a store's write floor (`storeStatements`' SQLite `raiseFloor`) calls in a trigger on each update, so a client that doesn't register it is refused its updates (#255). No compiled statement calls it. Deterministic. |
 | `drivine_host_version()` | the version of these functions' forms, `SqliteFunctions.HOST_VERSION`, which a host checks: see below. Deterministic. |
 | `drivine_extension_version()` | the module's version, as it was built (`-Pcompiler.version`, the Maven form: `0.36.0`, `0.36.0-rc.1`), so a host can check it loaded the library it meant to. Deterministic. |
 | `drivine_gc_collect()` | NULL, having collected: see below. Direct-only. |
@@ -1266,7 +1335,7 @@ on a text that is no JSON, and takes an empty one as no value, as drivine4j's do
 The compiled SQL calls the host functions in the forms the spec's `host.yaml` pins, which change now and then
 (`drivine_temporal`'s `add_time` took a float of seconds before version 1; version 2 adds `drivine_temporal_arithmetic`;
 version 3 adds `drivine_temporal`'s `duration`, and fails a duration past a 64-bit integer's length in both, #498; version 4
-adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927, makes `drivine_similarity` the module's, reading a packed embedding as well as a JSON one, adds `drivine_vector_pack`, #834, and adds `drivine_key_text`, writing a map's keys by it in `drivine_list_text`, #966).
+adds `drivine_value_key`, #315; version 5 adds `drivine_list_text`, #346; version 6 adds `drivine_to_float`, drivine4j#696; version 7 adds `drivine_to_integer`, #668; version 8 adds `drivine_percentile`, #741; version 9 fails `drivine_add` of two integers past a long's range, #822; version 10 adds `drivine_fts_words`, #834; version 11 makes `drivine_lower` the module's, #916; version 12 writes a map a list holds in `drivine_list_text`, and fails `drivine_percentile` at a percentile of NaN and `drivine_temporal_arithmetic` of a duration scaled to a part of NaN, as Neo4j 2026.11.0 fails each, #899; version 13 makes `drivine_upper` the module's, #919; version 14 adds `drivine_text`, #927, makes `drivine_similarity` the module's, reading a packed embedding as well as a JSON one, adds `drivine_vector_pack`, #834, and adds `drivine_key_text`, writing a map's keys by it in `drivine_list_text`, #966; version 15 adds `drivine_zone`, a time zone by name as Neo4j's JVM reads it, and `drivine_writes_1`, the write level a store's write floor tests for, #255).
 `SqliteFunctions.HOST_VERSION` is the version of the forms the compiler's SQL calls, bumped with each change to them, in the same change as their `host.yaml` steps;
 `drivine_host_version()` gives the version of the functions registered. A host that registers the functions itself
 (drivine4j on xerial, the TypeScript and Python libraries) checks the two agree once on each connection, right after
@@ -1557,6 +1626,17 @@ one named cause of the store layout 2 by a marker it leaves in the SQL where the
 What the build generates (`gen/Generate.java`, run on the pinned JDK): the zone ids that JDK's `ZoneId.of` takes, which
 the other targets check a zone name against, as their own zone databases (the OS's, Node's ICU) are other tzdb releases;
 and the tables of powers of ten and five the double text and parse use.
+
+What is also generated on Neo4j's JVM and committed (`gen/TzData.java`, run by `gen/tz-data.sh`, alike): every time zone
+by name that JVM's IANA database holds (2026e in Neo4j 2026.10.1), and each zone's rules: its offset before its first change,
+each change, and the changes it makes each year after (`ZoneTables`, #255). `CommonZones` reads them on every target, the
+JVM's too, and answers as `java.time.zone.ZoneRules` does over them: a zone's offset at an instant, and the offsets a local
+moment may have in it, none in an hour the zone skips and two in an hour it repeats. `CommonZonesTest` makes each zone's
+rules into `java.time`'s own (`ZoneRules.of`) and asks both alike, so the test JDK's own database, of whatever release, plays
+no part; `gen/tz-data.sh --check` fails where the committed tables are not the image's. When Neo4j moves to a JDK of another
+IANA release, set the script's default image to the new one, run it and review the change. SQLite's host reads them
+(`drivine_zone`, above), where a moment in a time zone by name is held; Postgres and Oracle still refuse zones by name, until
+a later step of #255.
 
 What is generated on Neo4j's JVM and committed (`gen/UnicodeData.java`, run by `gen/unicode-data.sh` in the Neo4j image the
 spec measures, through Docker): the answers of Neo4j's JDK's Unicode that a full-text query, an FTS5 index's words and

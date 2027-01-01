@@ -230,7 +230,7 @@ class PostgresDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      */
     private fun listTextFunction(): String =
         "CREATE OR REPLACE FUNCTION $listText(cy_list jsonb) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS '" +
-            "SELECT ${PostgresCypherCompiler(name).listTextBody("cy_list")}".replace("'", "''") + "'"
+            "SELECT ${PostgresCypherCompiler(name).apply { storedBody = true }.listTextBody("cy_list")}".replace("'", "''") + "'"
 
     /** The function compiled Cypher reads a text by in `toFloat()`, as Neo4j reads it: see [toFloatFunction]. */
     val toFloat: String = toFloatName(name)

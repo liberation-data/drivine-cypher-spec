@@ -76,4 +76,14 @@ class ExtremeOfMovedTextTest {
         val cypher = "MATCH (n:N) RETURN toString(min(n.born))"
         assertTrue(sql(bare, cypher).length > sql(full, cypher).length, cypher)
     }
+
+    @Test
+    fun `on SQLite the query that moves the values min() reads is kept apart, as a stored value's is not`() {
+        // Flattened into the min()'s query, the moved value was written out at each of its reads there: SQLite took 85 s to
+        // prepare this statement, and some 1.2 s without the WHERE (#514's on Oracle; #255 made each read longer).
+        val sqlite = org.drivine.cypher.sql.SqliteCypherCompiler("g")
+        fun of(x: String) = sqlite.compile("MATCH (n:N) WITH $x AS x WITH min(x) AS a WHERE a > localdatetime('2024-02-01T00:00') RETURN toString(a)", emptyMap()).sql
+        assertTrue("AS MATERIALIZED" in of("n.born + duration('P1DT2H')"))
+        assertTrue("AS MATERIALIZED" !in of("n.born"))
+    }
 }

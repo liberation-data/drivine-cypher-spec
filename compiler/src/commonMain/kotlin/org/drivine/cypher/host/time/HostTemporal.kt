@@ -12,10 +12,13 @@ import kotlinx.datetime.number
 import org.drivine.cypher.host.HostArgs
 import org.drivine.cypher.host.HostResult
 import org.drivine.cypher.host.SqlType
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.Temporal
+import org.drivine.cypher.sql.Temporals
 import org.drivine.cypher.sql.TemporalSql
 import org.drivine.cypher.store.SqliteFunctions
 import org.drivine.cypher.store.SqliteTimestamps
+import org.drivine.cypher.time.CommonTime
 
 /**
  * The bodies of SQLite's temporal host functions, `drivine_temporal`, `drivine_trunc` and `drivine_to_char` (see
@@ -30,8 +33,17 @@ internal object HostTemporal {
 
     private fun write(clock: LocalDateTime) = SqliteTimestamps.write(clock)
 
-    /** A text that is no temporal value, as `drivine_temporal` fails on one, naming it. */
-    private class NoTemporalValue(text: String, reason: String) : IllegalArgumentException("'$text' is no temporal value: $reason")
+    /**
+     * A text that is no temporal value, as `drivine_temporal` fails on one, naming it, with Neo4j's code for a temporal value's text
+     * it can't read, 22000>22N11, and the error code Neo4j gives a text that names no day or a time zone by no name a zone has,
+     * `SyntaxError` ([FailCode.TEMPORAL_TEXT_INVALID]) (liberation-data/drivine-cypher-spec#1019). The code is approximate: the
+     * function can't tell a text the statement read from one the compiled SQL made of a map's fields, which Neo4j fails with
+     * 22007>22N11 and `ArgumentError` where a field is past its range (a day past its month's end, an hour past 23), and gives the
+     * code of the more common, a text read, until a value made of fields fails such a field itself, before it reaches the function
+     * (liberation-data/drivine-cypher-spec#885).
+     */
+    private class NoTemporalValue(text: String, reason: String) :
+        IllegalArgumentException(FailCode.INVALID_VALUE("'$text' is no temporal value: $reason", FailCode.TEMPORAL_TEXT_INVALID).text)
 
     /**
      * `drivine_temporal(operation, …)`: null where any argument after the operation is null (the operation unread, as
@@ -50,6 +62,7 @@ internal object HostTemporal {
      * - `seconds_between(from, to)` and `nanos_between(from, to)`: `Duration.between`'s seconds, floored, and the
      *   nanoseconds past them, 0 to 999,999,999, exact over the whole range.
      * - `truncate(timestamp, unit)`: to one of [TemporalSql.UNITS].
+     * - `key(text, kind)`: the sort key `s` of the canonical text of [Temporal] kind, as `Temporals.key` gives it (#255).
      * - `duration(field, number, …)`: the canonical text of the duration of the fields, each named as Cypher's map names it
      *   (`days`, `seconds`…), worked out exactly in decimals, failing by name where its length passes a Long: see
      *   [HostTemporalArithmetic.duration].
@@ -81,20 +94,35 @@ internal object HostTemporal {
             "utc" -> result.text(write(named(arg(1)) { utc(it, kind(arg(2))) }))
             "extract" -> result.long(extract(clock(1), arg(2)))
             "day_of_week" -> result.long(clock(1).date.dayOfWeek.isoDayNumber.toLong())
-            "add_months" -> clock(1).let { c -> result.text(write(LocalDateTime(JavaTime.plusMonths(c.date, whole(2)), c.time))) }
+            "add_months" -> clock(1).let { c -> result.text(write(pastJavaYear { LocalDateTime(JavaTime.plusMonths(c.date, whole(2)), c.time) })) }
             "add_time" -> {
                 // Each amount read as Java reads it, just before it is added: a failure is the first Java meets.
-                var moved = clock(1).let { c -> LocalDateTime(JavaTime.plusDays(c.date, whole(2)), c.time) }
-                moved = JavaTime.plus(moved, whole(3), 0)
-                result.text(write(JavaTime.plus(moved, 0, whole(4))))
+                val c = clock(1)
+                var moved = pastJavaYear { LocalDateTime(JavaTime.plusDays(c.date, whole(2)), c.time) }
+                moved = pastJavaYear { JavaTime.plus(moved, whole(3), 0) }
+                result.text(write(pastJavaYear { JavaTime.plus(moved, 0, whole(4)) }))
             }
             "months_between" -> result.long(JavaTime.monthsBetween(clock(1), clock(2)))
             "seconds_between" -> result.long(JavaTime.between(clock(1), clock(2)).first)
             "nanos_between" -> result.long(JavaTime.between(clock(1), clock(2)).second)
             "truncate" -> result.text(write(truncate(clock(1), arg(2))))
             "duration" -> HostTemporalArithmetic.duration(args, count, result)
+            // The sort key of a moment's canonical text, a zone by name's after it, as `Temporals.key` works it out (#255): SQLite's
+            // moments are keyed so, as the inline SQL of each, written out at each read inside an aggregate, ran past 120,000 characters.
+            "key" -> Temporals.key(kind(arg(2)), arg(1))?.let { result.text(it) } ?: result.nullValue()
             else -> throw IllegalArgumentException("${SqliteFunctions.TEMPORAL} has no operation $operation.")
         }
+    }
+
+    /**
+     * [move]'s moment, or, where it passes java.time's year, ±999999999, the failure Neo4j gives temporal arithmetic past its own,
+     * with its code, 22003>22N28 (liberation-data/drivine-cypher-spec#1019), in the words a year past Neo4j's fails with
+     * ([Temporals.YEAR_RANGE]), then java.time's, which name the field and the value past its range.
+     */
+    internal inline fun pastJavaYear(move: () -> LocalDateTime): LocalDateTime = try {
+        move()
+    } catch (e: CommonTime.TemporalException) {
+        throw IllegalArgumentException(FailCode.ARITHMETIC_OVERFLOW(listOfNotNull(Temporals.YEAR_RANGE, e.message).joinToString(" ")).text)
     }
 
     /** [read] of [text], a failure to parse naming [text], the whole text given, rather than what of it java.time was given. */
@@ -111,14 +139,18 @@ internal object HostTemporal {
     internal fun local(text: String, kind: Temporal): LocalDateTime = when (kind) {
         Temporal.DATE -> LocalDateTime(JavaTime.parseDate(text), LocalTime(0, 0))
         Temporal.LOCAL_DATE_TIME -> JavaTime.parseDateTime(text)
-        Temporal.DATE_TIME -> JavaTime.parseDateTime(unzoned(text))
+        Temporal.DATE_TIME -> JavaTime.parseDateTime(unzoned(Temporal.ZONE_REGEX.replace(text, "")))
         Temporal.LOCAL_TIME -> LocalDateTime(EPOCH_DAY, JavaTime.parseTime(text))
         Temporal.TIME -> LocalDateTime(EPOCH_DAY, JavaTime.parseTime(unzoned(text)))
         Temporal.DURATION -> throw IllegalArgumentException("A duration is no moment.")
     }
 
+    /** The UTC wall clock of the moment's text [text], with its offset and maybe a zone by name: as `utc` gives it. */
+    internal fun utcOf(text: String): LocalDateTime = utc(text, Temporal.DATE_TIME)
+
     private fun utc(text: String, kind: Temporal): LocalDateTime = when (kind) {
-        Temporal.DATE_TIME -> inUtc(JavaTime.parseOffsetDateTime(withColon(text)))
+        // A moment in a time zone by name is at the offset its text gives, the zone's then (#255).
+        Temporal.DATE_TIME -> inUtc(JavaTime.parseOffsetDateTime(withColon(Temporal.ZONE_REGEX.replace(text, ""))))
         Temporal.TIME -> inUtc(JavaTime.parseOffsetDateTime("${EPOCH_DAY}T${withColon(text)}"))
         else -> local(text, kind)
     }

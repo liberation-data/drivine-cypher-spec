@@ -19,7 +19,7 @@ class PostgresTextIntegerTest {
     fun `a text that may be one fails past a long's range, trimmed of ASCII's spaces, and a known number is read as it was`() {
         for (read in listOf(sql("MATCH (n:A) RETURN toInteger(n.s)"), sql("RETURN toInteger(\$s)", mapOf("s" to "1.5")))) {
             assertContains(read, " > 9223372036854775807 OR ")
-            assertContains(read, " < -9223372036854775808 THEN CAST(concat('integer, ', btrim(")
+            assertContains(read, " < -9223372036854775808 THEN CAST(concat('22003>22N03;Neo.ClientError.Statement.TypeError|integer, ', btrim(")
             assertContains(read, ", E' \\t\\n\\x0b\\f\\r') || ', is too large') AS integer)")
         }
         assertFalse("is too large" in sql("RETURN toInteger(\$n)", mapOf("n" to 1.5)))
