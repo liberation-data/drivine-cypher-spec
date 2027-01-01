@@ -1607,7 +1607,7 @@ cases:
     steps:
       - note: "Each zone a node holds, read as the statement runs."
         only: [neo4j, sql]
-        cypher: "CREATE (:CyTemporal {id: 'paris', tz: 'Europe/Paris'}), (:CyTemporal {id: 'mars', tz: 'Mars/Olympus'}), (:CyTemporal {id: 'bogus', tz: 'bogus'}), (:CyTemporal {id: 'offset', tz: '+02:00'}), (:CyTemporal {id: 'coded', tz: '1 25N13|y'})"
+        cypher: "CREATE (:CyTemporal {id: 'paris', tz: 'Europe/Paris'}), (:CyTemporal {id: 'mars', tz: 'Mars/Olympus'}), (:CyTemporal {id: 'bogus', tz: 'bogus'}), (:CyTemporal {id: 'offset', tz: '+02:00'}), (:CyTemporal {id: 'coded', tz: '1 25N13|y'}), (:CyTemporal {id: 'undated', tz: '1 25N13|y T12[Europe/Paris]'})"
       - note: "A moment's text with a zone by name in brackets after its time of day: Neo4j and SQLite give the moment in that zone."
         only: [neo4j, sqlite]
         cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
@@ -1640,6 +1640,10 @@ cases:
       - note: "A zone in brackets after a date alone is no moment either, 22007>22N36."
         only: [neo4j, sql]
         cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime('2020-01-01[' + p.tz + ']'))"
+        error: true
+      - note: "A text with a zone by name in brackets after a time of day, but no date before it, is no moment: Neo4j fails it, 22007>22N36 (SyntaxError), and so does each store, where SQLite's zone function read it first and failed quoting it, with no code (#1048)."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'undated'}) RETURN toString(datetime(p.tz))"
         error: true
       - note: "A moment moved into a zone by name read as the statement runs: Neo4j gives it."
         only: [neo4j]

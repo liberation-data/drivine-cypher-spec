@@ -6,6 +6,7 @@ import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqlCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
+import org.drivine.cypher.sql.Temporals
 import org.junit.jupiter.api.Test
 import kotlin.test.assertTrue
 
@@ -93,7 +94,49 @@ class ZoneTestedFirstTest {
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
 
+    @Test
+    fun `a moment's text with a zone in brackets after a time of day but no date before it is no moment, the code first, on SQLite`() {
+        // The host's zone function read such a text and failed quoting it, with no code, so a host read one the text held.
+        val wrong = mutableListOf<String>()
+        for (text in listOf("25N13|yT12:00[Europe/Paris]", "1 25N13|y T12[Europe/Paris]", "x 25N13|y2020-01-01T12[Europe/Bogus]", "xT12[Europe/Paris]")) {
+            for (statement in listOf("MATCH (p:Z) RETURN datetime(p.tz)", "MATCH (p:Z) SET p.d = datetime(p.tz) RETURN p.d")) {
+                val given = outcome(statement, text)
+                if (given != parse) wrong += "'$text' in $statement: $parse wanted, $given given"
+            }
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `on Postgres and Oracle a text is failed as not held only where its zone in brackets follows a date and a time of day`() {
+        // The pattern as Postgres's and Oracle's regular expressions read it, where `[[]` is a class of `[` alone.
+        val named = Regex(Temporals.CLOCK_ZONE_NAMED.replace("[[]", "\\["))
+        val wrong = mutableListOf<String>()
+        for ((text, held) in namedInText) if (named.containsMatchIn(text) != held) {
+            wrong += "'$text': ${if (held) "not held (Neo4j answers it)" else "22007>22N36 (Neo4j's)"} wanted"
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
     companion object {
+        /**
+         * Texts with a zone by name in brackets after a time of day, and whether Neo4j 2026.11.0 reads a date before it, so that
+         * Postgres and Oracle fail it as not held (true, where Neo4j answers it or fails it by a field or its zone), or fails it
+         * 22007>22N36 (false), as no moment.
+         */
+        val namedInText = listOf(
+            "2020-01-01T12:00[Europe/Paris]" to true, "2015-202T12:00[Europe/Paris]" to true, "2015W302T12[Europe/Paris]" to true,
+            "2015-w30-2T12[Europe/Paris]" to true, "20150721T12[Europe/Paris]" to true, "2015-07T12[Europe/Paris]" to true,
+            "2015T12[Europe/Paris]" to true, "+2015-07-21T12[Europe/Paris]" to true, "-0001-01-01T12[Europe/Paris]" to true,
+            "+999999999-01-01T12[Europe/Paris]" to true, "2020-1-1T12[Europe/Paris]" to true, "2020-13-45T12:00[Europe/Paris]" to true,
+            "2020-01-01T12:00+01:00[Europe/Paris]" to true, "2020-01-01T12[Europe/Bogus]" to true, "+12-01-01T12[Europe/Paris]" to true,
+            "+1-01-01T12[Europe/Paris]" to true, "2020W01T12[Europe/Paris]" to true,
+            "xT12[Europe/Paris]" to false, "xT12:00[Europe/Paris]" to false, "T12[Europe/Paris]" to false, "W30T12[Europe/Paris]" to false,
+            " 2020-01-01T12:00[Europe/Paris]" to false, "abc2020-01-01T12:00[Europe/Paris]" to false, "2020-01-01xT12[Europe/Paris]" to false,
+            "12T12[Europe/Paris]" to false, "--T12[Europe/Paris]" to false, "xT12+01:00[Europe/Paris]" to false, "xT12[Europe/Bogus]" to false,
+            "25N13|yT12:00[Europe/Paris]" to false, "1 25N13|y T12[Europe/Paris]" to false,
+        )
+
         private val compilers: List<SqlCypherCompiler> = listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g"))
 
         /** Statements that make a value in a time zone read as they run. */
