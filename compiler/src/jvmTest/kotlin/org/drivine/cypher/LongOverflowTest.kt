@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
@@ -172,7 +173,7 @@ class LongOverflowTest {
     @Test
     fun `on Postgres a result of no scale, of two integers, fails past a long's range`() {
         val sql = PostgresCypherCompiler("g").compile("UNWIND [1] AS x RETURN [x - 1, -x, x * x, abs(x)]").sql
-        val failure = "CAST(concat('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ', "
+        val failure = "CAST(concat('${FailCode.ARITHMETIC_OVERFLOW(SqliteCypherValues.LONG_OVERFLOW).text.replace("'", "''")} ', "
         val x = "CASE WHEN jsonb_typeof(u1.item) = 'number' THEN CAST(u1.item #>> '{}' AS numeric) END"
         val zero = "CASE WHEN jsonb_typeof(CAST('0' AS jsonb)) = 'number' THEN CAST(CAST('0' AS jsonb) #>> '{}' AS numeric) END"
         // Each side within a long's range: one past it is a float whose fraction jsonb dropped.
@@ -211,19 +212,19 @@ class LongOverflowTest {
     @Test
     fun `on Oracle a NUMBER of two NUMBERs, which are integers, fails past a long's range`() {
         val sql = OracleCypherCompiler("g").compile("UNWIND [1] AS x RETURN [x - 1, abs(x)]").sql
-        val failure = "TO_NUMBER('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ' || "
+        val failure = "TO_NUMBER('${FailCode.ARITHMETIC_OVERFLOW(SqliteCypherValues.LONG_OVERFLOW).text.replace("'", "''")} ' || "
         assertContains(sql, " NOT BETWEEN -9223372036854775808 AND 9223372036854775807 THEN $failure")
         // A double is worked out in doubles, as before, untested.
         assertContains(sql, "THEN JSON_SCALAR(ABS(JSON_VALUE(")
         val stored = OracleCypherCompiler("g").also { it.failStored = true }.compile("UNWIND [1] AS x RETURN x * 2").sql
-        assertContains(stored, "THEN g_fail('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ' || ")
+        assertContains(stored, "THEN g_fail('${FailCode.ARITHMETIC_OVERFLOW(SqliteCypherValues.LONG_OVERFLOW).text.replace("'", "''")} ' || ")
     }
 
     @Test
     fun `on Oracle a result tested where it is written is put to the message in brackets`() {
         // Oracle's || binds as + and - do, left to right: `'…' || a + b` added b to the message, and failed with ORA-01722
         // ("unable to convert string value containing 'I'") in place of the message.
-        val message = "g_fail('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ' || "
+        val message = "g_fail('${FailCode.ARITHMETIC_OVERFLOW(SqliteCypherValues.LONG_OVERFLOW).text.replace("'", "''")} ' || "
         for (cypher in listOf(
             "UNWIND [9223372036854775807, 9223372036854775807] AS x CALL (x) { RETURN DISTINCT x + 1 AS j } RETURN j",
             "UNWIND [9223372036854775807] AS x RETURN x + 1 AS s, count(*) AS c",
@@ -240,7 +241,7 @@ class LongOverflowTest {
 
     @Test
     fun `on Oracle a result in a CALL's query is bound as outside one, and the SELECT that joins a CALL that compares rows is hinted`() {
-        val message = "g_fail('${SqliteCypherValues.LONG_OVERFLOW.replace("'", "''")} ' || "
+        val message = "g_fail('${FailCode.ARITHMETIC_OVERFLOW(SqliteCypherValues.LONG_OVERFLOW).text.replace("'", "''")} ' || "
         val compiler = OracleCypherCompiler("g").also { it.failStored = true }
         fun bound(sql: String) = "${message}sh" in sql
         fun inline(sql: String) = "$message(" in sql

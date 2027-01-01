@@ -24,6 +24,8 @@ import kotlin.test.assertTrue
  * names its objects, `<graph>_v2_…` for drivine4j's `<graph>_v_…`: that name alone was changed in its answers.
  * Oracle's subqueries an among search reads in a condition, its ids' and its side table's, carry `NO_COALESCE_SQ` in
  * their own `SELECT`, as each such subquery the module writes does (drivine-cypher-spec#252): that hint alone was added.
+ * SQLite's among search reports each id with a moment's zone by name after it, where it is in one ([IdSql.zonedKeyText],
+ * #255): that suffix alone was added to its `id` column.
  *
  * [VectorSearch.plan] gives each statement byte for byte, and its parameters, and so does [CompileJson.compile] for the
  * same request as JSON. On a SQL store drivine4j's nearest statement selects each candidate's columns beside its score: the

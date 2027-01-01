@@ -541,6 +541,18 @@ abstract class SqlCypherCompiler(
     internal var inlineTemporalArithmetic = false
 
     /**
+     * Whether what is compiled is the body of a function the store keeps, `<graph>_list_text` or the temporal arithmetic
+     * function ([TemporalArithmeticFunction]), not a statement: each failure in it is written as it was before the fail
+     * channel's code ([failureText]), its message alone, as the store's other functions' are (`_held`, `_era`). The bodies are
+     * part of the store layout the three libraries share, which a code moves; they take it with the store layout's next change
+     * (liberation-data/drivine-cypher-spec#1019). A statement written out where the store keeps no such function carries the code.
+     */
+    internal var storedBody = false
+
+    /** What [failure] is written as: its code and message ([Failure.text]), or its message alone in a [storedBody]. */
+    protected fun failureText(failure: Failure): String = if (storedBody) failure.message else failure.text
+
+    /**
      * Whether a `+` or `-` of temporal values whose kinds the statement knows is worked out by the store's function
      * ([storedArithmetic]) rather than inline: on Postgres, whose planner costs the inline SQL high enough to compile it with JIT,
      * which took minutes and gigabytes over a thousand rows (drivine-cypher-spec#448). The function's body is that same SQL, so
@@ -559,7 +571,12 @@ abstract class SqlCypherCompiler(
             is SchemaDdlResult.Refused -> throw CompilerException(ddl.message)
             else -> throw CompilerException(SCHEMA_COMMAND)
         }
-        return compile(CypherReader.read(cypher), parameters)
+        return try {
+            compile(CypherReader.read(cypher), parameters)
+        } catch (e: Temporals.UnsupportedZone) {
+            // A time zone by name where the store or the operation doesn't take one yet (#255).
+            throw CompilerException("The time zone '${e.zone}' is Cypher, and is not compiled to SQL yet.", e)
+        }
     }
 
     /**
@@ -854,6 +871,9 @@ abstract class SqlCypherCompiler(
     private fun checked(query: Query, parameters: Map<String, Any?>): CompiledCypher {
         // An aggregate in a WHERE, or in the ORDER BY of a projection that neither aggregates nor is DISTINCT, too.
         Aggregates(::isAggregate, ::children, ::isAnew).check(query)
+        // A moment in a time zone by name given, on a store that holds none yet, which would keep its offset and lose its zone (#255).
+        if (!temporalSql.zonesHeld) parameters.values.firstNotNullOfOrNull(StoreValues::zone)?.let { unsupported("The time zone '$it'") }
+        mayMakeZone = temporalSql.zonesHeld && parameters.values.any { StoreValues.zone(it) != null }
         val given = parameters.values.any { holdsNonFinite(it, encoder) }
         val writes = query.unions.isEmpty() && query.clauses.any(::writes)
         val reads = if (pastRangeWorkedOut) worksOutPastRange(query, parameters) else false
@@ -886,8 +906,18 @@ abstract class SqlCypherCompiler(
         val values = writer.parameters.values
         val body = writer.procedure(query)
         // The constant literals the body bound are entries of the object too, written after it.
-        return CompiledCypher(procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, nonFinite)
+        return CompiledCypher(
+            procedure(body), if (writer.parameters.bindsLiterals) writer.parameters.values else values, nonFinite,
+            raisesFloor = org.drivine.cypher.store.marker.LayoutGate.WRITES.takeIf { mayMakeZone },
+        )
     }
+
+    /**
+     * Whether the statement compiling may make a moment in a time zone by name: a text it writes or a parameter gives that is one,
+     * a zone by name it reads, or a text read as a moment as it runs, which may be one. A statement that writes and may is
+     * [CompiledCypher.raisesFloor]'s (#255). Conservative: a store's floor may be raised by a statement that makes none.
+     */
+    protected var mayMakeZone = false
 
     /**
      * [body] over [values], each read by name where one is long: bound once in a subquery, so a body that reads
@@ -1341,11 +1371,25 @@ abstract class SqlCypherCompiler(
     /** The text `v` of the JSON [json], a temporal value's tag. */
     protected abstract fun tagText(json: String): String
 
+    /**
+     * The text `v` of the JSON [json], a tag in flight, which has no key `s`: its whole text, a moment's zone by name in it, as a
+     * tag in flight holds it, where a tag with its key holds the zone apart, as `z` ([tagText] reads both). Read as [tagText] is
+     * on a store that holds no zone (#255).
+     */
+    protected open fun inFlightText(json: String): String = tagText(json)
+
     /** The sort key `s` of the JSON [json], a temporal value's tag: null where it has none, a duration's. */
     protected abstract fun tagKey(json: String): String
 
     /** A tag of the JSON values [entries], in their order: the store's object of them, as [jsonObject] writes one by default. */
     protected open fun tagObject(entries: List<Pair<String, String>>): String = jsonObject(entries)
+
+    /**
+     * The tag [tag] with the time zone by name [zone], a SQL text, as its `z`, after its other keys: [tag] as it is where
+     * [zone] is null, so a moment in no zone is tagged as it always was (#255).
+     */
+    protected open fun withZone(tag: String, zone: String): String = tag
+
 
     /** A SQL text as a literal, of the store's type of text. */
     protected open fun textLiteralOf(text: String) = "'${text.replace("'", "''")}'"
@@ -1357,9 +1401,12 @@ abstract class SqlCypherCompiler(
     protected fun tagged(kind: Temporal, text: String): Value.Json {
         val key = temporals.sortKey(text, kind)
         val sql = shared(text) { (t) ->
-            val entries = listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(t)) +
-                listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) })
-            "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+            fun entries(v: String) = tagObject(
+                listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(v)) +
+                    listOfNotNull(temporals.sortKey(t, kind)?.let { ValueLayout.KEY to scalar(it) }),
+            )
+            val tag = if (kind == Temporal.DATE_TIME && temporals.mayBeZoned(text)) withZone(entries(temporals.unzoned(t)), temporals.zoneOf(t)) else entries(t)
+            "CASE WHEN $t IS NOT NULL THEN $tag END"
         }
         val inflight = shared(text) { (t) ->
             "CASE WHEN $t IS NOT NULL THEN ${tagObject(listOf(ValueLayout.KIND to literalJson(ValueLayout.word(kind)), ValueLayout.TEXT to scalar(t)))} END"
@@ -1379,11 +1426,11 @@ abstract class SqlCypherCompiler(
      */
     protected fun completed(json: String): String = shared(json) { (j) ->
         "CASE WHEN ${tagKind(j)} IS NOT NULL AND ${tagKind(j)} <> '${Temporal.DURATION.function}' AND ${tagKey(j)} IS NULL " +
-            "THEN ${taggedOf(tagKind(j), tagText(j))} ELSE $j END"
+            "THEN ${taggedOf(tagKind(j), inFlightText(j))} ELSE $j END"
     }
 
     /** The sort key of the JSON [json], a tag that may be in flight: its key `s`, or where it has none, the key of its text. */
-    protected fun keyOf(json: String): String = "COALESCE(${tagKey(json)}, ${temporals.sortKeyOf(tagText(json), tagKind(json), compared = true)})"
+    protected fun keyOf(json: String): String = "COALESCE(${tagKey(json)}, ${temporals.sortKeyOf(inFlightText(json), tagKind(json), compared = true)})"
 
     /** [value] in flight, where the statement works it out as it runs (see [Value.Json.inflight]); else [value]. */
     protected fun inFlight(value: Value.Json): Value.Json = value.inflight?.let { value.copy(sql = it, inflight = null) } ?: value
@@ -1399,8 +1446,15 @@ abstract class SqlCypherCompiler(
      * statement runs: as [tagged], of a kind the statement doesn't know. Null where [text] is.
      */
     protected fun taggedOf(kind: String, text: String): String = shared(kind, text) { (k, t) ->
-        val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(t), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
-        "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+        if (!temporalSql.zonesHeld) {
+            val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(t), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
+            return@shared "CASE WHEN $t IS NOT NULL THEN ${tagObject(entries)} END"
+        }
+        // A moment in a time zone by name holds its text without it, and the zone as its `z` (#255).
+        val datetime = "$k = '${Temporal.DATE_TIME.function}'"
+        val v = "CASE WHEN $datetime THEN ${temporals.unzoned(t)} ELSE $t END"
+        val entries = listOf(ValueLayout.KIND to scalar(k), ValueLayout.TEXT to scalar(v), ValueLayout.KEY to scalar(temporals.sortKeyOf(t, k)))
+        "CASE WHEN $t IS NOT NULL THEN ${withZone(tagObject(entries), "CASE WHEN $datetime THEN ${temporals.zoneOf(t)} END")} END"
     }
 
     /** The tag of the canonical text [canonical] of [kind], a value the statement writes, worked out here. */
@@ -2268,9 +2322,16 @@ abstract class SqlCypherCompiler(
      * what a compiled statement does where Neo4j fails on a value it reads. No store works it out before a row that
      * needs it, even where [value] is a constant, as a store may work out a failing expression of constants alone. But
      * in a WHERE, one that reads nothing of a row is tested before any row on Postgres, which tests such a condition
-     * once, first: as it does any expression that fails, such as `1 / 0`.
+     * once, first: as it does any expression that fails, such as `1 / 0`. [failure] states its code ([FailCode]), which the
+     * store's carrier, [carried], passes on at the start of its message ([Failure.text]).
      */
-    protected abstract fun failure(message: String, value: String): String
+    protected fun failure(failure: Failure, value: String): String = carried(failureText(failure), value)
+
+    /**
+     * The store's carrier of a failure: [failure]'s whole number, given [text], the failure's code and message ([Failure.text]),
+     * which it passes on at the start of the store's error, and the SQL value [value] it names.
+     */
+    protected abstract fun carried(text: String, value: String): String
 
     /** Whether the JSON value [json] is a truth value, as the store tests it most cheaply. */
     protected open fun isTruth(json: String): String = "${typeOf(json)} = 'boolean'"
@@ -2282,7 +2343,10 @@ abstract class SqlCypherCompiler(
     protected open fun failed(failure: String): String = scalar(failure)
 
     /** [failure] of a [text] that is a SQL text already, which a store need not write as text again: see Oracle's. */
-    protected open fun textFailure(message: String, text: String): String = failure(message, text)
+    protected fun textFailure(failure: Failure, text: String): String = textCarried(failureText(failure), text)
+
+    /** The store's carrier of a [textFailure]: [carried], of a [value] that is a SQL text already. */
+    protected open fun textCarried(text: String, value: String): String = carried(text, value)
 
     /**
      * [textFailure] of a [text] that may be of constants alone (written in the statement, or the kind of a key written), in a
@@ -2290,7 +2354,10 @@ abstract class SqlCypherCompiler(
      * before any row, as Postgres's does of one in a comparison it estimates, makes it read [of] too, so it is worked out
      * only for a row that takes it (drivine-cypher-spec#399).
      */
-    protected open fun failureOf(message: String, text: String, of: String): String = textFailure(message, text)
+    protected fun failureOf(failure: Failure, text: String, of: String): String = carriedOf(failureText(failure), text, of)
+
+    /** The store's carrier of a [failureOf]: [textCarried], reading [of] where its planner needs it to. */
+    protected open fun carriedOf(text: String, value: String, of: String): String = textCarried(text, value)
 
     /**
      * [round] of [value], whose JSON [json] gives, or [value] itself where it is an infinity or NaN, as Neo4j rounds one, to
@@ -2317,7 +2384,7 @@ abstract class SqlCypherCompiler(
      * that is no map, node or relationship (drivine4j#669).
      */
     protected fun keysOrFailure(json: String, kind: String, keysOf: String) =
-        "CASE WHEN ${tagKind(json)} IS NULL AND $kind = 'object' THEN $keysOf WHEN $kind <> 'null' THEN ${scalar(failure(KEYS_OF_NO_MAP, "COALESCE(${tagKind(json)}, $kind)"))} END"
+        "CASE WHEN ${tagKind(json)} IS NULL AND $kind = 'object' THEN $keysOf WHEN $kind <> 'null' THEN ${scalar(failure(FailCode.ARGUMENT_TYPE(KEYS_OF_NO_MAP), "COALESCE(${tagKind(json)}, $kind)"))} END"
 
     /** The key [key], a SQL text, as a map holds it: with one more `$` before it where it begins with one (see ValueLayout.escape). */
     protected fun escapedKey(key: String) = shared(key) { (k) -> "CASE WHEN SUBSTR($k, 1, 1) = '$' THEN '$' || $k ELSE $k END" }
@@ -2384,7 +2451,7 @@ abstract class SqlCypherCompiler(
     private fun ofNumbers(json: String, aggregate: String): String {
         // A number, as most items are, is told by its kind alone: a tag's kind is read only of an item that is none.
         val kind = "max(CASE WHEN ${notNumber(json)} THEN CASE WHEN ${tagKind(json)} = '${Temporal.DURATION.function}' THEN 2 ELSE 1 END END)"
-        return "CASE $kind WHEN 2 THEN ${scalar(failureOf(DURATION_SUM, "''", kind))} WHEN 1 THEN ${scalar(failureOf(NOT_SUMMED, "''", kind))} ELSE $aggregate END"
+        return "CASE $kind WHEN 2 THEN ${scalar(failureOf(FailCode.DRIVINE_NOT_HELD(DURATION_SUM), "''", kind))} WHEN 1 THEN ${scalar(failureOf(FailCode.ARGUMENT_TYPE(NOT_SUMMED), "''", kind))} ELSE $aggregate END"
     }
 
     /** Whether the JSON value [json] is neither a number, as [number] reads one, nor null: what a `sum` passes by. */
@@ -2437,12 +2504,12 @@ abstract class SqlCypherCompiler(
             "CASE WHEN ${PercentileSql.contLast(p, n)} THEN ${at("$n - 1")} WHEN ${PercentileSql.contWhole(i)} THEN ${at("FLOOR($i)")} " +
                 "ELSE ${percentileFloat(percentileInterpolated(percentileDouble(at("FLOOR($i)")), percentileDouble(at("CEIL($i)")), i))} END"
         }
-        fun failing(message: String) = failed(failureOf(message, "''", n))
+        fun failing(failure: Failure) = failed(failureOf(failure, "''", n))
         val percentileTests = if (!tested) "" else
-            "WHEN $p IS NULL THEN ${failing("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j:")} " +
-                "WHEN ${percentileNaN(p)} THEN ${failing("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j:")} " +
-                "WHEN NOT ($p >= 0 AND $p <= 1) THEN ${failing("$name() takes a percentile from 0.0 to 1.0, as in Neo4j:")} "
-        return "(SELECT CASE WHEN $n = 0 THEN NULL WHEN $q.bad = 1 THEN ${failing("$name() takes integers and floats alone, as in Neo4j:")} " +
+            "WHEN $p IS NULL THEN ${failing(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, not null, as in Neo4j:"))} " +
+                "WHEN ${percentileNaN(p)} THEN ${failing(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, not NaN, as in Neo4j:"))} " +
+                "WHEN NOT ($p >= 0 AND $p <= 1) THEN ${failing(FailCode.NUMBER_RANGE("$name() takes a percentile from 0.0 to 1.0, as in Neo4j:"))} "
+        return "(SELECT CASE WHEN $n = 0 THEN NULL WHEN $q.bad = 1 THEN ${failing(FailCode.ARGUMENT_TYPE("$name() takes integers and floats alone, as in Neo4j:"))} " +
             "${percentileTests}ELSE $picked END FROM ($gathered) $q)"
     }
 
@@ -3009,7 +3076,7 @@ abstract class SqlCypherCompiler(
     /** openCypher's temporal values: see [Temporals]. */
     private val temporals by lazy {
         // A failure where a temporal value's text is written is a text, as the text it stands in for is.
-        Temporals(temporalSql, sharedList, { message, text -> "CAST(${textFailure(message, text)} AS ${temporalSql.textType})" }) { sharing }
+        Temporals(temporalSql, sharedList, { failure, text -> "CAST(${textFailure(failure, text)} AS ${temporalSql.textType})" }) { sharing }
     }
 
     // ----- A store's procedure, for a statement that writes -----
@@ -4643,7 +4710,7 @@ abstract class SqlCypherCompiler(
          */
         private fun entityAt(entities: Value.Entities, at: String, tested: Boolean): Value {
             val item = if (!tested) element(entities.ids, at) else shared(at) { (a) ->
-                "CASE WHEN ${integral(a)} OR ${isJsonNull(a)} THEN ${element(entities.ids, a)} ELSE ${scalar(textFailure(TEXT_INDEX_OF_LIST, typeOf(a)))} END"
+                "CASE WHEN ${integral(a)} OR ${isJsonNull(a)} THEN ${element(entities.ids, a)} ELSE ${scalar(textFailure(FailCode.TYPE_MISMATCH(TEXT_INDEX_OF_LIST), typeOf(a)))} END"
             }
             val id = idOf(item, null)
             return if (entities.relationships) relationshipOf(id) else nodeOf(id)
@@ -4682,7 +4749,7 @@ abstract class SqlCypherCompiler(
          * longer read: null there, where Neo4j fails labels() of a node deleted (drivine4j#420) and gives the type of a
          * relationship deleted (drivine4j#970, liberation-data/drivine-cypher-spec#899).
          */
-        private fun entityRead(function: Expression.Function, subject: Value, key: String, other: String, read: (String) -> String): Value.Json? {
+        private fun entityRead(function: Expression.Function, subject: Value, key: String, other: Failure, read: (String) -> String): Value.Json? {
             if ((function.arguments.single() as? Expression.Literal)?.let { it.value == null } == true) return Value.Json("NULL")
             val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list && it.held != null }?.let { comparable(it) } ?: return null
             if (deleted) unsupported("labels() or type() of a value of any kind, read after a DELETE,")
@@ -5539,7 +5606,7 @@ abstract class SqlCypherCompiler(
             if (refusals.isEmpty()) return
             val numbered = refusals.withIndex().joinToString(" ") { (i, refusal) -> "WHEN ${refusal.first} THEN ${i + 1}" }
             step(ProcedureStep.Select(COUNT, "CASE $numbered ELSE 0 END", ""))
-            refusals.forEachIndexed { i, (_, message) -> branch("$COUNT = ${i + 1}") { step(ProcedureStep.Raise(message)) } }
+            refusals.forEachIndexed { i, (_, message) -> branch("$COUNT = ${i + 1}") { step(ProcedureStep.Raise(FailCode.MERGE_NULL(message))) } }
         }
 
         /**
@@ -5571,7 +5638,7 @@ abstract class SqlCypherCompiler(
                 }
             }
             if (!mapped) refuseNoMap(target)
-            unstorable?.let { refuseNullItems(null, target, notProperty(it)) }
+            unstorable?.let { refuseNullItems(null, target, propertyRefusal(it)) }
             refuseNullItems(tests, target, unstorable = if (tested) entries else null)
             widened?.let { assign(VALUE, widenedNumbers(VALUE, entries, it)) }
         }
@@ -5600,7 +5667,7 @@ abstract class SqlCypherCompiler(
         private fun refuseNoMap(target: String?) {
             val refused = listOfNotNull(target?.let { "$it IS NOT NULL" }, noMap(VALUE)).joinToString(" AND ")
             step(ProcedureStep.Select(COUNT, "CASE WHEN $refused THEN 1 ELSE 0 END", ""))
-            branch("$COUNT = 1") { step(ProcedureStep.Raise(NO_MAP)) }
+            branch("$COUNT = 1") { step(ProcedureStep.Raise(FailCode.TYPE_MISMATCH(NO_MAP))) }
         }
 
         /**
@@ -5645,7 +5712,7 @@ abstract class SqlCypherCompiler(
          * properties, it is tested by [unstorableItem] in the same step, its test for null among it: the row fails as it names
          * (drivine4j#820), so a row a `WHERE` leaves out fails nothing.
          */
-        private fun refuseNullItems(tests: List<String>?, target: String?, message: String = NULL_ITEM, unstorable: Boolean? = null) {
+        private fun refuseNullItems(tests: List<String>?, target: String?, message: Failure = FailCode.PROPERTY_LIST(NULL_ITEM), unstorable: Boolean? = null) {
             if (tests == null && target == null) return step(ProcedureStep.Raise(message))
             if (tests?.isEmpty() == true && unstorable == null) return
             val present = target?.let { "$it IS NOT NULL" }
@@ -5664,7 +5731,7 @@ abstract class SqlCypherCompiler(
                 if (tests == null || tests.isNotEmpty()) branch("$COUNT = $UNSTORABLE_NULL") { step(ProcedureStep.Raise(message)) }
                 if (tested == null) return
                 listOf(UNSTORABLE_MAP to "a map", UNSTORABLE_NESTED to "a list of maps or lists", UNSTORABLE_MIXED to "a list of more than one kind")
-                    .forEach { (code, what) -> branch("$COUNT = $code") { step(ProcedureStep.Raise(notProperty(what))) } }
+                    .forEach { (code, what) -> branch("$COUNT = $code") { step(ProcedureStep.Raise(propertyRefusal(what))) } }
             }
             // A value that is no list or map, most of those written, skips the test where the store tells so cheaply ([containerGuard]).
             val guard = tested?.let { containerGuard(VALUE) }
@@ -6254,7 +6321,7 @@ abstract class SqlCypherCompiler(
             val ids = predicateQuery(nodeIds)
             if (!detach) {
                 step(ProcedureStep.Select(COUNT, "count(*)", " FROM $edges WHERE src IN ($ids) OR dst IN ($ids)"))
-                branch("$COUNT > 0") { step(ProcedureStep.Raise("A node is deleted that still has relationships: delete them first, or DETACH DELETE it.")) }
+                branch("$COUNT > 0") { step(ProcedureStep.Raise(FailCode.DELETE_CONNECTED("A node is deleted that still has relationships: delete them first, or DETACH DELETE it."))) }
             }
             execute("DELETE FROM $nodes WHERE nid IN ($ids)")
         }
@@ -8123,7 +8190,7 @@ abstract class SqlCypherCompiler(
             val n = number(comparable(json(value)))
             // Neo4j fails a negative SKIP or LIMIT, worked out only as the query runs: so where the value is below 0.
             // The value is read as the store's whole number ([parameterCount]), as the OFFSET and the LIMIT take one.
-            return parameterCount("CASE WHEN $n >= 0 THEN $n ELSE ${failure("SKIP and LIMIT take a whole number of 0 or more, not", n)} END")
+            return parameterCount("CASE WHEN $n >= 0 THEN $n ELSE ${failure(FailCode.NUMBER_RANGE("SKIP and LIMIT take a whole number of 0 or more, not"), n)} END")
         }
 
         /**
@@ -8280,8 +8347,18 @@ abstract class SqlCypherCompiler(
                 val temporalKey = if (kinds.isEmpty()) "$tag IS NOT NULL" else "$tag IS NOT NULL AND NOT $tag IN (${kinds.joinToString { "'$it'" }})"
                 return truly("NOT ${isJsonNull(of)} AND (NOT ${typeOf(of)} = 'object' OR $temporalKey)")
             }
+            // Neo4j fails a field of a date or a time that another of those kinds has (`date().hour`) as one it can't process (22000),
+            // and any other key of a temporal value, of a duration, an epoch, a time zone or an offset among them, as a field by no
+            // name it has (22G05); a key of any other kind as a value of the wrong type.
+            val ofAnother = kinds.any { it != Temporal.DURATION.function } && temporals.fieldName(key) !in UNREAD_FIELDS
             return read.copy(sql = kindTested(test(map), read.sql) {
-                shared(map) { (m) -> "CASE WHEN ${test(m)} THEN ${failed(failureOf(KEY_OF_KIND, kindNoun(m), m))} ELSE ${readOf(m)} END" }
+                shared(map) { (m) ->
+                    val named = "WHEN ${tagKind(m)} IS NOT NULL THEN ${failureOf(FailCode.TEMPORAL_FIELD_NAME(KEY_OF_KIND), kindNoun(m), m)} "
+                    val another = if (!ofAnother) "" else
+                        "WHEN ${tagKind(m)} <> '${Temporal.DURATION.function}' THEN ${failureOf(FailCode.INVALID_VALUE(KEY_OF_KIND), kindNoun(m), m)} "
+                    val failing = "CASE $another${named}ELSE ${failureOf(FailCode.TYPE_MISMATCH(KEY_OF_KIND), kindNoun(m), m)} END"
+                    "CASE WHEN ${test(m)} THEN ${failed(failing)} ELSE ${readOf(m)} END"
+                }
             })
         }
 
@@ -8314,7 +8391,7 @@ abstract class SqlCypherCompiler(
         private fun indexFailing(subject: String, key: String, read: String): String {
             val fraction = truly("${typeOf(key)} = 'number' AND NOT ${integral(key)}")
             val named = "${kindNoun(subject)} || ' by a ' || CASE WHEN $fraction THEN 'number with a fraction' ELSE ${kindNoun(key)} END"
-            return "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(INDEX_OF_KIND, named, subject))} ELSE $read END"
+            return "CASE WHEN ${indexTest(subject, key)} THEN ${failed(failureOf(FailCode.TYPE_MISMATCH(INDEX_OF_KIND), named, subject))} ELSE $read END"
         }
 
         /** [kindNoun] of [json], or `node` or `relationship` where it is one's token ([Value.Held]). */
@@ -8383,7 +8460,7 @@ abstract class SqlCypherCompiler(
          */
         private fun numbersTested(
             symbol: String, sides: List<Triple<Value, Expression, String>>, scope: Map<String, Value>, sql: String,
-            truths: List<Boolean> = sides.map { false }, temporals: Boolean = false, message: String = ARITHMETIC_OF_KIND,
+            truths: List<Boolean> = sides.map { false }, temporals: Boolean = false, message: Failure = FailCode.TYPE_MISMATCH(ARITHMETIC_OF_KIND),
         ): String {
             if (!checking) return sql
             // A temporal value the statement makes or is given is tested too where the operator takes none (`-${'$'}d` of a duration).
@@ -8449,7 +8526,7 @@ abstract class SqlCypherCompiler(
             val sides = tested.filter { it < arguments.size && it < function.arguments.size }
                 .map { Triple(arguments[it], function.arguments[it], comparable(json(arguments[it]))) }
             if (sides.isEmpty()) return made
-            return made.copy(sql = numbersTested("${function.name}()", sides, scope, made.sql, message = NUMERIC_FUNCTION_OF_KIND))
+            return made.copy(sql = numbersTested("${function.name}()", sides, scope, made.sql, message = FailCode.ARGUMENT_TYPE(NUMERIC_FUNCTION_OF_KIND)))
         }
 
         /**
@@ -8488,7 +8565,7 @@ abstract class SqlCypherCompiler(
                 kindTested(test, sql) {
                     val function = mapOf("tointeger" to "toInteger", "tofloat" to "toFloat", "toboolean" to "toBoolean").getValue(name)
                     val kind = "CASE WHEN $type = 'number' THEN 'float' ELSE ${kindNoun(x)} END"
-                    "CASE WHEN $test THEN ${failed(failureOf(CONVERSION_OF_KIND, "'$function() of a ' || $kind", x))} ELSE $sql END"
+                    "CASE WHEN $test THEN ${failed(failureOf(FailCode.ARGUMENT_TYPE(CONVERSION_OF_KIND), "'$function() of a ' || $kind", x))} ELSE $sql END"
                 }
             }
         }
@@ -8508,7 +8585,7 @@ abstract class SqlCypherCompiler(
             val test = truly("NOT ${isJsonNull(x)} AND NOT ${isArray(x)}")
             return afterAggregate(listOf(written)) {
                 kindTested(test, sql) {
-                    "CASE WHEN $test THEN ${failed(failureOf(ITEM_OF_KIND, "'$name() of a ' || ${kindNoun(x)}", x))} ELSE $sql END"
+                    "CASE WHEN $test THEN ${failed(failureOf(FailCode.ARGUMENT_TYPE(ITEM_OF_KIND), "'$name() of a ' || ${kindNoun(x)}", x))} ELSE $sql END"
                 }
             }
         }
@@ -8534,7 +8611,10 @@ abstract class SqlCypherCompiler(
                     is Value.Relationship -> "relationship"
                     else -> if ((listed as? Value.Json)?.temporal != null) "temporal value" else "map"
                 }
-                val failure = failureOf(LIST_OF_KIND, literal(noun), if (listed is Value.Json) comparable(listed) else "''")
+                // Neo4j fails a map as it plans the statement (22N27), and reads a node, a relationship or a temporal value as a list of it
+                // alone, which the compiler doesn't yet.
+                val code = if (noun == "map") FailCode.ENTITY_TYPE else FailCode.DRIVINE_NOT_HELD
+                val failure = failureOf(code(LIST_OF_KIND), literal(noun), if (listed is Value.Json) comparable(listed) else "''")
                 "CASE WHEN $test THEN ${if (truth) "$failure = 1" else failed(failure)} ELSE $sql END"
             }
         }
@@ -8641,7 +8721,7 @@ abstract class SqlCypherCompiler(
             if (gathering != null) gathering += test
             else if (select.reads.isEmpty()) {
                 step(ProcedureStep.Select(COUNT, "CASE WHEN $test THEN 1 ELSE 0 END", ""))
-                branch("$COUNT = 1") { step(ProcedureStep.Raise(KIND_ONLY_THE_ROW_TELLS)) }
+                branch("$COUNT = 1") { step(ProcedureStep.Raise(FailCode.TYPE_MISMATCH(KIND_ONLY_THE_ROW_TELLS))) }
             } else error("A test of a kind only the row tells, read around its query, is gathered by nothing")
         }
 
@@ -8889,7 +8969,7 @@ abstract class SqlCypherCompiler(
                             // Of a subject whose kind is known, the key of the other kind fails with no test of its kind, but
                             // only where it is there: a node an OPTIONAL MATCH didn't find, or a list split from null, read by
                             // any key is null, as in Neo4j.
-                            fun unlessNull(message: String) = "CASE WHEN NOT ${isJsonNull(map)} THEN ${scalar(failureOf(message, typeOf(key), map))} END"
+                            fun unlessNull(message: String) = "CASE WHEN NOT ${isJsonNull(map)} THEN ${scalar(failureOf(FailCode.TYPE_MISMATCH(message), typeOf(key), map))} END"
                             val byNumber = when {
                                 tested && untested && subjectKind != Value.Known.LIST -> untestedElement(map, key, itemsOf(listed))
                                 !tested || subjectKind == Value.Known.LIST || untested -> element(map, key, itemsOf(listed))
@@ -8906,7 +8986,7 @@ abstract class SqlCypherCompiler(
                             // text needs no test; one it knows is of another kind is refused as it compiles where the subject's kind
                             // is known (indexOfKind), and tested here where it is left open, as `expr[true]`.
                             val byOther = if (!tested || keyKind == Value.Known.INTEGER || keyKind == Value.Known.FLOAT || keyKind == Value.Known.TEXT) "" else
-                                " ELSE CASE WHEN NOT ${isJsonNull(map)} AND NOT ${isJsonNull(key)} THEN ${failed(failureOf(KEY_OF_NO_KIND, kindNoun(key), map))} END"
+                                " ELSE CASE WHEN NOT ${isJsonNull(map)} AND NOT ${isJsonNull(key)} THEN ${failed(failureOf(FailCode.TYPE_MISMATCH(KEY_OF_NO_KIND), kindNoun(key), map))} END"
                             "CASE ${typeOf(key)} WHEN 'number' THEN $byNumber WHEN 'string' THEN $byText$byOther END"
                         }
                         // In a statement that writes, an index or a key of another kind than its subject takes fails it, as in Neo4j (#493):
@@ -9374,7 +9454,7 @@ abstract class SqlCypherCompiler(
             // no operator. Failing as it runs, [subject] is bound once where it is long, so `l[i][i]` doesn't write it out at each read.
             return Value.Json(
                 kindTested(test(subject), literalJson(null)) {
-                    shared(subject) { (s) -> "CASE WHEN ${test(s)} THEN ${failed(failureOf(INDEX_OF_KIND, "${kindNoun(s)} || ' by a float'", s))} END" }
+                    shared(subject) { (s) -> "CASE WHEN ${test(s)} THEN ${failed(failureOf(FailCode.TYPE_MISMATCH(INDEX_OF_KIND), "${kindNoun(s)} || ' by a float'", s))} END" }
                 },
                 jsonNull = true,
             )
@@ -9395,12 +9475,12 @@ abstract class SqlCypherCompiler(
          * [untestedElement] reads it, null: Oracle's lax `$[0]` of one, and Postgres's `->` of a number, gave it itself (#644).
          */
         private fun listItem(list: String, index: String): String = shared(list) { (l) ->
-            "CASE WHEN ${typeOf(l)} = 'object' THEN ${scalar(failureOf(NUMBER_KEY_OF_MAP, typeOf(index), l))} ELSE ${untestedElement(l, index, null)} END"
+            "CASE WHEN ${typeOf(l)} = 'object' THEN ${scalar(failureOf(FailCode.TYPE_MISMATCH(NUMBER_KEY_OF_MAP), typeOf(index), l))} ELSE ${untestedElement(l, index, null)} END"
         }
 
         /** The entry of the JSON [map] at the text [key], failing the statement where [map] is a list, as Neo4j fails a text index of one (drivine4j#698). */
         private fun mapEntry(map: String, key: String): String = shared(map) { (m) ->
-            "CASE WHEN ${typeOf(m)} = 'array' THEN ${scalar(failureOf(TEXT_INDEX_OF_LIST, typeOf(key), m))} ELSE ${keyed(m, key)} END"
+            "CASE WHEN ${typeOf(m)} = 'array' THEN ${scalar(failureOf(FailCode.TYPE_MISMATCH(TEXT_INDEX_OF_LIST), typeOf(key), m))} ELSE ${keyed(m, key)} END"
         }
 
         /**
@@ -9643,7 +9723,7 @@ abstract class SqlCypherCompiler(
                 // Beside null, null, as in Neo4j: the side the statement makes may be null as it runs (`(n.missing = 1) + n.vn`).
                 val made = if (side.second is Expression.MapLiteral || given(side.second) != null) "" else "NOT ${isJsonNull(side.third)} AND "
                 val test = truly("${made}NOT ${isJsonNull(y)} AND $wrong")
-                val message = if (truth) SUM_OF_TRUTH else SUM_OF_MAP
+                val message = FailCode.TYPE_MISMATCH(if (truth) SUM_OF_TRUTH else SUM_OF_MAP)
                 return afterAggregate(listOf(side.second, written)) {
                     kindTested(test, sql) {
                         "CASE WHEN $test THEN ${failed(failureOf(message, "'a ' || ${kindNoun(y)}", y))} ELSE $sql END"
@@ -9687,7 +9767,7 @@ abstract class SqlCypherCompiler(
              * [worked], failing as it runs where [test] holds, with [message] and [named], the kind of [y] it names; [past], what it is
              * wherever the statement goes on past the test ([Value.Json.rowTested]).
              */
-            fun failing(test: String, message: String, named: String, y: String, sides: List<Expression>, past: Value.RowTested? = null): Value.Json {
+            fun failing(test: String, message: Failure, named: String, y: String, sides: List<Expression>, past: Value.RowTested? = null): Value.Json {
                 fun guarded(sql: String) = "CASE WHEN $test THEN ${failed(failureOf(message, named, y))} ELSE $sql END"
                 // A sum around it may read it in flight ([inFlight]): that is guarded too where the test fails as it runs, not gathered.
                 var gathered = false
@@ -9704,7 +9784,7 @@ abstract class SqlCypherCompiler(
                     Operator.SUBTRACT -> TEMPORAL_DIFFERENCE
                     Operator.ADD -> TEMPORAL_SUM
                     else -> ARITHMETIC_OF_KIND
-                }
+                }.let { FailCode.TYPE_MISMATCH(it) }
                 val named = (if (sum) "'a '" else "'${NUMERIC_SYMBOLS[binary.operator]} of a '") + " || ${kind(side)}"
                 return failing(truly("NOT ${isJsonNull(x)} AND NOT ${isJsonNull(y)}"), message, named, side, listOf(binary.left, binary.right))
             }
@@ -9742,7 +9822,7 @@ abstract class SqlCypherCompiler(
             val named = if (message == ARITHMETIC_OF_KIND) "'${NUMERIC_SYMBOLS[binary.operator]} of a '" else "'a '"
             // Beside null, null, as in Neo4j: the side made temporal is null as it runs too (`date(n.missing) - n.d`, `[date(), null][1]`).
             val test = truly("NOT ${isJsonNull(comparable(json(made)))} AND NOT ${isJsonNull(y)} AND ${untrue(taken)}")
-            return failing(test, message, "$named || ${kind(y)}", y, listOf(written), past)
+            return failing(test, FailCode.TYPE_MISMATCH(message), "$named || ${kind(y)}", y, listOf(written), past)
         }
 
         /**
@@ -10039,8 +10119,8 @@ abstract class SqlCypherCompiler(
          * Neo4j fails a read of a property or the labels of a node or a relationship deleted in its transaction (drivine4j#420).
          */
         private fun readOfDeleted(entity: Value, read: String): String = when {
-            entity is Value.Node && entity.deletable -> "CASE WHEN ${isDeleted(entity)} THEN ${scalar(failure(DELETED_NODE, entity.nid))} ELSE $read END"
-            entity is Value.Relationship && entity.deletable -> "CASE WHEN ${isDeleted(entity)} THEN ${scalar(failure(DELETED_RELATIONSHIP, entity.eid))} ELSE $read END"
+            entity is Value.Node && entity.deletable -> "CASE WHEN ${isDeleted(entity)} THEN ${scalar(failure(FailCode.DELETED_ENTITY(DELETED_NODE), entity.nid))} ELSE $read END"
+            entity is Value.Relationship && entity.deletable -> "CASE WHEN ${isDeleted(entity)} THEN ${scalar(failure(FailCode.DELETED_ENTITY(DELETED_RELATIONSHIP), entity.eid))} ELSE $read END"
             else -> read
         }
 
@@ -10588,7 +10668,7 @@ abstract class SqlCypherCompiler(
                 fun present(other: String) = (if (givenNumber(others[i])) "" else " AND NOT ${isJsonNull(other)}") +
                     (if (besideRead[i]) " AND ${typeOf(other)} <> 'string' AND ${typeOf(other)} <> 'array'" else "")
                 val other = if (i == 0) y else x
-                val failing = failed(failureOf(TRUTH_ARITHMETIC, literal(OPERATOR_WORDS.getValue(binary.operator)), side))
+                val failing = failed(failureOf(FailCode.TYPE_MISMATCH(TRUTH_ARITHMETIC), literal(OPERATOR_WORDS.getValue(binary.operator)), side))
                 val outcome = if (!checking) "NULL" else {
                     val (row, rowOther) = if (i == 0) rows else rows.second to rows.first
                     afterAggregate(listOf(binary.left, binary.right)) { kindTested(truly("${isTruth(row)}${present(rowOther)}"), "NULL") { failing } }
@@ -10624,7 +10704,7 @@ abstract class SqlCypherCompiler(
             }
             val worked = storedArithmetic(OPERATOR_WORDS.getValue(binary.operator), x, y) ?: run {
                 val kind = if (open[0] && open[1]) "COALESCE(${tagKind(x)}, ${tagKind(y)})" else if (open[0]) tagKind(x) else tagKind(y)
-                scalar(textFailure(TEMPORAL_ARITHMETIC, kind))
+                scalar(textFailure(FailCode.DRIVINE_NOT_HELD(TEMPORAL_ARITHMETIC), kind))
             }
             // Another pair, `n.d - 1` or two moments added, never reaches the store's function, which fails it: null in a statement
             // that only reads, and in one that writes it fails the statement, as Neo4j fails it, where the function fails it: beside
@@ -10724,6 +10804,9 @@ abstract class SqlCypherCompiler(
                 } catch (e: IsoTemporalText.OffsetWithSeconds) {
                     // And one in a form the extended form doesn't write it in, `+020559` (#737).
                     unsupported("The offset with seconds '${e.offset}'")
+                } catch (e: Temporals.Companion.ZoneOffsetOfSeconds) {
+                    // A moment in a zone by name at its local mean time, an offset of seconds, which no store's text holds yet (#255).
+                    unsupported("A moment in the time zone '${e.zone}' at an offset of seconds, its local mean time,")
                 } catch (e: NumberFormatException) {
                     throw CompilerException("'${written.value}' is no ${function.name}.", e)
                 } catch (e: IllegalArgumentException) {
@@ -10731,6 +10814,11 @@ abstract class SqlCypherCompiler(
                     throw CompilerException("'${written.value}' is no ${function.name}: ${e.message}", e)
                 }
                 if (kind == Temporal.DURATION && Temporals.pastLongLength(canonical)) throw CompilerException(Temporals.pastRange("'${written.value}'"))
+                // A moment in a zone by name, on a store that holds none yet (#255).
+                Temporal.ZONE_REGEX.find(canonical)?.let {
+                    if (!temporalSql.zonesHeld) unsupported("The time zone '${it.groupValues[1]}'")
+                    mayMakeZone = true
+                }
                 return taggedLiteral(kind, canonical)
             }
             if (written is Expression.MapLiteral) {
@@ -10771,7 +10859,7 @@ abstract class SqlCypherCompiler(
                 val zoneWritten = written.entries.firstOrNull { it.first == "timezone" }?.second
                 val zoneGiven = zoneWritten?.takeIf { it is Expression.Literal || it is Expression.Parameter }?.let { given(it) } as? String
                 val zoneJson = fields["timezone"]?.let { comparable(json(it)) }
-                val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { text(it) }
+                val timezone = zoneGiven?.let { "'${offset(it)}'" } ?: zoneJson?.let { zoneText(it) }
                 val guard = zoneGuard(function, zoneWritten, zoneJson)
                 if (fields.keys.any { it in Temporals.CALENDAR_FIELDS }) {
                     val date = calendarDate(function, written)
@@ -10804,6 +10892,8 @@ abstract class SqlCypherCompiler(
                 given.temporal != null -> of(temporals.convert(tagTextOf(given), given.temporal, kind))
                 // A value of a kind not known here: a text read as its shape tells, or a temporal value's tag by the kind it names.
                 else -> of(comparable(inFlight(given)).let { row -> shared(row) { (x) ->
+                    // A text read as a moment as the statement runs may be one in a zone by name (#255).
+                    if (kind == Temporal.DATE_TIME && temporalSql.zonesHeld) mayMakeZone = true
                     val fromText = if (kind == Temporal.DURATION) temporals.duration(text(x)) else temporals.convert(text(x), kind)
                     val fromTag = if (kind == Temporal.DURATION) "CASE WHEN ${tagKind(x)} = '${kind.function}' THEN ${tagText(x)} END"
                         else temporals.byTag(tagKind(x), tagText(x)) { from, t -> temporals.convert(t, from, kind) }
@@ -10815,8 +10905,8 @@ abstract class SqlCypherCompiler(
                     // tested once of the row ([kindTested]).
                     val gathering = checking && kindErrors != null
                     if (gathering) kindErrors!! += truly("${tagKind(row)} IS NULL AND ${typeOf(row)} IN ('array', 'number', 'boolean')")
-                    fun refused(noun: String) = if (!checking || gathering) "NULL" else textFailing(TEMPORAL_OF_KIND, "${function.name}() of $noun", x)
-                    "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $fromTag ELSE CASE ${typeOf(x)} WHEN 'object' THEN ${textFailing(TEMPORAL_OF_MAP, "${function.name}()", x)} " +
+                    fun refused(noun: String) = if (!checking || gathering) "NULL" else textFailing(FailCode.TEMPORAL_CALL(TEMPORAL_OF_KIND), "${function.name}() of $noun", x)
+                    "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $fromTag ELSE CASE ${typeOf(x)} WHEN 'object' THEN ${textFailing(FailCode.DRIVINE_NOT_HELD(TEMPORAL_OF_MAP), "${function.name}()", x)} " +
                         "WHEN 'array' THEN ${refused("a list")} WHEN 'number' THEN ${refused("a number")} WHEN 'boolean' THEN ${refused("a truth value")} ELSE $fromText END END"
                 } })
             }
@@ -10852,12 +10942,12 @@ abstract class SqlCypherCompiler(
                 // A field the statement makes an integer is tested for its null alone.
                 val open = read.indices.filter { (read[it].second as? Value.Json)?.known != Value.Known.INTEGER }.map { keys[it] to xs[it] }
                 val kinds = open.joinToString("") { (key, x) ->
-                    "WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ('' || ${failureOf(TEMPORAL_FIELD, "'$name() takes a number for $key, not a ' || ${kindNoun(x)}", x)}) "
+                    "WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ('' || ${failureOf(FailCode.DURATION_FIELD_TYPE(TEMPORAL_FIELD), "'$name() takes a number for $key, not a ' || ${kindNoun(x)}", x)}) "
                 }
                 val none = if (given.isNotEmpty()) "" else
-                    "WHEN ${xs.joinToString(" AND ") { isJsonNull(it) }} THEN ${textFailing(TEMPORAL_FIELD, "$name() takes a field that isn't null", xs.first())} "
-                val nan = open.mapNotNull { (key, x) -> nanOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of NaN for $key", x)} " } }.joinToString("")
-                val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${textFailing(Temporals.PAST_LONG, "$name() of an infinity, or a float past its range, for $key", x)} " } }.joinToString("")
+                    "WHEN ${xs.joinToString(" AND ") { isJsonNull(it) }} THEN ${textFailing(FailCode.TEMPORAL_FIELD_NULL(TEMPORAL_FIELD), "$name() takes a field that isn't null", xs.first())} "
+                val nan = open.mapNotNull { (key, x) -> nanOf(x)?.let { "WHEN $it THEN ${textFailing(FailCode.DURATION_OVERFLOW(Temporals.PAST_LONG), "$name() of NaN for $key", x)} " } }.joinToString("")
+                val infinite = open.mapNotNull { (key, x) -> infiniteOf(x)?.let { "WHEN $it THEN ${textFailing(FailCode.DURATION_OVERFLOW(Temporals.PAST_LONG), "$name() of an infinity, or a float past its range, for $key", x)} " } }.joinToString("")
                 val tests = "$kinds$none$nan$infinite"
                 if (tests.isEmpty()) temporals.duration(numbers) else "CASE ${tests}ELSE ${temporals.duration(numbers)} END"
             }
@@ -10879,7 +10969,7 @@ abstract class SqlCypherCompiler(
             val literal = writtenLiteral(written)
             return when (val value = literal?.value) {
                 null -> if (literal != null) null else shared(number) { (n) ->
-                    "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange, n)} END"
+                    "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(FailCode.FRACTION_RANGE(outOfRange), n)} END"
                 }
                 is Long, is Int -> if ((value as Number).toLong() in range) null else throw CompilerException("$outOfRange $value.")
                 else -> null
@@ -10923,7 +11013,7 @@ abstract class SqlCypherCompiler(
             if (integer) "COALESCE(${number(json)}, $least)" else shared(json) { (x) ->
                 val kind = "CASE WHEN ${typeOf(x)} = 'number' THEN 'float' ELSE ${kindNoun(x)} END"
                 "CASE WHEN ${isJsonNull(x)} THEN $least WHEN ${integral(x)} THEN ${number(x)} " +
-                    "ELSE ${failureOf(TEMPORAL_FIELD, "'$function() takes a whole number for $key, not a ' || $kind", x)} END"
+                    "ELSE ${failureOf(FailCode.TEMPORAL_FIELD_TYPE(TEMPORAL_FIELD), "'$function() takes a whole number for $key, not a ' || $kind", x)} END"
             }
 
         /** A value written in the statement as a message quotes it: a text in quotes, else as Java writes it. */
@@ -11102,7 +11192,7 @@ abstract class SqlCypherCompiler(
                         // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
                         // fails it (22N03), where a store carried it into the next field or gave null (#878).
                         if (range == null) read else shared(read) { (n) ->
-                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange!!, n)} END"
+                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(rangeCode(key)(outOfRange!!), n)} END"
                         }
                     }
                     is Long, is Int -> {
@@ -11119,7 +11209,7 @@ abstract class SqlCypherCompiler(
                     value == Expression.Literal(null) -> throw CompilerException("$name() takes a time zone, not null.")
                     value is Expression.Literal -> (value.value as? String)?.let { zone(it) } ?: throw CompilerException("$name() takes a time zone, not ${org.drivine.cypher.text.JavaText.of(value.value)}.")
                     value is Expression.Parameter && given(value) is String -> zone(given(value) as String)
-                    else -> text(zoneJson!!)
+                    else -> zoneText(zoneJson!!)
                 }
             }
             val guard = zoneGuard(function, zoneRead, zoneJson)
@@ -11194,14 +11284,17 @@ abstract class SqlCypherCompiler(
                 val wholes = xs.mapIndexed { i, x ->
                     if (given(function.arguments[i]).let { it is Long || it is Int }) number(x)
                     else if ((arguments[i] as? Value.Json)?.known == Value.Known.INTEGER) {
-                        "CASE WHEN ${isJsonNull(x)} THEN ${failureOf(FROM_EPOCH_KIND, "'$name() of null'", x)} ELSE ${number(x)} END"
+                        "CASE WHEN ${isJsonNull(x)} THEN ${failureOf(FailCode.TEMPORAL_CALL(FROM_EPOCH_KIND), "'$name() of null'", x)} ELSE ${number(x)} END"
                     } else {
                         val kind = "CASE WHEN ${isJsonNull(x)} THEN 'null' WHEN ${typeOf(x)} = 'number' THEN 'a float' ELSE 'a ' || ${kindNoun(x)} END"
-                        "CASE WHEN ${integral(x)} THEN ${number(x)} ELSE ${failureOf(FROM_EPOCH_KIND, "'$name() of ' || $kind", x)} END"
+                        // Neo4j fails null and a float as no argument the function takes (42I51), and any other value, a text, a list, a
+                        // map, a truth value or a temporal value, as one it can't coerce to a number (22N37).
+                        "CASE WHEN ${integral(x)} THEN ${number(x)} WHEN NOT ${isJsonNull(x)} AND ${typeOf(x)} <> 'number' THEN ${failureOf(FailCode.COERCION(FROM_EPOCH_KIND), "'$name() of ' || $kind", x)} " +
+                            "ELSE ${failureOf(FailCode.TEMPORAL_CALL(FROM_EPOCH_KIND), "'$name() of ' || $kind", x)} END"
                     }
                 }
                 val fields = if (millis) mapOf("milliseconds" to wholes[0]) else mapOf("seconds" to wholes[0], "nanoseconds" to shared(wholes[1]) { (n) ->
-                    "CASE WHEN $n BETWEEN 0 AND 999999999 THEN $n ELSE ${failure(FROM_EPOCH_NANOS, n)} END"
+                    "CASE WHEN $n BETWEEN 0 AND 999999999 THEN $n ELSE ${failure(FailCode.FRACTION_RANGE(FROM_EPOCH_NANOS), n)} END"
                 })
                 temporals.add(tagTextOf(epoch), Temporal.DATE_TIME, temporals.duration(fields), 1)
             }
@@ -11215,7 +11308,7 @@ abstract class SqlCypherCompiler(
          */
         private fun zone(zone: String): String {
             val id = offset(zone)
-            if (!Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
+            if (!id.startsWith("[") && !Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
             return "'$id'"
         }
 
@@ -11227,11 +11320,31 @@ abstract class SqlCypherCompiler(
         private fun offset(zone: String): String {
             val id = CommonTime.offsetId(zone)
             if (id == null) {
+                // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
+                // functions read a zone by name by (#255).
+                org.drivine.cypher.time.CommonZones.id(zone)?.let { region ->
+                    if (temporalSql.zonesHeld) {
+                        mayMakeZone = true
+                        return "[$region]"
+                    }
+                    unsupported("The time zone '$zone'")
+                }
+                // A name ZoneId.of reads by its prefix (`UT`, `UTC+01:00`), which the database's ids don't hold: Neo4j reads some
+                // (`[UT]`, `{timezone: 'UTC+01:00'}`) and fails others (`GMT+2`, `UT+1`), so it is refused as not compiled (#255, #968).
                 if (CommonTime.isRegion(zone)) unsupported("The time zone '$zone'")
                 throw CompilerException("'$zone' is no time zone.")
             }
             if (id.count { it == ':' } == 2) unsupported("The offset with seconds '$zone'")
             return id
+        }
+
+        /**
+         * The text of the time zone the JSON [zone], an expression's, gives. On a store that holds a zone by name, the value made
+         * reads it before [zoneGuard] tests it, and failed parsing that value where it is no offset: it fails here, as the guard
+         * fails it, naming the zone (#255).
+         */
+        private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
+            "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.regex("^${Temporal.OFFSET}")))} THEN $z ELSE ${textFailure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), z)} END"
         }
 
         /**
@@ -11263,8 +11376,8 @@ abstract class SqlCypherCompiler(
                 shared(made, zone) { (value, x) ->
                     shared(text(x)) { (z) ->
                         "CASE WHEN $z IS NOT NULL AND ${temporalSql.matches(z, read)} THEN $value " +
-                            "WHEN ${isJsonNull(x)} THEN ${text(scalar(failureOf(TEMPORAL_FIELD, literal("${function.name}() takes a time zone, not null"), x)))} " +
-                            "ELSE ${text(scalar(failure(ZONE_NOT_COMPILED, "COALESCE($z, ${typeOf(x)})")))} END"
+                            "WHEN ${isJsonNull(x)} THEN ${text(scalar(failureOf(FailCode.TEMPORAL_FIELD_TYPE(TEMPORAL_FIELD), literal("${function.name}() takes a time zone, not null"), x)))} " +
+                            "ELSE ${text(scalar(failure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), "COALESCE($z, ${typeOf(x)})")))} END"
                     }
                 }
             }
@@ -11344,7 +11457,7 @@ abstract class SqlCypherCompiler(
                         // Read from the store or given, a number past its field's range fails as the row reaches it, as Neo4j
                         // fails it (22N03), where each store carried it into the next field, dropped it or gave null (#878).
                         if (range == null) read else shared(read) { (n) ->
-                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(outOfRange!!, n)} END"
+                            "CASE WHEN $n BETWEEN ${range.first} AND ${range.last} THEN $n ELSE ${failure(rangeCode(key)(outOfRange!!), n)} END"
                         }
                     }
                     is Long, is Int -> {
@@ -11782,15 +11895,15 @@ abstract class SqlCypherCompiler(
                     val written = given?.let(::writtenPattern)
                     if (written != null) patternGiven = written
                     val pattern = if (written != null) writtenJson(binary.right, written) else if (binary.right is Expression.Literal || binary.right is Expression.Parameter) b else shared(b) { (x) ->
-                        val construct = refusedComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_CONSTRUCT, text(x)))} " } ?: ""
-                        val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(COMPUTED_MISREAD, text(x)))} " } ?: ""
-                        "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(COMPUTED_BACKREFERENCE, text(x)))} $construct$misread" + "ELSE $x END"
+                        val construct = refusedComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(FailCode.DRIVINE_NOT_HELD(COMPUTED_CONSTRUCT), text(x)))} " } ?: ""
+                        val misread = misreadComputed(text(x))?.let { "WHEN $it THEN ${scalar(textFailure(FailCode.DRIVINE_NOT_HELD(COMPUTED_MISREAD), text(x)))} " } ?: ""
+                        "CASE WHEN ${holdsBackreference(text(x))} THEN ${scalar(textFailure(FailCode.DRIVINE_NOT_HELD(COMPUTED_BACKREFERENCE), text(x)))} $construct$misread" + "ELSE $x END"
                     }
                     // Its own: toString()'s check of a name matches a pattern of its own after it (#977). A pattern that is a node or a
                     // relationship as the row reads it fails, as in Neo4j; a text matched that is one is null there, as here (#932).
                     Value.Bool(matchedText(a, pattern).let { matched ->
                         if (!mayBeToken(right)) matched else shared(b) { (p) ->
-                            "(CASE WHEN ${isEntityToken(p)} THEN ${failureOf("=~ takes a text, not a", entityNounOf(p), p)} WHEN $matched THEN 1 WHEN NOT ($matched) THEN 0 END) = 1"
+                            "(CASE WHEN ${isEntityToken(p)} THEN ${failureOf(FailCode.TYPE_MISMATCH("=~ takes a text, not a"), entityNounOf(p), p)} WHEN $matched THEN 1 WHEN NOT ($matched) THEN 0 END) = 1"
                         }
                     }).also { patternGiven = null }
                 }
@@ -12893,11 +13006,11 @@ abstract class SqlCypherCompiler(
                 }
                 "labels" -> when (val subject = one()) {
                     is Value.Node -> Value.Json(readOfDeleted(subject, subject.labels))
-                    else -> entityRead(function, subject, Value.Held.NODE, LABELS_OF_OTHER) { id -> nodeOf(id).labels } ?: throw CompilerException("labels() takes a node.")
+                    else -> entityRead(function, subject, Value.Held.NODE, FailCode.ARGUMENT_TYPE(LABELS_OF_OTHER)) { id -> nodeOf(id).labels } ?: throw CompilerException("labels() takes a node.")
                 }
                 "type" -> when (val subject = one()) {
                     is Value.Relationship -> Value.Json(scalar(typeOf(subject)), text = true)
-                    else -> entityRead(function, subject, Value.Held.RELATIONSHIP, TYPE_OF_OTHER) { id -> scalar("(SELECT e.type FROM $edges e WHERE e.eid = $id)") }
+                    else -> entityRead(function, subject, Value.Held.RELATIONSHIP, FailCode.ARGUMENT_TYPE(TYPE_OF_OTHER)) { id -> scalar("(SELECT e.type FROM $edges e WHERE e.eid = $id)") }
                         ?.copy(text = true) ?: throw CompilerException("type() takes a relationship.")
                 }
                 // The relationship's source node (startNode) or destination node (endNode), read from the node table by the id the
@@ -13167,7 +13280,7 @@ abstract class SqlCypherCompiler(
                     // the duration's text, before it is tagged, so each reading of the tag is of it, or around the store's function's.
                     val times = Temporals.TIMES
                     val timesFailed: ((String, Boolean) -> String)? = if (unit != "months" && unit != "days") null else {
-                        val message = "${function.name}() counts no $unit between two times of day, as Neo4j counts none:"
+                        val message = FailCode.INVALID_VALUE("${function.name}() counts no $unit between two times of day, as Neo4j counts none:")
                         val known = listOf(from, to).map { it.temporal }
                         // Failed where the row reaches the call, not refused as the statement compiles, as Neo4j answers a statement that
                         // never reaches it (no row, a CASE not taken, an empty list); and where each side is a time of day at the row, so a side
@@ -13276,7 +13389,7 @@ abstract class SqlCypherCompiler(
                             // keys are known only as it runs, where writing it out would cost every toString() of a variable its SQL.
                             // A store's property holds none.
                             open -> "CASE WHEN ${isArray(x)} THEN ${scalar(listTextOf(x))} WHEN ${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL " +
-                                "THEN ${scalar("('' || ${textFailure(TEXT_OF_MAP_HELD, "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a map")} END")})")} ELSE $worked END"
+                                "THEN ${scalar("('' || ${textFailure(FailCode.DRIVINE_NOT_HELD(TEXT_OF_MAP_HELD), "CASE WHEN ${typeOf(x)} = 'object' THEN ${literal("a map")} END")})")} ELSE $worked END"
                             else -> worked
                         }
                     }
@@ -13342,7 +13455,7 @@ abstract class SqlCypherCompiler(
                 else -> "a text"
             } + ", not a"
             return made.copy(sql = shared(*tested.map { comparable(carried(it)) }.toTypedArray()) { xs ->
-                "CASE ${xs.joinToString(" ") { x -> "WHEN ${isEntityToken(x)} THEN ${failed(failureOf(takes, entityNounOf(x), x))}" }} ELSE ${made.sql} END"
+                "CASE ${xs.joinToString(" ") { x -> "WHEN ${isEntityToken(x)} THEN ${failed(failureOf(FailCode.ARGUMENT_TYPE(takes), entityNounOf(x), x))}" }} ELSE ${made.sql} END"
             })
         }
 
@@ -13358,7 +13471,7 @@ abstract class SqlCypherCompiler(
             if (tests.isEmpty()) return sum
             return "CASE " + tests.joinToString(" ") { (entity, other) ->
                 "WHEN ${isEntityToken(entity)} AND ${typeOf(other)} <> 'array' AND NOT (${isJsonNull(other)}) THEN " +
-                    failed(failureOf("+ of a", "${entityNoun(entity)} || ${literal(" takes a list, not a ")} || ${entityNoun(other)} || ${literal(", as in Neo4j.")}", entity))
+                    failed(failureOf(FailCode.TYPE_MISMATCH("+ of a"), "${entityNoun(entity)} || ${literal(" takes a list, not a ")} || ${entityNoun(other)} || ${literal(", as in Neo4j.")}", entity))
             } + " ELSE $sum END"
         }
 
@@ -13380,7 +13493,7 @@ abstract class SqlCypherCompiler(
          */
         private fun integerOfList(function: Expression.Function, value: Value, scope: Map<String, Value>): Value.Json? {
             if (function.arguments.singleOrNull()?.let { givenKind(it, scope) } != Value.Known.LIST && !isList(value)) return null
-            return Value.Json(shared(comparable(json(value))) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN ${scalar(textFailure(INTEGER_OF_LIST, typeOf(x)))} END" })
+            return Value.Json(shared(comparable(json(value))) { (x) -> "CASE WHEN ${typeOf(x)} = 'array' THEN ${scalar(textFailure(FailCode.ARGUMENT_TYPE(INTEGER_OF_LIST), typeOf(x)))} END" })
         }
 
         /**
@@ -13804,7 +13917,7 @@ abstract class SqlCypherCompiler(
         }
 
         /** [failureOf] as a SQL text, of [message] and the text [what], as a text's `CASE` that tests [of] gives it. */
-        private fun textFailing(message: String, what: String, of: String) = "('' || ${failureOf(message, literal(what), of)})"
+        private fun textFailing(message: Failure, what: String, of: String) = "('' || ${failureOf(message, literal(what), of)})"
 
         /**
          * The text of the item [json] of a list or a map read as the statement runs, [depth] lists or maps deep: as `toString` writes a
@@ -13816,8 +13929,8 @@ abstract class SqlCypherCompiler(
          */
         private fun itemText(json: String, depth: Int, entities: Boolean = false): String = shared(json) { (x) ->
             val deeper = depth < TEXT_DEPTH
-            val list = if (deeper) listText(x, depth + 1, entities) else textFailing(TEXT_OF_HELD, "a list $TEXT_DEPTH deep", x)
-            val map = if (deeper) mapText(x, depth + 1, entities) else textFailing(TEXT_OF_HELD, "a map $TEXT_DEPTH deep", x)
+            val list = if (deeper) listText(x, depth + 1, entities) else textFailing(FailCode.DRIVINE_NOT_HELD(TEXT_OF_HELD), "a list $TEXT_DEPTH deep", x)
+            val map = if (deeper) mapText(x, depth + 1, entities) else textFailing(FailCode.DRIVINE_NOT_HELD(TEXT_OF_HELD), "a map $TEXT_DEPTH deep", x)
             val entity = if (!entities) "" else "WHEN ${propertyOf(x, NODE_ID)} IS NOT NULL THEN ${nodeText(idOf(x, NODE_ID))} " +
                 "WHEN ${propertyOf(x, RELATIONSHIP_ID)} IS NOT NULL THEN ${relationshipText(idOf(x, RELATIONSHIP_ID))} "
             "CASE COALESCE(${typeOf(x)}, 'null') WHEN 'null' THEN 'null' WHEN 'string' THEN ${wholeText(x)} WHEN 'array' THEN $list " +
@@ -13878,7 +13991,7 @@ abstract class SqlCypherCompiler(
             val l = alias("tl")
             val label = wholeText(item(l))
             val labels = "(SELECT ${joinedTexts("':' || ${plainName(label)}", bytewise(label))} FROM ${elements("$n.labels", l)})"
-            return "COALESCE((SELECT '(' || COALESCE($labels, '') || ')' FROM $nodes $n WHERE $n.nid = $id), ('' || ${failure(DELETED_NODE, id)}))"
+            return "COALESCE((SELECT '(' || COALESCE($labels, '') || ')' FROM $nodes $n WHERE $n.nid = $id), ('' || ${failure(FailCode.DELETED_ENTITY(DELETED_NODE), id)}))"
         }
 
         /**
@@ -13892,7 +14005,7 @@ abstract class SqlCypherCompiler(
             val held = typesHeld.joinToString("") { "WHEN $id = ${it.eid} THEN ${it.type} " }
             val type = if (held.isEmpty()) null else "CASE ${held}END"
             return "COALESCE((SELECT '[:' || ${plainName("$e.type")} || ']' FROM $edges $e WHERE $e.eid = $id), " +
-                "${type?.let { "CASE WHEN $it IS NOT NULL THEN '[:' || ${plainName(it)} || ']' END, " } ?: ""}('' || ${failure(DELETED_RELATIONSHIP, id)}))"
+                "${type?.let { "CASE WHEN $it IS NOT NULL THEN '[:' || ${plainName(it)} || ']' END, " } ?: ""}('' || ${failure(FailCode.DRIVINE_NOT_HELD(DELETED_RELATIONSHIP), id)}))"
         }
 
         /**
@@ -13900,7 +14013,7 @@ abstract class SqlCypherCompiler(
          * one alone: `[:KNOWS]`. One the statement deleted, whose type no row holds past the `DELETE` (null), fails by name.
          */
         private fun typeText(id: String, type: String): String = shared(type) { (t) ->
-            "CASE WHEN $t IS NOT NULL THEN '[:' || ${plainName(t)} || ']' ELSE ('' || ${failure(DELETED_RELATIONSHIP, id)}) END"
+            "CASE WHEN $t IS NOT NULL THEN '[:' || ${plainName(t)} || ']' ELSE ('' || ${failure(FailCode.DRIVINE_NOT_HELD(DELETED_RELATIONSHIP), id)}) END"
         }
 
         /**
@@ -13909,7 +14022,7 @@ abstract class SqlCypherCompiler(
          * statement by name ([TEXT_OF_NAME]), as how Neo4j writes it, escaped or not, isn't recorded, where it may be other text.
          */
         private fun plainName(name: String): String = shared(name) { (x) ->
-            "CASE WHEN ${matches(x, literal(PLAIN_NAME))} THEN $x ELSE ('' || ${textFailure(TEXT_OF_NAME, x)}) END"
+            "CASE WHEN ${matches(x, literal(PLAIN_NAME))} THEN $x ELSE ('' || ${textFailure(FailCode.DRIVINE_NOT_HELD(TEXT_OF_NAME), x)}) END"
         }
 
         /**
@@ -13978,12 +14091,14 @@ abstract class SqlCypherCompiler(
                     throw CompilerException(outOfRange)
                 }
                 // A failure of constants alone may be worked out before any row: this one reads the text.
-                return "CASE WHEN $text IS NOT NULL THEN ${failure(outOfRange, "CASE WHEN $text IS NOT NULL THEN $whole END")} END"
+                val code = if (whole < 0) FailCode.ARGUMENT_VALUE else FailCode.NUMBER_RANGE
+                return "CASE WHEN $text IS NOT NULL THEN ${failure(code(outOfRange), "CASE WHEN $text IS NOT NULL THEN $whole END")} END"
             }
             // Read only beside a text that is not null, so a number past SQL's integer beside a null text is null, and a
             // constant out of range is not worked out before any row.
             return shared("CASE WHEN $text IS NOT NULL THEN ${temporalSql.trunc}(${number(comparable(json(arguments[index])))}) END") { (n) ->
-                "CASE WHEN $n < 0 OR $n > $MAX_COUNT THEN ${failure(outOfRange, n)} ELSE CAST($n AS INTEGER) END"
+                // Neo4j fails a count below 0 as an argument out of its range (22N38), and one past an integer's as a number (22003).
+                "CASE WHEN $n < 0 THEN ${failure(FailCode.ARGUMENT_VALUE(outOfRange), n)} WHEN $n > $MAX_COUNT THEN ${failure(FailCode.NUMBER_RANGE(outOfRange), n)} ELSE CAST($n AS INTEGER) END"
             }
         }
 
@@ -14017,7 +14132,8 @@ abstract class SqlCypherCompiler(
                 // Not `cut in 0..MAX_COUNT`, which NaN fails: Neo4j casts NaN to 0 places, as Java casts it to a long.
                 if (cut < 0 || cut > MAX_COUNT) {
                     val named = if (cut.isInfinite()) signed.toString() else CommonTime.exactWhole(cut)
-                    return comparable(json(value)).let { x -> outOfPlaces(x, failureOf(PRECISION_OUT_OF_RANGE, literal(named), x)) }
+                    val code = if (cut < 0) FailCode.ARGUMENT_VALUE else FailCode.NUMBER_RANGE
+                    return comparable(json(value)).let { x -> outOfPlaces(x, failureOf(code(PRECISION_OUT_OF_RANGE), literal(named), x)) }
                 }
                 val number = number(comparable(json(value)))
                 // Not `signed < 1`, which NaN fails.
@@ -14027,7 +14143,9 @@ abstract class SqlCypherCompiler(
             return shared(comparable(json(value)), "${temporalSql.trunc}(${number(comparable(json(precision)))})") { (x, t) ->
                 val toWhole = whole?.let { "WHEN $t = 0 THEN ${it(number(x))} " } ?: ""
                 // Out of range, places are not cast, which Postgres's integer would fail on beside a null value.
-                "CASE ${toWhole}WHEN $t NOT BETWEEN 0 AND $MAX_COUNT THEN ${outOfPlaces(x, failure(PRECISION_OUT_OF_RANGE, t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
+                // Neo4j fails a precision below 0 as an argument out of its range (22N38), and one past an integer's as a number (22003).
+                "CASE ${toWhole}WHEN $t < 0 THEN ${outOfPlaces(x, failure(FailCode.ARGUMENT_VALUE(PRECISION_OUT_OF_RANGE), t))} " +
+                    "WHEN $t > $MAX_COUNT THEN ${outOfPlaces(x, failure(FailCode.NUMBER_RANGE(PRECISION_OUT_OF_RANGE), t))} ELSE ${places(number(x), "CAST($t AS INTEGER)")} END"
             }
         }
 
@@ -14292,7 +14410,7 @@ abstract class SqlCypherCompiler(
                     val (kind, map) = typeOf(x) to "${typeOf(x)} = 'object' AND ${tagKind(x)} IS NULL"
                     val read = conditionRead(x, maps = !stored)
                     val test = truly("NOT ${isJsonNull(x)} AND NOT ${isTruth(x)} AND NOT $kind = 'array' AND NOT ($map)")
-                    afterAggregate(listOfNotNull(written)) { kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(NOT_A_CONDITION, kindNoun(x), x)} = 1 ELSE $read END" } }
+                    afterAggregate(listOfNotNull(written)) { kindTested(test, read) { "CASE WHEN $test THEN ${failureOf(FailCode.TYPE_MISMATCH(NOT_A_CONDITION), kindNoun(x), x)} = 1 ELSE $read END" } }
                 }
             else -> throw CompilerException("A node, a relationship or a path is not a condition.")
         }
@@ -14875,6 +14993,18 @@ abstract class SqlCypherCompiler(
 
         /** Why a statement that writes [what] as a property fails, as Neo4j fails it, in [NULL_ITEM]'s words (drivine4j#820). */
         fun notProperty(what: String) = "A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j."
+
+        /** A statement that writes [notProperty] of [what] failing as it runs, with Neo4j's code: a map is of the wrong type, a list one no property holds. */
+        fun propertyRefusal(what: String) = (if (what == "a map") FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST)(notProperty(what))
+
+        /**
+         * The fields of a temporal value that Neo4j reads apart from a date's and a time's fields: of one that has none of them, it
+         * fails the key as a field by no name it has (22G05), not as one of another kind it can't process (22000).
+         */
+        val UNREAD_FIELDS = setOf("epochSeconds", "epochMillis", "timezone", "offset", "offsetMinutes", "offsetSeconds")
+
+        /** What a field [key] of a temporal value out of its range fails with, as Neo4j fails it: a fraction of a second (22N03), any other field (22N11). */
+        fun rangeCode(key: String) = if (key == "millisecond" || key == "microsecond" || key == "nanosecond") FailCode.FRACTION_RANGE else FailCode.TEMPORAL_FIELD_RANGE
 
         /** Why a statement that writes a property that is a list that holds null fails, as Neo4j fails it (drivine4j#557). */
         const val NULL_ITEM = "A property is a number, a text, a truth value, a temporal value or a list of them, not a list that holds null, as in Neo4j."

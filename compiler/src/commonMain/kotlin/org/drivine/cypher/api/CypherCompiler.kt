@@ -89,7 +89,7 @@ enum class Store(val id: String) {
  * @param failStored on Postgres and Oracle, whether the store keeps the graph's function that fails a statement with a message
  *   of the compiler's as it runs ([org.drivine.cypher.sql.FailFunction], liberation-data/drivine-cypher-spec#400): false where
  *   left out, and every statement compiles as before, a refusal raised as a row reaches it casting its message to a number,
- *   which Postgres names in its cast's error and Oracle's ORA-01722 loses. True, such a refusal calls `<graph>_fail`, and the
+ *   which Postgres names in its cast's error and Oracle in the ORA-03302 detail line of its ORA-01722. True, such a refusal calls `<graph>_fail`, and the
  *   error's text is the message alone on Postgres, and `ORA-20419: <message>` on Oracle. A store an earlier version made gains
  *   the function when it is next ensured, where its user may make a function: on Oracle compile again with false where
  *   [Compiled.storedFunctions] says the statement calls it and the session may not, as for [nullsEqualStored]. SQLite's
@@ -139,6 +139,9 @@ sealed interface CompileResult
  * @param nonFinite whether the statement is given NaN or an infinity, or works one out: a store whose JSON holds no such
  *   float then gives it in the rows as a value of its own (`{"$numberDouble": "NaN"}`), which the host reads back.
  * @param storedFunctions on Oracle, which of the graph's stored functions [sql] calls; null on the other stores.
+ * @param raisesFloor the write level the store's write floor is raised to before [sql] runs, where it writes and may write a
+ *   moment in a time zone by name: the library runs the store's `raiseFloor` (`storeStatements`) first, once for each store in
+ *   each process, remembered as raised only once the transaction it ran in commits; null otherwise (liberation-data/drivine-cypher-spec#255).
  * @param columns the columns of the statement's rows, each named as a graph engine names it, and of the kind the compiler
  *   knows it holds: see [ColumnKind]. None for a statement that returns nothing.
  */
@@ -150,6 +153,7 @@ data class Compiled(
     val nonFinite: Boolean,
     val storedFunctions: StoredFunctions?,
     val columns: List<ResultColumn> = emptyList(),
+    val raisesFloor: Int? = null,
 ) : CompileResult
 
 /**
@@ -225,6 +229,7 @@ object CypherCompiler {
             nonFinite = compiled.nonFinite,
             storedFunctions = storedFunctions(compiler, setup + sql),
             columns = compiled.columns,
+            raisesFloor = compiled.raisesFloor,
         )
     }
 
