@@ -72,7 +72,7 @@ object TemporalArithmeticFunction {
      */
     private fun compiled(compiler: () -> SqlCypherCompiler, pair: Pair): String {
         val y: Any = pair.y?.let { TemporalValue(it, SAMPLE.getValue(it)) } ?: Double.NaN
-        return compiler().apply { inlineTemporalArithmetic = true }.compile("RETURN \$x ${pair.operator} \$y AS r", mapOf("x" to TemporalValue(pair.x, SAMPLE.getValue(pair.x)), "y" to y)).sql
+        return compiler().apply { inlineTemporalArithmetic = true; storedBody = true }.compile("RETURN \$x ${pair.operator} \$y AS r", mapOf("x" to TemporalValue(pair.x, SAMPLE.getValue(pair.x)), "y" to y)).sql
     }
 
     /**
@@ -114,7 +114,7 @@ object TemporalArithmeticFunction {
             appendLine("        RETURN NULL;")
             appendLine("    END IF;")
             BETWEEN_UNITS.forEach { (operator, unit) ->
-                val read = PostgresCypherCompiler(graph).apply { inlineTemporalArithmetic = true }.betweenOfTags("cy_x", "cy_y", unit)
+                val read = PostgresCypherCompiler(graph).apply { inlineTemporalArithmetic = true; storedBody = true }.betweenOfTags("cy_x", "cy_y", unit)
                 appendLine("    IF cy_op = '$operator' THEN\n        RETURN ($read);\n    END IF;")
             }
             tests.forEach { (test, read) -> appendLine("    IF $test THEN\n        $read\n    END IF;") }

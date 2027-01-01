@@ -94,6 +94,19 @@ internal class SqliteStore(
         }, -1, Function.FLAG_DETERMINISTIC)
     }
 
+    /** Registers each library's own `drivine_split` and `drivine_reverse`, which the module doesn't implement, as Java gives them. */
+    fun registerTextFunctions() {
+        register(org.drivine.cypher.store.SqliteFunctions.SPLIT, object : Function() {
+            override fun xFunc() {
+                val text = value_text(0) ?: return result()
+                result(ObjectMapper().writeValueAsString(text.split(value_text(1) ?: return result())))
+            }
+        }, 2)
+        register(org.drivine.cypher.store.SqliteFunctions.REVERSE, object : Function() {
+            override fun xFunc() = value_text(0)?.let { result(StringBuilder(it).reverse().toString()) } ?: result()
+        }, 1)
+    }
+
     /** Makes the full-text index over [properties] of the nodes of [label], as the store's DDL makes it (drivine-cypher-spec#834). */
     fun fullTextIndex(label: String, vararg properties: String) = connection.createStatement().use { s ->
         SqliteDdl(GRAPH).createIndex(org.drivine.schema.FullTextIndexSpec(label, properties.toList()), null)

@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FailCode
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.fasterxml.jackson.databind.ObjectMapper
 import org.drivine.cypher.json.CypherJson
@@ -199,7 +200,7 @@ class DurationScaledTest {
         assertTrue(Regex("""CASE WHEN TRUNC\(.+?\) IS NAN THEN 0 WHEN""").containsMatchIn(sql), sql)
         assertTrue(Regex("""> 9223372036854775808 AND \S+ IS NOT NAN OR""").containsMatchIn(sql), sql)
         // A part scaled to NaN fails by name, as Neo4j 2026.11.0 fails it (#899).
-        assertTrue("IS NAN) THEN CAST(TO_NUMBER('${Temporals.PAST_LONG} ' || 'a duration scaled to a part of NaN')" in sql, sql)
+        assertTrue("IS NAN) THEN CAST(TO_NUMBER('${FailCode.DURATION_OVERFLOW(Temporals.PAST_LONG).text} ' || 'a duration scaled to a part of NaN')" in sql, sql)
     }
 
     @Test
@@ -209,7 +210,7 @@ class DurationScaledTest {
         assertTrue(Regex("""> 9223372036854775808 AND \S+ <> 'NaN'::float8 OR""").containsMatchIn(sql), sql)
         assertTrue(Regex("""CASE WHEN trunc\(sh\d+\.v\d+\) = 'NaN'::float8 THEN CAST\(0 AS bigint\)""").containsMatchIn(sql), sql)
         // A part scaled to NaN fails by name, as Neo4j 2026.11.0 fails it (#899).
-        assertTrue(Regex("""= 'NaN'::float8\) THEN [^']{0,80}'A duration whose length""").containsMatchIn(sql) && "'a duration scaled to a part of NaN'" in sql, sql)
+        assertTrue(Regex("""= 'NaN'::float8\) THEN [^']{0,80}'22015>22N28\|A duration whose length""").containsMatchIn(sql) && "'a duration scaled to a part of NaN'" in sql, sql)
         // Only an integer zero fails, by numeric's division.
         assertTrue(Regex("""THEN CAST\((sh\d+\.v\d+) \+ 0 / \1 AS double precision\) ELSE""").containsMatchIn(sql), sql)
     }

@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
@@ -68,7 +69,7 @@ class PredicateOfOpenKindTest {
             val rows = mapOf("rows" to listOf(mapOf("l" to listOf(1, null))))
             for (written in listOf("r.l", "r.l AND true", "r.l OR false", "coalesce(r.l AND true, 1)")) {
                 val cypher = "UNWIND \$rows AS r MATCH (n:T) SET n.w = $written"
-                assertTrue(store.run(cypher, rows).startsWith("fails: [SQLITE_ERROR] SQL error or missing database (java.sql.SQLException: A property is"), cypher)
+                assertTrue(store.run(cypher, rows).startsWith("fails: [SQLITE_ERROR] SQL error or missing database (java.sql.SQLException: ${FailCode.PROPERTY_LIST.code}|A property is"), cypher)
             }
             // An aggregate beside a truth value that decides is compiled as before, one row, as a constant in its place gave a row of each.
             assertEquals("[false]", store.run("MATCH (n:T) RETURN max(n.n) AND false"))

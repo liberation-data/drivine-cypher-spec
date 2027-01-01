@@ -348,6 +348,68 @@ class IdentityComparedSqliteTest {
     }
 
     @Test
+    fun `SQLite's number key, its operand written once, groups each value as the CASE that read it twice did, the float 2^63 with the greatest long`() {
+        val suffix = ", 9.2233720368547758E18), 9223372036854775807)"
+        // Each number key the compiled SQL writes, put back as #931 first wrote it: a CASE that reads its operand twice.
+        val operands = mutableSetOf<String>()
+        fun twice(sql: String): String {
+            var out = sql
+            while (true) {
+                val end = out.indexOf(suffix).takeIf { it >= 0 } ?: return out
+                var depth = 0
+                var open = end - 1
+                while (out[open] != '(' || depth > 0) { if (out[open] == ')') depth++ else if (out[open] == '(') depth--; open-- }
+                val start = open - "COALESCE(NULLIF".length
+                assertEquals("COALESCE(NULLIF(", out.substring(start, open + 1), sql)
+                val number = out.substring(open + 1, end).also { operands += if (it == "e.value") "item" else "json" }
+                out = out.substring(0, start) + "CASE WHEN $number = 9.2233720368547758E18 THEN 9223372036854775807 ELSE $number END" + out.substring(end + suffix.length)
+            }
+        }
+        val numbers = "9.223372036854775807e18, 9223372036854775807, 9223372036854774784.0, -9223372036854775807 - 1, -9.223372036854775808e18, 0, -0.0, 0.0, 1, 1.0"
+        val others = "'9223372036854775807', '9.223372036854775807e18', null, [9223372036854775807], [9.223372036854775807e18], [1], [1.0], {a: 9223372036854775807}, {a: 9.223372036854775807e18}"
+        val lists = listOf("[$numbers]", "[$numbers, $others]", "[$numbers, $others, 0.0 / 0.0]")
+        val forms = lists.flatMap { list ->
+            listOf(
+                "UNWIND $list AS x WITH x, count(*) AS c RETURN x, c", "UNWIND $list AS x WITH DISTINCT x RETURN x",
+                "UNWIND $list AS x RETURN count(DISTINCT x)", "UNWIND $list AS x RETURN size(collect(DISTINCT x))",
+                "UNWIND $list AS x WITH collect(x) AS l UNWIND l AS y RETURN collect(DISTINCT y)",
+            )
+        } + listOf(
+            "MATCH (n:V) WITH n.v AS k, count(*) AS c RETURN k, c", "MATCH (n:V) WITH DISTINCT n.v AS k RETURN k",
+            "MATCH (n:V) RETURN count(DISTINCT n.v)", "MATCH (n:V) RETURN size(collect(DISTINCT n.v))",
+        )
+        val compiler = SqliteCypherCompiler("g")
+        SqliteStore().use { store ->
+            // A property holds no map: the values but those, and a node with none, null.
+            store.rows("UNWIND [$numbers, ${others.substringBefore(", {a:")}] AS v CREATE (:V {v: v})")
+            assertEquals(listOf(listOf("17")), store.table("MATCH (n:V) RETURN count(*)"))
+            forms.forEach { cypher ->
+                val compiled = compiler.compile(cypher)
+                val old = twice(compiled.sql)
+                assertTrue(old != compiled.sql, cypher)
+                if ("count(DISTINCT CASE WHEN json_type" in compiled.sql) operands += "count"
+                fun rows(sql: String) = store.select(sql, compiled.parameters).map { it.toString() }.sorted()
+                assertEquals(rows(old), rows(compiled.sql), cypher)
+            }
+            // The numbers alone: the float 2^63 and the greatest long one, -2^63 as an integer and a float one, 0 and -0.0 one, 1 and 1.0 one.
+            assertEquals(listOf(listOf("5")), store.table("UNWIND [$numbers] AS x RETURN count(DISTINCT x)"))
+            assertEquals(listOf(listOf("5")), store.table("UNWIND [$numbers] AS x RETURN size(collect(DISTINCT x))"))
+            assertEquals(listOf(listOf("5")), store.table("UNWIND [$numbers] AS x WITH x, count(*) AS c RETURN count(*)"))
+            // Each JSON value the key is read of under its callers' guard, that it is a number: never null, so COALESCE adds nothing.
+            val values = listOf("9.2233720368547758E18", "9223372036854775807", "9223372036854775808", "9223372036854774784.0", "-9223372036854775808",
+                "-9.2233720368547758E18", "0", "-0.0", "1", "1.0", "1e999", "-1e999", "NaN", "\"9223372036854775807\"", "null", "[1]", "{\"a\":1}")
+            val keys = store.sql(
+                "SELECT j, quote(COALESCE(NULLIF(j ->> '$', 9.2233720368547758E18), 9223372036854775807)), " +
+                    "quote(CASE WHEN j ->> '$' = 9.2233720368547758E18 THEN 9223372036854775807 ELSE j ->> '$' END) " +
+                    "FROM (${values.joinToString(" UNION ALL ") { "SELECT '$it' AS j" }}) WHERE json_type(j) IN ('integer', 'real')",
+            )
+            assertEquals(12, keys.size, "$keys")
+            keys.forEach { (j, once, read) -> assertEquals(read, once, j) }
+        }
+        assertEquals(setOf("item", "json", "count"), operands)
+    }
+
+    @Test
     fun `an order by a value that may be a node sorts a map first, then nodes by their ids, past ten too, and an order by a list or a map that holds one is refused by name`() {
         // Twelve nodes, named in the order opposite to their ids: a token ordered as a map would order ids 10 to 12 by their text, before 2.
         SqliteStore().use { store ->

@@ -1,5 +1,6 @@
 package org.drivine.cypher
 
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.sql.OracleCypherCompiler
 import org.drivine.cypher.sql.PostgresCypherCompiler
 import org.drivine.cypher.sql.SqliteCypherCompiler
@@ -115,8 +116,8 @@ class EntityOfAnyTest {
         // The failure is JSON, as the labels and the type beside it in the CASE are: a whole number there fails the statement on
         // Postgres ("CASE types jsonb and integer cannot be matched") and on Oracle (ORA-00932) before any row.
         for ((compiler, failure) in listOf(PostgresCypherCompiler("g") to "ELSE to_jsonb(CAST(concat('", OracleCypherCompiler("g") to "ELSE JSON_SCALAR(TO_NUMBER('")) {
-            assertContains(compiler.compile("MATCH (a:P) WITH [a, 1] AS list RETURN labels(list[0])").sql, "${failure}labels() takes a node", message = compiler::class.simpleName)
-            assertContains(compiler.compile("MATCH ()-[r]->() WITH [r, 1] AS list RETURN type(list[0])").sql, "${failure}type() takes a relationship", message = compiler::class.simpleName)
+            assertContains(compiler.compile("MATCH (a:P) WITH [a, 1] AS list RETURN labels(list[0])").sql, "${failure}${FailCode.ARGUMENT_TYPE.code}|labels() takes a node", message = compiler::class.simpleName)
+            assertContains(compiler.compile("MATCH ()-[r]->() WITH [r, 1] AS list RETURN type(list[0])").sql, "${failure}${FailCode.ARGUMENT_TYPE.code}|type() takes a relationship", message = compiler::class.simpleName)
         }
     }
 
