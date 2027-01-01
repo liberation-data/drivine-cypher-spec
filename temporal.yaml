@@ -1480,6 +1480,124 @@ cases:
         parameters: {z: "-00:00:00"}
         rows: [["+02:00", "Z", "Z"]]
 
+  - name: "A time-zone offset as Neo4j reads one"
+    description: "A time zone that starts with a sign is an offset only as Neo4j 2026.11.0 reads one: two-digit hours and the colon, minutes from 00 to 59, at most 18:00 either way; every other such text fails with 22000>22N11 (SyntaxError), written, given as a parameter or read as the statement runs, where the SQL stores read an offset without its colon, of hours alone or past its range and gave a value (liberation-data/drivine-cypher-spec#1045). Neo4j 2026.11.0's answers."
+    steps:
+      - note: "An offset Neo4j reads, read as the statement runs: UTC's, however written, is Z."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['Z', '+01:30', '+14:00', '+18:00', '-18:00', '+00:00', '-00:00'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        rows: ["2020-06-01T12:00:00Z", "2020-06-01T12:00:00+01:30", "2020-06-01T12:00:00+14:00", "2020-06-01T12:00:00+18:00", "2020-06-01T12:00:00-18:00", "2020-06-01T12:00:00Z", "2020-06-01T12:00:00Z"]
+      - note: "Written."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'Z'})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+01:30'})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+14:00'})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+18:00'})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '-18:00'})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+00:00'})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '-00:00'}))]"
+        rows: [["2020-06-01T12:00:00Z", "2020-06-01T12:00:00+01:30", "2020-06-01T12:00:00+14:00", "2020-06-01T12:00:00+18:00", "2020-06-01T12:00:00-18:00", "2020-06-01T12:00:00Z", "2020-06-01T12:00:00Z"]]
+      - note: "Given as a parameter."
+        only: [neo4j, sql]
+        cypher: "RETURN [toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $a})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $b})), toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $c}))]"
+        parameters: {a: "+01:30", b: "-18:00", c: "-00:00"}
+        rows: [["2020-06-01T12:00:00+01:30", "2020-06-01T12:00:00-18:00", "2020-06-01T12:00:00Z"]]
+      - note: "An offset without its colon, of hours alone, or past its range fails, read as the statement runs, written or given: Neo4j's 22000>22N11, Invalid value for TimeZone."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['+0100'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+0100'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+0100"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+0130'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+0130'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+0130"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+18:01'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+18:01'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+18:01"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+24:00'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+24:00'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+24:00"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+01:60'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+01:60'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+01:60"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+01'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+01'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+01"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+1'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+1'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+1"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+010000'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+010000'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+010000"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+00'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+00'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+00"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['+18'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '+18'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "+18"}
+        error: true
+
   - name: "Converting between temporal kinds"
     description: "A temporal value of one kind is made from a value of another."
     steps:

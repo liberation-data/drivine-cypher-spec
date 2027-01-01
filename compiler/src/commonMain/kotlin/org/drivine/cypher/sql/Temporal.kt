@@ -80,6 +80,23 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
         /** The time zone by name a moment's canonical text ends with, `[Europe/Stockholm]`: its id, group 1. */
         val ZONE_REGEX = Regex("\\[([A-Za-z0-9_/+-]+)\\]$")
 
+        /**
+         * A time zone's offset as Neo4j reads one: `±hh:mm`, two-digit hours and the colon, minutes 00-59, at most 18:00 either
+         * way. Neo4j fails every other text that starts with a sign, `+0100`, `+01`, `+24:00` (22000>22N11), where the
+         * stored text's [OFFSET] reads one without its colon too (liberation-data/drivine-cypher-spec#1045). Its groups capture,
+         * as Oracle reads no group that doesn't.
+         */
+        const val ZONE_OFFSET = "[+-]((0[0-9]|1[0-7]):[0-5][0-9]|18:00)"
+
+        /** [ZONE_OFFSET] with seconds, `±hh:mm:ss`, at most 18:00:00, which Neo4j reads too. */
+        const val ZONE_OFFSET_SECONDS = "[+-]((0[0-9]|1[0-7]):[0-5][0-9]:[0-5][0-9]|18:00:00)"
+
+        /** A time zone given as a text, the whole of it, that a value is made in as the store's text holds it: `Z` or [ZONE_OFFSET]. */
+        const val ZONE = "^(Z|$ZONE_OFFSET)$"
+
+        /** Neo4j's offset, with seconds or none ([ZONE_OFFSET], [ZONE_OFFSET_SECONDS]), the whole of a text. */
+        val ZONE_OFFSET_REGEX = Regex("(?:$ZONE_OFFSET|$ZONE_OFFSET_SECONDS)")
+
         /** [OFFSET], compiled once. */
         val OFFSET_REGEX = Regex(OFFSET)
 
