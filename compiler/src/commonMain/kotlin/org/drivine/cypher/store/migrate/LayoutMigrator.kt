@@ -267,8 +267,10 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
         var report = state.report
         var last = state.after
         val writes = mutableListOf<MigrationAction.Execute>()
+        val rewrites = mutableListOf<LayoutMigration.Rewrite>()
         for (row in rows.map { it.toRow() }) {
             val done = LayoutMigration.rewrite(row.props, statements.store, row.labels, state.request.declarations)
+            rewrites += done
             if (done.invalid.isNotEmpty() && !state.request.keepInvalid) {
                 // A value the scan didn't find: the graph was written to since. Nothing of this batch is written, nor counted.
                 return MigrationStep.Done(state.report.ended(Status.INVALID,
@@ -285,7 +287,7 @@ class LayoutMigrator(private val ddl: SqlStoreDdl) {
         val nextAfter = if (more) last else 0L
         val checkpoint = Checkpoint(nextTable, nextAfter, state.fingerprint!!, digest(state.request.declarations), state.request.keepInvalid, report, state.uniques)
         val next = state.copy(table = nextTable, after = nextAfter, report = report)
-        val transaction = MigrationAction.Transaction(writes + writeCheckpoint(checkpoint))
+        val transaction = MigrationAction.Transaction(LayoutMigration.floor(ddl, rewrites) + writes + writeCheckpoint(checkpoint))
         return if (nextTable != null) run(next, transaction, read(nextTable, nextAfter, state.request.batchSize))
         // The round that ends the writes checks the uniqueness constraints too, their samples after its transaction.
         else run(next.copy(phase = Phase.CHECK), transaction, *samples(state.uniques))

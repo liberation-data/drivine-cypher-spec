@@ -54,7 +54,7 @@ class SqliteRegexpPatternsTest {
         assertEquals(emptyMap(), patterns.mapValues { (pattern, _) -> unsafe(pattern) }.filterValues { it.isNotEmpty() }
             .mapKeys { (pattern, _) -> "$pattern (of ${patterns.getValue(pattern)})" })
         // The kinds of temporal values, the parts of a duration, an offset, toFloat's and toInteger's texts, and =~'s ends.
-        for (known in listOf("^-?[0-9]{4}-[0-9]{2}-[0-9]{2}\\z", "T((-?[0-9.]+)H)?((-?[0-9.]+)M)?((-?[0-9.]+)S)?\\z", "(Z|[+-][0-9]{2}:?[0-9]{2})\\z",
+        for (known in listOf("^-?[0-9]{4}-[0-9]{2}-[0-9]{2}\\z", "T((-?[0-9.]+)H)?((-?[0-9.]+)M)?((-?[0-9.]+)S)?\\z", "(Z|[+-][0-9]{2}:?[0-9]{2})(\\x5B[A-Za-z0-9_/+-]+\\x5D)?\\z",
             "^[+-]00:?00\\z", "^[\\x00-\\x20]*[+-]?NaN[\\x00-\\x20]*\\z", "^(?:", ")\\z")) {
             assertTrue(known in patterns, "the corpus has the pattern $known: ${patterns.keys}")
         }

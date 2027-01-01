@@ -102,6 +102,9 @@ object SqliteFunctions {
     const val TRUNC = "drivine_trunc"
     const val TO_CHAR = "drivine_to_char"
     const val TEMPORAL = "drivine_temporal"
+
+    /** A time zone by name: its id, its offset at an instant, and the instant of a wall clock in it ([org.drivine.cypher.host.time.HostZone]). */
+    const val ZONE = "drivine_zone"
     const val FLOAT_TEXT = "drivine_float_text"
     const val SORT_KEY = "drivine_sort_key"
     const val LIST_ORDER = "drivine_list_order"
@@ -117,6 +120,14 @@ object SqliteFunctions {
     const val FAIL = "drivine_fail"
     const val REGEXP = "regexp"
     const val HOST_VERSION_FUNCTION = "drivine_host_version"
+
+    /**
+     * The write level this module's hosts write at, [org.drivine.cypher.store.marker.LayoutGate.WRITES]: a function each
+     * registers and no older one does. A store's write floor ([org.drivine.cypher.store.ddl.SqliteDdl.raiseFloor]) calls it in a
+     * trigger on every update, so a client that doesn't register it fails the update as SQLite prepares it ("no such function"),
+     * and its reads go on (liberation-data/drivine-cypher-spec#255).
+     */
+    const val WRITES_FUNCTION = "drivine_writes_1"
 
     /**
      * The version of the host functions' contract: the forms of their arguments and results the compiler's SQL calls them
@@ -148,7 +159,9 @@ object SqliteFunctions {
      * `drivine_similarity` the module's, its arithmetic pinned, reading a packed embedding as well as a JSON one, and adds
      * `drivine_vector_pack`, which packs one for SQLite's vector side table (liberation-data/drivine-cypher-spec#834), and adds `drivine_key_text`,
      * which a map's text writes each key by, between backticks where it is no identifier, as Neo4j writes it, and
-     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966).
+     * `drivine_list_text` writes a map's keys so (liberation-data/drivine-cypher-spec#966). 15 adds `drivine_zone`, a time zone by name as Neo4j's
+     * JVM reads it, of the IANA database it holds, and `drivine_writes_1`, the write level a store's write floor tests for
+     * (liberation-data/drivine-cypher-spec#255).
      */
-    const val HOST_VERSION = 14
+    const val HOST_VERSION = 15
 }

@@ -3117,7 +3117,7 @@ class OracleCypherCompiler(
                 "CASE WHEN REGEXP_LIKE(SUBSTR($d, $places + 1), '[1-9]') THEN '.5' END)"
             "CASE WHEN $d IS NULL OR $k < 1 THEN JSON_SCALAR(0) ELSE " + shared(cut) { (v) ->
                 "JSON_SCALAR(CASE WHEN $v NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} " +
-                    "THEN ${textFailure(FailCode.NUMBER_RANGE("integer,"), "$s || ', is too large'")} ELSE TRUNC($v) END)"
+                    "THEN ${textFailure(FailCode.NUMBER_RANGE("integer,", FailCode.TO_INTEGER_RANGE), "$s || ', is too large'")} ELSE TRUNC($v) END)"
             } + " END"
         } + " END"
     }
@@ -4077,7 +4077,8 @@ class OracleCypherCompiler(
     /**
      * Whether a failure ([failure], [textFailure]) calls the function the store keeps beside the graph's tables,
      * [FailFunction.name], which raises ORA-20419 with the message, in place of reading the message as a number, whose
-     * ORA-01722 names only the first character it couldn't convert: `GraphOptions.failStored`, false where it is not set, as
+     * ORA-01722 names only the first character it couldn't convert, the message in its ORA-03302 detail line alone:
+     * `GraphOptions.failStored`, false where it is not set, as
      * before (drivine-cypher-spec#400, #706). Set before [compile].
      */
     var failStored: Boolean = false

@@ -1213,7 +1213,7 @@ class PostgresCypherCompiler(
      * `sum(toInteger(n.a))` project its argument first and test its kind as it ran, where a known number needs no test.
      */
     private fun longOfText(text: String) = shared("CAST($text AS numeric)") { (n) ->
-        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure(FailCode.NUMBER_RANGE("integer,"), "btrim($text, E' \\t\\n\\x0b\\f\\r') || ', is too large'")} ELSE $n END"
+        "CASE WHEN $n > $LONG_MAX OR $n < $LONG_MIN THEN ${failure(FailCode.NUMBER_RANGE("integer,", FailCode.TO_INTEGER_RANGE), "btrim($text, E' \\t\\n\\x0b\\f\\r') || ', is too large'")} ELSE $n END"
     }
 
     /**

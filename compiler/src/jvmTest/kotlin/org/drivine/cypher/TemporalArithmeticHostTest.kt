@@ -154,12 +154,12 @@ class TemporalArithmeticHostTest {
 
     @Test
     fun `a duration the statement divides by an integer zero fails in Neo4j's words, and by a float zero or an infinity is scaled in doubles (#262, #254)`() {
-        assertEquals("fails: / by zero", inline("duration('P1D') / 0", failure = true))
-        assertEquals("fails: / by zero", inline("duration('P1D') / \$k", mapOf("k" to 0L), failure = true))
+        assertEquals("fails: ${org.drivine.cypher.sql.FailCode.DIVISION_BY_ZERO(SqliteCypherCompiler.BY_ZERO).text}", inline("duration('P1D') / 0", failure = true))
+        assertEquals("fails: ${org.drivine.cypher.sql.FailCode.DIVISION_BY_ZERO(SqliteCypherCompiler.BY_ZERO).text}", inline("duration('P1D') / \$k", mapOf("k" to 0L), failure = true))
         // As Neo4j 2026.11.0 gives: months of 0 by a float zero or times an infinity are NaN, which fails, where 2026.10.1 made every
         // part 0 (#899); divided by an infinity, they are 0, so every part is.
         listOf("duration('P1D') / 0.0", "duration('P1D') * toFloat('Infinity')").forEach {
-            assertEquals("fails: ${Temporals.PAST_LONG} a duration scaled to a part of NaN", inline(it, failure = true), it)
+            assertEquals("fails: ${org.drivine.cypher.sql.FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} a duration scaled to a part of NaN").text}", inline(it, failure = true), it)
         }
         assertEquals(inline("duration('PT0S')"), inline("duration('P1D') / toFloat('-Infinity')", failure = true))
     }

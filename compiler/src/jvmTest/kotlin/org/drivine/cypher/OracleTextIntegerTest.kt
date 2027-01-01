@@ -68,7 +68,7 @@ class OracleTextIntegerTest {
             assertContains(read, "REGEXP_SUBSTR(sh1.v1, '[0-9.]+')")
             assertContains(read, "TO_NUMBER(REGEXP_REPLACE(sh1.v1, '$EXPONENT', '\\20\\3'))")
             assertContains(read, "RPAD(SUBSTR(sh2.v1, 1, LEAST(sh2.v2, 20)), LEAST(sh2.v2, 20), '0') || CASE WHEN REGEXP_LIKE(SUBSTR(sh2.v1, LEAST(sh2.v2, 20) + 1), '[1-9]') THEN '.5' END)")
-            assertContains(read, "NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN TO_NUMBER('22003>22N03|integer, ' || sh1.v1 || ', is too large')")
+            assertContains(read, "NOT BETWEEN ${Long.MIN_VALUE} AND ${Long.MAX_VALUE} THEN TO_NUMBER('22003>22N03;Neo.ClientError.Statement.TypeError|integer, ' || sh1.v1 || ', is too large')")
             // No TO_NUMBER of the text itself, which rounds past 38 digits: of a number's JSON alone, past the text's arm.
             val textArm = read.substringAfter("= 'string' THEN ").substringBefore("<> 'double' THEN")
             assertFalse("TO_NUMBER(JSON_VALUE" in textArm, read)
