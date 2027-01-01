@@ -14086,7 +14086,7 @@ abstract class SqlCypherCompiler(
          * when the row is read, by [failure], on every store alike. A value of another kind, a node, a relationship, a text, a
          * truth value, a list, a map or a temporal value, Neo4j types as one ([scope]) is refused before (`VariableKinds.counts`);
          * one it types as any value, `[n, 1][0]`, `n.name` or `${'$'}p.k`, fails as a row reads it beside a text that is not null, as
-         * Neo4j 2026.11.0 fails it then (22N01, "Invalid input for length value in function 'left()': Expected a numeric value"),
+         * Neo4j 2026.11.0 fails it then, whatever its kind (22N38>22N01, "Invalid input for length value in function 'left()': Expected a numeric value"),
          * where the SQL gave null (liberation-data/drivine-cypher-spec#997, measured). A value the statement makes a number
          * ([numberKind], [numberMade]), or null given, is not tested.
          */
@@ -14123,6 +14123,7 @@ abstract class SqlCypherCompiler(
                 return counted(comparable(json(argument)))
             }
             return shared(comparable(carried(argument))) { (x) ->
+                // As an argument of the wrong kind (22N38>22N01), as Neo4j 2026.11.0 fails a node, a relationship, a text, a truth value or a list then.
                 val kind = failureOf(FailCode.ARGUMENT_TYPE("${function.name}() takes an integer for its $what, not a"), "${entityNoun(x)} || ${literal(", as in Neo4j.")}", x)
                 "CASE WHEN $text IS NOT NULL AND ${typeOf(x)} <> 'number' AND NOT (${isJsonNull(x)}) THEN $kind ELSE ${counted(x)} END"
             }

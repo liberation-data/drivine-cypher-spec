@@ -106,6 +106,17 @@ class FailCodeSqliteTest {
             "RETURN [p, 'x'][p.n - 1] + 'x'" to FailCode.TYPE_MISMATCH,
             "RETURN 1 + [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
             "RETURN 'a' =~ [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
+            // A count of a text function that is no number as the row reads it (#997) 22N38>22N01, as Neo4j fails an argument of
+            // the wrong kind, of each kind alike; + of a node beside a temporal value or a truth value 22G03>22N01, as + of one beside a text.
+            "RETURN left('abc', [p, 1][p.n - 1])" to FailCode.ARGUMENT_TYPE,
+            "RETURN right('abc', p.name)" to FailCode.ARGUMENT_TYPE,
+            "RETURN substring('abc', p.flag)" to FailCode.ARGUMENT_TYPE,
+            "RETURN substring('abc', 0, p.xs)" to FailCode.ARGUMENT_TYPE,
+            "RETURN [p, 'x'][p.n - 1] + date()" to FailCode.TYPE_MISMATCH,
+            "RETURN date() + [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
+            "RETURN [p, 'x'][p.n - 1] + duration('P1D')" to FailCode.TYPE_MISMATCH,
+            "RETURN [p, 'x'][p.n - 1] + true" to FailCode.TYPE_MISMATCH,
+            "RETURN true + [p, 'x'][p.n - 1]" to FailCode.TYPE_MISMATCH,
             "WITH [p, 1][p.n] AS x RETURN keys(x)" to FailCode.ARGUMENT_TYPE,
             "WITH [p, 1][p.n] AS x RETURN labels(x)" to FailCode.ARGUMENT_TYPE,
             "RETURN abs(-9223372036854775807 - p.n)" to FailCode.ARITHMETIC_OVERFLOW,
