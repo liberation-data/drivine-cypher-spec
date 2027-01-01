@@ -153,6 +153,24 @@ class RefusalCodeTest {
     }
 
     @Test
+    fun `a refusal raised inside a subquery, a CALL, a UNION, a write or a pattern comprehension keeps its code`() {
+        val range = "22N38>22N03;Neo.ClientError.Statement.ArgumentError"
+        for (cypher in listOf(
+            "CALL { RETURN substring('a', -1) AS s } RETURN s",
+            "UNWIND [1] AS x CALL (x) { RETURN substring('a', -1) AS s } RETURN s",
+            "RETURN 1 AS s UNION RETURN substring('a', -1) AS s",
+            "RETURN 1 AS s UNION ALL RETURN substring('a', -1) AS s",
+            "MATCH (n) WHERE EXISTS { MATCH (n)-->(m) WHERE m.x = substring('a', -1) } RETURN n",
+            "MATCH (n) RETURN COUNT { MATCH (n)-->(m) WHERE m.x = substring('a', -1) } AS c",
+            "MATCH (n) RETURN [(n)-->(m) WHERE m.x = substring('a', -1) | m] AS l",
+            "CREATE (n:Q {x: substring('a', -1)})",
+            "MERGE (n:Q {k: 1}) ON CREATE SET n.x = substring('a', -1)",
+            "MATCH (n:Q) FOREACH (i IN [1] | SET n.x = substring('a', -1))",
+            "WITH 1 AS x WHERE x > 0 RETURN [y IN [1] | substring('a', -1)] AS l",
+        )) assertEquals(range, refusedCode(cypher), cypher)
+    }
+
+    @Test
     fun `a store value the store can't hold carries DRIVINE_NOT_HELD`() {
         val refused = assertFailsWith<CompilerException> { StoreValues.text(Double.NaN, Store.SQLITE) }
         assertEquals(FailCode.DRIVINE_NOT_HELD(refused.message!!), refused.failure)
