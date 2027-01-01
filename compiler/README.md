@@ -80,6 +80,23 @@ isn't a node or a relationship the statement binds. The statement's last `RETURN
 relationship's properties, read as the statement ends, so a host never sees one: to the depth the compiler knows a token
 may be at, so a `reduce()` whose step nests what it gathers deeper than three lists or maps is refused by name.
 
+A path is held so too, as `{"$p": {"n": [...], "e": [...]}}`, its nodes' and its relationships' ids in its order
+(liberation-data/drivine-cypher-spec#163): `collect(p)`, a pattern comprehension of `p`, and a list or a map written of
+it hold it by its token, and `length()`, `nodes()` and `relationships()` of an item read the path from it, failing the
+statement as the row reads it where the item is another value, as Neo4j does, and `isEmpty()` of one fails as Neo4j's
+does of a path. A `reduce()` whose start, list or step may hold a path, one its step makes in a pattern comprehension
+too, holds it so. Two paths are equal where their ids are, in order, whichever way each walks its relationships, and
+null where either is null; the token is what `=`, `IN`, `DISTINCT` and a group key a path by. A `DELETE` of an item that
+may be a path's token deletes its relationships and its nodes. No value a host is given holds one: the last `RETURN`
+refuses a value that may hold a path (`Value.Held.path`) as it refuses a path, until the path's column has a form of its
+own on every store (#163's third stage). A property, a key or `properties()` of such an item is refused as Neo4j refuses
+a path's, and `toString()` of a value that may hold one, and an order by one, are refused by name. An item Neo4j types as a
+path when it plans the statement, of `collect(p)`, `[p]`, a map written or a pattern comprehension of its path, is no list:
+an iteration, a slice, an index, `head()`, `last()`, `tail()` and `isEmpty()` of it are refused as Neo4j refuses them. An
+item of a list that holds values of several kinds, `[p, 1][0]` or an item of `$xs + [p]`, is any value to Neo4j, and is
+read as the row tells, as Neo4j reads it: a comprehension, a quantifier or `reduce()` over a path there takes it as a
+list of the path alone, and an index of it, `l[0][0]`, fails the statement.
+
 ### Long constant literals
 
 A list or a map literal that is constant (texts, truth values and numbers, in lists and maps, and no null) and holds

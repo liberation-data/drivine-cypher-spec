@@ -7977,11 +7977,166 @@ cases:
         rows: [["Neo", "Trinity"], ["Neo", "Trinity"]]
 
   - name: "Returning a path"
-    description: "Returning a whole path is refused on SQL stores, which suggest nodes(p), relationships(p) and length(p)."
+    description: "Returning a whole path is refused on SQL stores, which suggest nodes(p), relationships(p) and length(p): alone, or within a list or a map a column gives (liberation-data/drivine-cypher-spec#163)."
     steps:
       - only: [sql]
         cypher: "MATCH p = (a:Person)-[:KNOWS*1..2]->(b) RETURN p"
         error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p)"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [p]"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN {a: p}"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps RETURN head(ps)"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps CALL (ps) { UNWIND ps AS x RETURN x } RETURN x"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps RETURN reduce(a = [], x IN ps | a + [x])"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() RETURN [p] AS x UNION MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() RETURN [p] AS x"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+      - only: [postgres, sqlite]
+        cypher: "MATCH (a:Person {name: 'Keanu'}) RETURN reduce(acc = [], y IN [1] | acc + [q = (a)-[:ACTED_IN]->() | q])"
+        error: "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+
+  - name: "A path a list holds"
+    description: "A path collect() gathers, a pattern comprehension gives, or a list or a map written holds is read within the statement as the path: length(), nodes() and relationships() of an item, by an index, an UNWIND, a comprehension, a quantifier or reduce(), through a WITH and a CALL too; compared, sought and kept once by its nodes and relationships, and counted. The SQL stores refused each as no value they give alike; each holds a path there by its ids now, as a token, and still gives no path to a caller (\"Returning a path\") (liberation-data/drivine-cypher-spec#163, openCypher's TCK List12 [4] and [5], Pattern2 [6]). null is an item that is null, and length() or nodes() of an item that is no path fails the statement as the row reads it, as in Neo4j. Each step's answer was recorded on Neo4j 2026.11.0."
+    steps:
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH p ORDER BY m.title RETURN [x IN collect(p) | [length(x), [n IN nodes(x) | coalesce(n.name, n.title)], [r IN relationships(x) | r.role]]]"
+        rows: [[[1, ["Keanu", "Johnny Mnemonic"], ["Johnny"]], [1, ["Keanu", "The Matrix"], ["Neo"]], [1, ["Keanu", "The Matrix Reloaded"], ["Neo"]]]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() RETURN [x IN collect(p) | head(nodes(x)).name]"
+        rows: [["Keanu", "Keanu", "Keanu"]]
+      - cypher: "MATCH p = (a:Person)-[:ACTED_IN]->(:Movie {title: 'The Matrix'}) WITH [x IN collect(p) | head(nodes(x))] AS ns, count(a) AS c RETURN [size(ns), c, [n IN ns | n.name][0] IS NOT NULL]"
+        rows: [[3, 3, true]]
+      - cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]->() WITH collect(p) AS ps UNWIND ps AS x WITH x ORDER BY length(x) RETURN [length(x), last(nodes(x)).name]"
+        rows: [[1, "Keanu"], [2, "Carrie"]]
+      - cypher: "MATCH (a:Person) RETURN count([p = (a)-[:ACTED_IN]->() | p])"
+        rows: [4]
+      - cypher: "MATCH (a:Person) RETURN [a.name, [x IN [p = (a)-[:ACTED_IN]->() | p] | length(x)], size([p = (a)-[:KNOWS]->() | p])] ORDER BY a.name"
+        rows: [["Carrie", [1, 1], 0], ["Hugo", [], 0], ["Keanu", [1, 1, 1], 1], ["Laurence", [1], 1]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [length(head(collect(p))), last(nodes(last(collect(p)))).name]"
+        rows: [[1, "Carrie"]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps RETURN [x IN ps | nodes(x)[1].title]"
+        rows: [["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"]]
+        unorderedLists: true
+      - note: "Other reads of an item of nodes() or relationships() of each, within a comprehension, as Oracle reads them."
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH p ORDER BY m.title WITH collect(p) AS ps RETURN [[x IN ps | relationships(x)[0].role], [x IN ps | last(nodes(x)).title], [x IN ps | size(nodes(x))], [x IN ps | [n IN nodes(x) | n.name][0]], [x IN ps | type(last(relationships(x)))]]"
+        rows: [[["Johnny", "Neo", "Neo"], ["Johnny Mnemonic", "The Matrix", "The Matrix Reloaded"], [2, 2, 2], ["Keanu", "Keanu", "Keanu"], ["ACTED_IN", "ACTED_IN", "ACTED_IN"]]]
+      - cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]->() WITH p ORDER BY length(p) WITH collect(p) AS ps RETURN [x IN ps | [last(nodes(x)).name, size(relationships(x)), [r IN relationships(x) | type(r)], head(nodes(x)) = nodes(x)[0]]]"
+        rows: [[["Keanu", 1, ["KNOWS"], true], ["Carrie", 2, ["KNOWS", "KNOWS"], true]]]
+      - note: "A path a pattern comprehension in reduce()'s step makes, held by its token as any other. Oracle runs the step in a function given the row as JSON, and refuses a pattern there."
+        only: [neo4j, postgres, sqlite]
+        cypher: "MATCH (a:Person {name: 'Keanu'}) RETURN [x IN reduce(acc = [], y IN [1] | acc + [q = (a)-[:ACTED_IN]->() | q]) | length(x)]"
+        rows: [[1, 1, 1]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps RETURN [any(x IN ps WHERE last(nodes(x)).title = 'The Matrix'), reduce(s = 0, x IN ps | s + length(x)), size([x IN ps | x]), [x IN reduce(a = [], y IN ps | a + [y]) | length(x)]]"
+        rows: [[true, 3, 3, [1, 1, 1]]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH {ps: collect(p)} AS m RETURN [x IN m.ps | length(x)]"
+        rows: [[1, 1, 1]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps CALL (ps) { UNWIND ps AS x RETURN x } RETURN length(x)"
+        rows: [1, 1, 1]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) AS ps WITH ps[0] AS x MATCH (m) WHERE m IN nodes(x) RETURN count(m)"
+        rows: [2]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH coalesce(p, p) AS x RETURN length(x)"
+        rows: [1, 1, 1]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->(m) WITH m, CASE WHEN m.released > 2000 THEN p END AS x RETURN [m.title, length(x)] ORDER BY m.title"
+        rows: [["Johnny Mnemonic", null], ["The Matrix", null], ["The Matrix Reloaded", 1]]
+      - note: "Compared, sought and kept once by its nodes and relationships."
+        cypher: "MATCH p = (:Person)-[:KNOWS]->() WITH collect(p) AS ps RETURN [ps[0] = ps[1], ps[0] = ps[0], size(ps), ps = [x IN ps | x], {k: ps}.k[0] = ps[0]]"
+        rows: [[false, true, 2, true, true]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH p, collect(p) AS ps RETURN p IN ps"
+        rows: [true, true, true]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) + collect(p) AS ps UNWIND ps AS x WITH x, count(*) AS c RETURN [length(x), c]"
+        rows: [[1, 2], [1, 2], [1, 2]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:ACTED_IN]->() WITH collect(p) + collect(p) AS ps UNWIND ps AS x WITH DISTINCT x RETURN count(*)"
+        rows: [3]
+      - cypher: "MATCH p = (:Person)-[:KNOWS]->() RETURN [count(DISTINCT [p]), size(collect(DISTINCT [p]))]"
+        rows: [[2, 2]]
+      - cypher: "MATCH p = (:Person)-[:KNOWS]->() WITH [p] AS k, count(*) AS c RETURN c"
+        rows: [1, 1]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH collect(p) AS ps RETURN [x IN ps | length(x)] AS r UNION MATCH p = (:Person {name: 'Laurence'})-[:KNOWS]->() WITH collect(p) AS ps RETURN [x IN ps | length(x)] AS r"
+        rows: [[1]]
+      - note: "Of no path, an empty list; a null path is an item that is null."
+        cypher: "MATCH (k:Person {name: 'Hugo'}) OPTIONAL MATCH p = (k)-->() RETURN [size(collect(p)), [x IN collect(p) | length(x)]]"
+        rows: [[0, []]]
+      - cypher: "OPTIONAL MATCH p = (:Person {name: 'Hugo'})-->() RETURN [[x IN [p] | length(x)], [x IN [p] | nodes(x)]]"
+        rows: [[[null], [null]]]
+      - note: "Of an item that is no path, as Neo4j fails it as the row reads it (22N01)."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [p, 1] | length(x)]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (n:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [p, n] | nodes(x)]"
+        error: true
+      - note: "isEmpty() takes a list, a map or a text, and fails of a path as the row reads it, as in Neo4j."
+        only: [neo4j, sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [[], p] | isEmpty(x)]"
+        error: true
+      - note: "An item of a list of values of several kinds is any value to Neo4j, which iterates a path there as a list of it alone, and fails a number of it as the row reads it (22G03). Where Neo4j types an item as a path, it refuses both when it plans the statement (refusals.yaml's \"A path a list holds, read as what it isn't\")."
+        cypher: "MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*2]->() WITH p, [p, 1] AS l RETURN [[y IN l[0] | 1], [y IN [p, 1][0] | 1], [y IN l[0] | length(y)], all(y IN l[0] WHERE length(y) = 2), single(y IN l[0] WHERE true), reduce(a = 0, y IN l[0] | a + length(y))]"
+        rows: [[[1], [1], [2], true, true, 2]]
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH [p, 1] AS l RETURN l[0][0]"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [p, 1][0][0]"
+        error: true
+      - note: "An UNWIND of a value that is no list gives it alone, as Neo4j does: a path an item of collect() is."
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH collect(p) AS ps UNWIND ps[0] AS x RETURN [length(x), last(nodes(x)).name]"
+        rows: [[1, "Carrie"]]
+      - note: "A null path a list holds is null: equal to nothing, itself too, and kept once and grouped as one null."
+        cypher: "OPTIONAL MATCH p = (:Person {name: 'Hugo'})-->() WITH p, [p] AS l RETURN [l[0] = l[0], l = [null], l[0] IN l, size([q IN [p, p] | q]), [x IN l | length(x)]]"
+        rows: [[null, null, null, 2, [null]]]
+      - cypher: "MATCH (a:Person) OPTIONAL MATCH p = (a)-[:KNOWS]->() WITH DISTINCT [p] AS l RETURN count(*)"
+        rows: [3]
+      - cypher: "MATCH (a:Person) OPTIONAL MATCH p = (a)-[:KNOWS]->() WITH [p] AS k, count(*) AS c RETURN c ORDER BY c"
+        rows: [1, 1, 2]
+      - cypher: "MATCH (a:Person) OPTIONAL MATCH p = (a)-[:KNOWS]->() RETURN [count(DISTINCT [p]), size(collect(DISTINCT [p]))]"
+        rows: [[3, 3]]
+      - note: "A path of no relationships, one node alone: length() 0, and equal to one through the same node alone."
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS*0..1]->() WITH p ORDER BY length(p) WITH collect(p) AS ps RETURN [[x IN ps | length(x)], [x IN ps | size(nodes(x))], [x IN ps | size(relationships(x))], ps[0] = ps[1], [x IN ps | head(nodes(x)).name]]"
+        rows: [[[0, 1], [1, 2], [0, 1], false, ["Keanu", "Keanu"]]]
+      - cypher: "MATCH p = (a:Person {name: 'Keanu'})-[*0..0]-() MATCH q = (a)-[*0..0]-() MATCH r = (:Person {name: 'Carrie'})-[*0..0]-() RETURN [[p] = [q], [p] = [r], p IN [q], p = q]"
+        rows: [[true, false, true, true]]
+      - note: "A path shortestPath() or allShortestPaths() finds, held as any other, and equal to the same path matched."
+        cypher: "MATCH p = shortestPath((:Person {name: 'Laurence'})-[:KNOWS*]->(:Person {name: 'Carrie'})) WITH collect(p) AS ps MATCH q = (:Person {name: 'Laurence'})-[:KNOWS]->()-[:KNOWS]->(:Person {name: 'Carrie'}) RETURN [[x IN ps | length(x)], ps[0] = q, q IN ps]"
+        rows: [[[2], true, true]]
+      - cypher: "MATCH p = allShortestPaths((:Person {name: 'Laurence'})-[:KNOWS*]->(:Person {name: 'Carrie'})) RETURN [x IN collect(p) | [length(x), last(nodes(x)).name]]"
+        rows: [[[2, "Carrie"]]]
+      - note: "A path a pattern comprehension makes is equal to the same path matched, walked the same way, and to no other."
+        cypher: "MATCH p = (a:Person {name: 'Keanu'})-[:KNOWS]->(b) RETURN [[q = (a)-[:KNOWS]->() | q][0] = p, p IN [q = (a)-[:KNOWS]->() | q], [q = (b)<-[:KNOWS]-() | q][0] = p, [q = (a)-[:KNOWS]->() | q] = [p]]"
+        rows: [[true, true, false, true]]
+      - note: "collect() of a path grouped by it, or by a list that holds it."
+        cypher: "MATCH p = (:Person)-[:KNOWS]->() WITH p, collect(p) AS ps RETURN [length(p), size(ps), ps[0] = p]"
+        rows: [[1, 1, true], [1, 1, true]]
+      - cypher: "MATCH p = (:Person)-[:KNOWS*1..2]->() WITH [p] AS k, collect(p) AS ps RETURN [size(ps), k[0] = ps[0], length(k[0])] ORDER BY length(k[0])"
+        rows: [[1, true, 1], [1, true, 1], [1, true, 2]]
+      - note: "A path put on a list a parameter gives, which may hold any value: its null an item that is null, and a number an item length() fails of."
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH p, $xs + [p] AS l RETURN [size(l), [x IN l | length(x)], l[-1] = p, p IN l]"
+        parameters: {xs: [null]}
+        rows: [[2, [null, 1], true, true]]
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() WITH $xs + [p] AS l RETURN [x IN l | length(x)]"
+        parameters: {xs: [1]}
+        error: true
+      - note: "A UNION keeps a list of paths once where each branch gathers the same paths, and both where one walks its relationship the other way."
+        cypher: "CALL () { MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p) AS ps UNION MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p) AS ps } RETURN count(*)"
+        rows: [1]
+      - cypher: "CALL () { MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN collect(p) AS ps UNION MATCH p = (:Person {name: 'Carrie'})<-[:KNOWS]-() RETURN collect(p) AS ps } RETURN count(*)"
+        rows: [2]
+      - cypher: "CALL () { MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [p] AS ps UNION MATCH (:Person {name: 'Keanu'}) RETURN [1] AS ps } RETURN count(*)"
+        rows: [2]
+      - note: "collect() of paths beside count() and sum(), ordered by a key that is no path."
+        cypher: "MATCH p = (a:Person)-[:ACTED_IN]->() WITH a.name AS n, count(*) AS c, sum(length(p)) AS s, collect(p) AS ps RETURN [n, c, s, size(ps), all(x IN ps WHERE head(nodes(x)).name = n)] ORDER BY c DESC"
+        rows: [["Keanu", 3, 3, 3, true], ["Carrie", 2, 2, 2, true], ["Laurence", 1, 1, 1, true]]
+      - cypher: "MATCH p = (a:Person)-[:ACTED_IN]->() WITH a, count(*) AS c, collect(DISTINCT p) AS ps ORDER BY a.name LIMIT 2 RETURN [a.name, c, [x IN ps | length(x)]] ORDER BY a.name"
+        rows: [["Carrie", 2, [1, 1]], ["Keanu", 3, [1, 1, 1]]]
 
   - name: "A key worked out at run time"
     description: "A map, a node or a relationship read by a key an expression gives reads the entry at that key, whatever the key holds; a key it doesn't hold, a null key, a null map and an empty one read null (drivine4j#417)."
@@ -10171,6 +10326,16 @@ cases:
         only: [neo4j, sql]
         error: true
       - cypher: "MATCH (n:Person) WITH n LIMIT 1 RETURN [x IN [1.0, n] | toFloat(x)]"
+        only: [neo4j, sql]
+        error: true
+      - note: "Of a path, which the SQL stores refused as no value they give alike, and hold in the list by its ids now (#163). Recorded on Neo4j 2026.11.0."
+        cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [true, p] | toBoolean(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [1, p] | toInteger(x)]"
+        only: [neo4j, sql]
+        error: true
+      - cypher: "MATCH p = (:Person {name: 'Keanu'})-[:KNOWS]->() RETURN [x IN [1.0, p] | toFloat(x)]"
         only: [neo4j, sql]
         error: true
       - note: "A coercible value a row makes is still read: a text that is no truth value or no number is null, a good one converts, and null is null — the kind test fails nothing it shouldn't."

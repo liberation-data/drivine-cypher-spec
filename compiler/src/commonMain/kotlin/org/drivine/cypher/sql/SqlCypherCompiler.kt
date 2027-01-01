@@ -4762,6 +4762,38 @@ abstract class SqlCypherCompiler(
         }
 
         /**
+         * The path [subject] names, where it is no path the statement binds but a value that may be one as its token
+         * ([Value.Held.path]): an item of a list collect() or a pattern comprehension gives of paths, or of a list written, as `[p, 1]`,
+         * by an index, an `UNWIND` or a comprehension (liberation-data/drivine-cypher-spec#163). Its ids are read from the token, as a
+         * row carries a path's ([held]); null gives null, and any other kind fails the statement as Neo4j fails it as the row reads it
+         * ("Invalid input for function 'length()': Expected a Path, got: Long(1)", 22N01), naming the function. Null where [subject]
+         * may hold no path's token there, as before.
+         */
+        private fun pathOf(function: Expression.Function, subject: Value): Value.Path? =
+            pathIds(function, subject)?.let { ids -> Value.Path(storeIds(nullIfJsonNull(ids("n"))), storeIds(nullIfJsonNull(ids("e")))) }
+
+        /**
+         * nodes() or relationships() of [subject], as [pathOf] reads a path's token: the list of the tokens ([carried]) of the nodes or
+         * the relationships whose ids the token holds, read from it as it is, so an item is read as an item of any list that holds
+         * tokens is. As a list of nodes read through the store's list of ids, as [pathOf] gives it, a property of an item of it, read
+         * within a comprehension, failed on Oracle (23.26) with ORA-01427 (`[x IN ps | nodes(x)[1].title]`).
+         */
+        private fun entitiesOf(function: Expression.Function, subject: Value, relationships: Boolean): Value.Json? =
+            pathIds(function, subject)?.let { ids -> carried(Value.Entities(ids(if (relationships) "e" else "n"), relationships)) }
+
+        /** The JSON list of a path's token's ids under `n` or `e`, as [pathOf] reads it, of [subject] where it may be one. */
+        private fun pathIds(function: Expression.Function, subject: Value): ((String) -> String)? {
+            val identity = (subject as? Value.Json)?.takeIf { it.known == null && !it.list && it.held?.self == true && it.held.path }?.let { comparable(it) } ?: return null
+            val other = FailCode.ARGUMENT_TYPE("${function.name.lowercase()}() $PATH_OF_OTHER")
+            return { part ->
+                shared(identity) { (i) ->
+                    "CASE WHEN ${isJsonNull(i)} THEN NULL WHEN ${typeOf(i)} = 'object' AND ${propertyOf(i, Value.Held.PATH)} IS NOT NULL " +
+                        "THEN ${propertyOf(propertyOf(i, Value.Held.PATH), part)} ELSE ${failed(failureOf(other, entityNoun(i), i))} END"
+                }
+            }
+        }
+
+        /**
          * The endpoint of [relationship] whose id is [id], as startNode() and endNode() read it. Once the statement has deleted
          * the relationship, its row, and with it the endpoint's id, is gone, and Neo4j gives a node of no identity, whether the
          * statement made the relationship or found it, and whether or not it deleted the node too: `id()` -1, no labels, no
@@ -4815,7 +4847,7 @@ abstract class SqlCypherCompiler(
                         known = itemsKind(comprehension.list, scope),
                         // An item holds the tokens the list's items hold ([Value.Held]), and keeps no identity of a node or a relationship
                         // its list held without one ([Value.Json.entitiesHeld]).
-                        held = (listed as? Value.Json)?.held?.items,
+                        held = itemHeld(listed),
                         entitiesHeld = (listed as? Value.Json)?.entitiesHeld == true || listed !is Value.Json && holdsEntity(listed),
                     )
                 ), comprehension.variable, listOfNotNull(comprehension.where, comprehension.projection), itemNo(name))
@@ -4852,7 +4884,7 @@ abstract class SqlCypherCompiler(
                 temporals = if (projected != null) hasTemporals(projected) else holdsTemporals(listed),
                 list = true,
                 itemLists = projected?.let(::isList) ?: holdsLists(listed),
-                held = (if (projected != null) carried(projected).held else (listed as? Value.Json)?.held?.items)?.let { Value.Held(items = it) },
+                held = (if (projected != null) carried(projected).held else itemHeld(listed))?.let { Value.Held(items = it) },
             )
         }
 
@@ -6177,6 +6209,12 @@ abstract class SqlCypherCompiler(
                         fun id(key: String) = shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'object' THEN ${idOf(i, key)} END" }
                         nodeIds += query(id(Value.Held.NODE))
                         relationships += query(id(Value.Held.RELATIONSHIP))
+                        // A path's token, its relationships and its nodes, as a path the statement binds is deleted (liberation-data/drivine-cypher-spec#163).
+                        if ((value as Value.Json).held?.paths == true) {
+                            fun path(part: String) = storeIds(nullIfJsonNull(shared(identity) { (i) -> "CASE WHEN ${typeOf(i)} = 'object' THEN ${propertyOf(propertyOf(i, Value.Held.PATH), part)} END" }))
+                            relationships += ids(path("e"))
+                            nodeIds += ids(path("n"))
+                        }
                     }
                 }
             }
@@ -6185,7 +6223,7 @@ abstract class SqlCypherCompiler(
 
         /**
          * What [expression] is built as, where it is built of nodes and relationships alone, as [Value.Json.entityShape] writes
-         * it, and null where it may hold any other value. A variable bound to a node or a relationship is `""`, to a list of them
+         * it, and null where it may hold any other value. A variable bound to a node, a relationship or a path is `""`, to a list of them
          * (a [Value.Entities], which holds nothing else however it is made) `L`, and to a value so built what that value was built
          * as; a null written is [ANY_SHAPE]. A list or a map written of
          * values built alike, and `collect()` of one, are `L` or `M` before what they hold; an item of such a list, by any index but a text
@@ -6196,7 +6234,8 @@ abstract class SqlCypherCompiler(
          */
         private fun entityShape(expression: Expression, scope: Map<String, Value>): String? = when (expression) {
             is Expression.Variable -> when (val value = scope[expression.name]) {
-                is Value.Node, is Value.Relationship -> ""
+                // A path is held by its token too ([carried]), and deleted by its ids.
+                is Value.Node, is Value.Relationship, is Value.Path -> ""
                 is Value.Entities -> "L"
                 is Value.Json -> value.entityShape
                 else -> null
@@ -8622,11 +8661,35 @@ abstract class SqlCypherCompiler(
         /**
          * The JSON [json] of [listed], read for its items, in a statement that writes as Neo4j reads a value only the row tells the
          * kind of: a map, or a temporal value the store holds as one, as a list of it, as a value of one kind is (#493, #459). A store's
-         * JSON read an object's entries as items, or failed. A list the statement makes, and any value where it only reads, as before.
+         * JSON read an object's entries as items, or failed. A list the statement makes, and any value where it only reads, as before,
+         * but one that may be a path's token, which Neo4j reads as a list of the path alone as the row tells it, `[y IN [p, 1][0] | 1]`
+         * (measured on 2026.11), where Postgres failed ("cannot extract elements from an object") and SQLite read the token's one
+         * key (liberation-data/drivine-cypher-spec#163).
          */
         private fun rowItems(listed: Value, json: String): String =
-            if (!checking || listed !is Value.Json || listed.list || isList(listed)) json
-            else "CASE WHEN ${typeOf(json)} = 'object' THEN ${comparable(Value.Json(jsonArray(listOf(json)), ordered = true))} ELSE $json END"
+            if (listed !is Value.Json || listed.list || isList(listed) || !checking && !mayBePath(listed)) json
+            else if (mayBePath(listed)) pathAsItems(json) else oneAsItems(json)
+
+        /** [json], an object as a list of it alone, as [rowItems] reads one. */
+        private fun oneAsItems(json: String) = "CASE WHEN ${typeOf(json)} = 'object' THEN ${comparable(Value.Json(jsonArray(listOf(json)), ordered = true))} ELSE $json END"
+
+        /**
+         * [oneAsItems] of a value that may be a path's token, [json] read once ([shared]): the CASE reads it three times, so an
+         * item of a comprehension of one, `[y IN [x IN l[0] | x][0] | 1]`, wrote the inner CASE out three times at each level.
+         */
+        private fun pathAsItems(json: String) = shared(json) { (j) -> oneAsItems(j) }
+
+        /** Whether [value] may itself be a path's token ([Value.Held.path]), and no list the statement makes. */
+        private fun mayBePath(value: Value): Boolean = value is Value.Json && !value.list && value.held?.let { it.self && it.path } == true
+
+        /**
+         * What an item of [listed] may hold, as a comprehension or a quantifier binds it ([Value.Held]): what its items may, and where
+         * it may itself be a path's token, which [rowItems] reads as a list of it alone, the token too.
+         */
+        private fun itemHeld(listed: Value): Value.Held? {
+            val held = (listed as? Value.Json)?.held ?: return null
+            return if (mayBePath(listed)) Value.Held(self = true, path = true) or held.items else held.items
+        }
 
         /**
          * [body], which reads items of a list in a query of its own, [from], and in a statement that writes, where tests of kinds
@@ -8955,7 +9018,9 @@ abstract class SqlCypherCompiler(
                         if (subjectKind == Value.Known.LIST) element(subject(), at, itemsOf(listed))
                         // In a statement that writes, an index of a value of another kind, or not a whole number, fails it, as in Neo4j (#493).
                         else if (checking) subject().let { list -> element(list, at, itemsOf(listed)).let { read -> afterAggregate(listOf(expression.subject)) { kindTested(indexTest(list, at), read) { indexFailing(list, at, read) } } } }
-                        else if (untested) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
+                        // An item that may be a path's token, a map, is tested though: Neo4j fails a number of a path as the row reads it,
+                        // `l[0][0]` of `WITH [p, 1] AS l` (22G03, measured on 2026.11), where it was read as null (liberation-data/drivine-cypher-spec#163).
+                        else if (untested && (listed as? Value.Json)?.held?.let { it.self && it.path } != true) untestedElement(subject(), at, itemsOf(listed)) else listItem(subject(), at)
                     ).let { item ->
                         Value.Json(
                             item, temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed) || itemEntriesOf(listed) != null, items = itemItemsOf(listed), entries = itemEntriesOf(listed),
@@ -9026,13 +9091,23 @@ abstract class SqlCypherCompiler(
                 // it may hold one at any depth ([Value.Held.anyDepth]): over a list of nodes alone too, each item its token, so what it
                 // gives compares, keeps once and groups each by its identity, never by its properties.
                 val carries = mayHoldEntity(expression, scope)
-                val held = if (carries) Value.Held.anyDepth(REDUCE_DEPTH) else null
+                // A path's token among them, where its start, its list or a variable its step reads may hold one ([holdsPath]), or its
+                // step binds one in a pattern comprehension, at any depth, `a + [x IN l | [q = (n)-->() | q]]`, which no variable outside
+                // it names.
+                var bindsPath = false
+                Texts(mutableSetOf()) { if (it is Expression.PatternComprehension && it.pattern.variable != null) bindsPath = true }.expression(expression.expression)
+                val paths = holdsPath(start) || holdsPath(listed) || variablesIn(expression.expression).any { scope[it]?.let(::holdsPath) == true } || bindsPath
+                val held = if (carries) Value.Held.anyDepth(REDUCE_DEPTH, paths) else null
                 val started = if (carries) carried(start) else json(start)
                 val initial = comparable(started)
                 // How deep a token is in what its start or any step gives: past [REDUCE_DEPTH], deeper than [held] says, where it
                 // would be read as a map and given as a token, refused by name, as `[acc, x]` nests deeper with each item.
                 var deepest = started.held?.depth ?: -1
-                fun stepped(value: Value): Value.Json = carried(value).also { deepest = maxOf(deepest, it.held?.depth ?: -1) }
+                fun stepped(value: Value): Value.Json = carried(value).also {
+                    deepest = maxOf(deepest, it.held?.depth ?: -1)
+                    // A path's token where [held] says none may be would be given to a caller as the map it is: refused as a path is.
+                    if (!paths && it.held?.paths == true) throw CompilerException(PATH_GIVEN)
+                }
                 // Where it starts a list or a text, and its step is a `+` of it, which gives no map and no node of a value that is
                 // neither, it is never a map nor a node: put on a list by `+`, it holds no token as an item of it ([plainAccumulator]),
                 // so the step `a + [x]` holds a node no deeper than its items do.
@@ -9050,13 +9125,14 @@ abstract class SqlCypherCompiler(
                     }
                 }
                 val items = if (carries) carried(listed) else json(listed)
-                val list = comparable(items)
+                // One that may be a path's token is a list of the path alone, as Neo4j reads it as the row tells ([rowItems]).
+                val list = comparable(items).let { if (mayBePath(listed)) pathAsItems(it) else it }
                 val own = setOf(expression.accumulator, expression.variable)
                 // Each item is of the kind of the list's items where the statement writes them so; the accumulator's is left open.
                 val known = itemsKind(expression.list, scope)
                 // Neither keeps the identity of a node or a relationship it holds without its token ([Value.Json.entitiesHeld]).
                 val itemsHeld = holdsEntity(listed) && items.held == null
-                val itemHeld = items.held?.items
+                val itemHeld = itemHeld(items)
                 val accumulatorHeld = mayHoldEntity(expression, scope) && !carries
                 // What the step reads of the row and of the parameters, for a store that works it out where it reads neither.
                 // The UUID a subquery there unwinds first, made for the row ([seeded]), among them, and the place of each item of a
@@ -9228,7 +9304,7 @@ abstract class SqlCypherCompiler(
                         else bindsUngathered(rowItems(listed, comparable(json(listed)))) { (items) ->
                             // An item holds the tokens the list's items hold ([Value.Held]), and keeps no identity its list kept none of.
                             val item = Value.Json(item(name), temporal = itemsOf(listed), anyTyped = itemAnyTyped(listed), temporals = itemTemporalsOf(listed), known = itemsKind(expression.list, scope),
-                                held = (listed as? Value.Json)?.held?.items, entitiesHeld = (listed as? Value.Json)?.entitiesHeld == true || listed !is Value.Json && holdsEntity(listed))
+                                held = itemHeld(listed), entitiesHeld = (listed as? Value.Json)?.entitiesHeld == true || listed !is Value.Json && holdsEntity(listed))
                             quantified("FROM ${elementsOf(listed, items, name)}", item, isJsonNull(items), itemNo(name))
                         },
                         truth = true, expression.list, scope,
@@ -10066,6 +10142,7 @@ abstract class SqlCypherCompiler(
          */
         private fun tokenProperty(subject: Value.Json, key: String, maps: Boolean): Value.Json {
             val held = subject.held!!
+            if (held.path) throw CompilerException(PATH_UNPROPERTIED)
             val read = shared(comparable(subject)) { (x) ->
                 val node = json(storeProperty(nodeOf(idOf(x, Value.Held.NODE)), key)).sql
                 val relationship = json(storeProperty(relationshipOf(idOf(x, Value.Held.RELATIONSHIP)), key)).sql
@@ -10093,7 +10170,7 @@ abstract class SqlCypherCompiler(
                     Value.Json(taken, held = subject.held?.entries, temporals = subject.temporals, jsonNull = !subject.flat)
                 }
             is Value.Bool -> throw CompilerException("A truth value has no properties.")
-            is Value.Path -> throw CompilerException("A path has no properties.")
+            is Value.Path -> throw CompilerException(PATH_UNPROPERTIED)
         }
 
         /**
@@ -11719,7 +11796,13 @@ abstract class SqlCypherCompiler(
                     return Value.Bool(if (binary.operator == Operator.NOT_EQUALS) "(NOT $within)" else keyed)
                 }
             }
-            val (left, right) = compared(expression(binary.left, scope), expression(binary.right, scope), binary)
+            val (left, right) = compared(expression(binary.left, scope), expression(binary.right, scope), binary).let { (l, r) ->
+                // A path sought in a list is sought as its token ([carried]), as the list holds it (liberation-data/drivine-cypher-spec#163).
+                if (binary.operator == Operator.IN && l is Value.Path) carried(l) to r else l to r
+            }
+            // IN a value that may itself be a path, as a CASE of a number and a path is, keeps a path's own message: Neo4j refuses
+            // IN a path when it plans the statement, and the compiler would read the path's token as a map.
+            if (binary.operator == Operator.IN && (right as? Value.Json)?.held?.let { it.self && it.path } == true) throw CompilerException(PATH_GIVEN)
             if (binary.operator == Operator.ADD) sumOfKind(binary, left, right, scope)
             temporalOfKind(binary, left, right, scope)
             val truthsRead = truthRead(binary, left, right, scope)
@@ -11733,6 +11816,11 @@ abstract class SqlCypherCompiler(
             // A temporal value Neo4j types as any value beside one Cypher has no arithmetic of with it, which [temporalOfKind] leaves
             // open and [temporalBinary] works out none of (`n.d - coalesce(null, ${'$'}d)`), is tested in a statement that writes.
             val unworked = binary.operator in TRUTH_TESTED && listOf(left, right).any { (it as? Value.Json)?.temporal != null }
+            // A path is compared by its token ([equality]): it has no JSON of its own (liberation-data/drivine-cypher-spec#163).
+            if ((left is Value.Path || right is Value.Path) && (binary.operator == Operator.EQUALS || binary.operator == Operator.NOT_EQUALS)) {
+                val equal = equality(left, right, binary.right, leftWritten = binary.left)
+                return Value.Bool(if (binary.operator == Operator.NOT_EQUALS) "(NOT $equal)" else equal)
+            }
             val a = comparable(json(left))
             val b = comparable(json(right))
             return when (binary.operator) {
@@ -12120,6 +12208,11 @@ abstract class SqlCypherCompiler(
             // Through the store's key comparison: on Oracle, a plain `nid = nid` lets it drop the later node's join (#576).
             if (left is Value.Node && right is Value.Node) return sameKey(left.nid, right.nid)
             if (left is Value.Relationship && right is Value.Relationship) return "${left.eid} = ${right.eid}"
+            // A path is equal to a path through the same nodes by the same relationships, in order, whichever way it walks each, and
+            // to nothing else; null where either is null, as in Neo4j: both as their tokens ([carried]) (liberation-data/drivine-cypher-spec#163).
+            if (left is Value.Path || right is Value.Path) {
+                return equality(carried(left), carried(right), written, plain, stored, of, scalarRows, leftWritten, rightWritten, joins)
+            }
             // A node, a relationship or a list of them beside a value that holds tokens ([Value.Held]) is compared as its token, or
             // theirs, as that value holds one: the two are JSON, compared as any two values are.
             if ((left as? Value.Json)?.held != null && right !is Value.Json || (right as? Value.Json)?.held != null && left !is Value.Json) {
@@ -12765,7 +12858,7 @@ abstract class SqlCypherCompiler(
          * as its token. Null where the value holds none.
          */
         private fun identityOf(value: Value): String? = when (value) {
-            is Value.Node, is Value.Relationship, is Value.Entities -> comparable(carried(value))
+            is Value.Node, is Value.Relationship, is Value.Entities, is Value.Path -> comparable(carried(value))
             is Value.Json -> value.held?.let { comparable(value) }
             else -> null
         }
@@ -13018,9 +13111,9 @@ abstract class SqlCypherCompiler(
                     is Value.Relationship -> Value.Json(scalar(subject.eid), integer = true)
                     else -> throw CompilerException("${function.name}() takes a node or a relationship.")
                 }
-                "length" -> (one() as? Value.Path)?.let { Value.Json(idCount(it.eids)) } ?: throw CompilerException("length() takes a path.")
-                "nodes" -> (one() as? Value.Path)?.let { nodeList(it.nids) } ?: throw CompilerException("nodes() takes a path.")
-                "relationships" -> (one() as? Value.Path)?.let { relationshipList(it.eids) } ?: throw CompilerException("relationships() takes a path.")
+                "length" -> (one().let { it as? Value.Path ?: pathOf(function, it) })?.let { Value.Json(idCount(it.eids)) } ?: throw CompilerException("length() takes a path.")
+                "nodes" -> one().let { (it as? Value.Path)?.let { path -> nodeList(path.nids) } ?: entitiesOf(function, it, relationships = false) } ?: throw CompilerException("nodes() takes a path.")
+                "relationships" -> one().let { (it as? Value.Path)?.let { path -> relationshipList(path.eids) } ?: entitiesOf(function, it, relationships = true) } ?: throw CompilerException("relationships() takes a path.")
                 // Of one argument, that argument alone, read as COALESCE reads it: Oracle and SQLite take no COALESCE of one (drivine4j#530).
                 "coalesce" -> Value.Json(
                     function.arguments.zip(arguments).map { (argument, value) -> if (arguments.any { identityOf(it) != null }) nullIfJsonNull(comparable(carried(value))) else coalesced(argument, value, scope) }
@@ -13174,7 +13267,11 @@ abstract class SqlCypherCompiler(
                 }
                 "isempty" -> Value.Json(shared(comparable(json(one()))) { (x) ->
                     val size = function("size", x)!!
-                    boolJson("CASE WHEN ${typeOf(x)} = 'object' THEN ${jsonEquals(x, literalJson(emptyMap<String, Any>()))} WHEN ${typeOf(x)} IN ('array', 'string') THEN ${number(size)} = 0 END")
+                    val empty = boolJson("CASE WHEN ${typeOf(x)} = 'object' THEN ${jsonEquals(x, literalJson(emptyMap<String, Any>()))} WHEN ${typeOf(x)} IN ('array', 'string') THEN ${number(size)} = 0 END")
+                    // A path's token, a map, fails it as the row reads it, as Neo4j fails isEmpty() of a path (liberation-data/drivine-cypher-spec#163).
+                    if ((one() as? Value.Json)?.held?.let { it.self && it.path } == true) {
+                        "CASE WHEN ${isToken(x, Value.Held.PATH)} THEN ${failed(failureOf(FailCode.ARGUMENT_TYPE(IS_EMPTY_OF_PATH), "'path'", x))} ELSE $empty END"
+                    } else empty
                 })
                 // A float, as Cypher gives these; round as Java rounds, half up.
                 // The precision is read as a whole number toward zero, as Neo4j reads it: 1.7 places is 1.
@@ -13344,6 +13441,8 @@ abstract class SqlCypherCompiler(
                     if (name == "tointeger" || name == "tofloat") conversionOfEntity(function, one())
                     if (name == "tointeger") integerOfList(function, one(), scope)?.let { return it }
                     // A relationship a list holds that the statement deleted is written by the type a row holds ([relationshipText]).
+                    // A path held within a value is written by its token's ids, not as Neo4j writes a path (liberation-data/drivine-cypher-spec#163).
+                    if (name == "tostring" && (one() as? Value.Json)?.held?.paths == true) unsupported("toString() of a value that may hold a path")
                     if (name == "tostring") typesHeld = scope.values.filterIsInstance<Value.Relationship>().filter { it.deletable }
                     if (name == "tostring") textOfList(function, one(), scope)?.let { return it }
                     conversionOfKind(function, scope)
@@ -13359,7 +13458,10 @@ abstract class SqlCypherCompiler(
                     val entitiesTaken = taken && one() is Value.Entities
                     // A function that gives a number, a text or a truth value of its argument, never the argument, reads it in flight.
                     // Any other of a value that may be a node's or a relationship's token reads the node's properties ([unwrapped]), as keys() does.
-                    val read = if (entitiesTaken) carried(one()) else json(one()).let { if (!taken && name != "tostring" && it.held?.self == true) unwrapped(it) else it }
+                    // toInteger() and toFloat() of one that may be a path's token read the token, a map, which fails them as the row
+                    // reads it, as Neo4j fails them of a path: of a node's, its properties, a map too (liberation-data/drivine-cypher-spec#163).
+                    val converted = (name == "tointeger" || name == "tofloat") && (one() as? Value.Json)?.held?.path == true
+                    val read = if (entitiesTaken) carried(one()) else json(one()).let { if (!taken && name != "tostring" && !converted && it.held?.self == true) unwrapped(it) else it }
                     val argument = comparable(read.let { if (name in READS_IN_FLIGHT) inFlight(it) else it })
                     // A value known to be no temporal value, written or given, has no tag to read.
                     val readsTag = name == "tostring" && !untemporal(one(), function.arguments.singleOrNull())
@@ -14179,6 +14281,8 @@ abstract class SqlCypherCompiler(
          */
         private fun collectable(value: Value): String = when {
             value is Value.Node -> "CASE WHEN ${value.nid} IS NOT NULL THEN ${json(value).sql} END"
+            // A path as its token ([carried]), null where it is.
+            value is Value.Path -> carried(value).sql
             value is Value.Json && !value.ordered -> nullIfJsonNull(value.sql)
             // One that keeps its keys' order and may be JSON's null, as a UNION in a CALL gives beside a list one query builds (drivine4j#516).
             value is Value.Json && value.jsonNull -> "CASE WHEN NOT ${isJsonNull(comparable(value))} THEN ${value.sql} END"
@@ -14200,7 +14304,7 @@ abstract class SqlCypherCompiler(
             )
             is Value.Entities -> Value.Json(entitiesJson(value), ordered = true, list = true)
             // Each graph engine's driver gives a path as a value of its own, so a path is given by its parts.
-            is Value.Path -> throw CompilerException("A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).")
+            is Value.Path -> throw CompilerException(PATH_GIVEN)
         }
 
         /**
@@ -14216,8 +14320,16 @@ abstract class SqlCypherCompiler(
                 idTokens(value.ids, if (value.relationships) Value.Held.RELATIONSHIP else Value.Held.NODE), ordered = true, held = Value.Held.TOKENS,
                 list = true, flat = value.flat,
             )
+            // A path as its ids, `{"$p": {"n": [...], "e": [...]}}`, as a row carries them ([held]): compared, kept once and grouped by
+            // its nodes and relationships in order, and never given to a caller ([resolved]) (liberation-data/drivine-cypher-spec#163).
+            is Value.Path -> Value.Json(
+                "CASE WHEN ${value.nids} IS NOT NULL THEN ${jsonObject(listOf(Value.Held.PATH to held(value)))} END", ordered = true, held = Value.Held.PATH_TOKEN,
+            )
             else -> json(value)
         }
+
+        /** Whether [value] is a path, or may hold one as its token ([Value.Held.paths]). */
+        private fun holdsPath(value: Value): Boolean = value is Value.Path || (value as? Value.Json)?.held?.paths == true
 
         /** The token of the node or the relationship whose id is [id], under [key]: null where the id is. */
         private fun token(id: String, key: String) = "CASE WHEN $id IS NOT NULL THEN ${jsonObject(listOf(key to scalar(id)))} END"
@@ -14233,6 +14345,7 @@ abstract class SqlCypherCompiler(
          */
         fun resolved(value: Value.Json): Value.Json {
             val held = value.held ?: return value
+            if (held.paths) throw CompilerException(PATH_GIVEN)
             return value.copy(sql = resolvedSql(comparable(value), held), held = null, ordered = false, keys = null)
         }
 
@@ -14263,6 +14376,8 @@ abstract class SqlCypherCompiler(
          */
         private fun unwrapped(value: Value.Json): Value.Json {
             val held = value.held?.takeIf { it.self } ?: return value
+            // A path's token names no properties: Neo4j refuses one it types as a path when it plans the statement.
+            if (held.path) throw CompilerException(PATH_UNPROPERTIED)
             return value.copy(sql = resolvedSql(comparable(value), Value.Held.TOKEN), held = held.copy(self = false).takeIf { it.depth >= 0 }, ordered = false, keys = null)
         }
 
@@ -14403,6 +14518,8 @@ abstract class SqlCypherCompiler(
          */
         private fun heldSortTerm(value: Value.Json): SortTerm {
             val held = value.held!!
+            // A store would order a path's token as a map, where Neo4j orders paths by their parts (liberation-data/drivine-cypher-spec#163).
+            if (held.paths) unsupported("An order by a value that may be or hold a path")
             if (held.items != null || held.entries != null) throw CompilerException(ORDER_OF_HELD)
             val (carried, numbered, sorts) = sortTerm(value.copy(held = null))
             return SortTerm(carried, numbered) { column, keys ->
@@ -14921,8 +15038,20 @@ abstract class SqlCypherCompiler(
         /** Why labels() fails of a value of any kind that is no node, as Neo4j fails it as the row reads it: see entityRead. */
         const val LABELS_OF_OTHER = "labels() takes a node, as in Neo4j, not a"
 
+        /** A path given to a caller, as a column or within a value: no value drivine gives alike on each store yet (liberation-data/drivine-cypher-spec#163). */
+        const val PATH_GIVEN = "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p)."
+
         /** Why type() fails of a value of any kind that is no relationship, as Neo4j fails it as the row reads it: see entityRead. */
         const val TYPE_OF_OTHER = "type() takes a relationship, as in Neo4j, not a"
+
+        /** A property, a key or properties() of a path, or of a value that may be a path's token ([Value.Held.path]). */
+        const val PATH_UNPROPERTIED = "A path has no properties."
+
+        /** isEmpty() of a path's token, which Neo4j fails as the row reads it: it takes a list, a map or a text. */
+        const val IS_EMPTY_OF_PATH = "isEmpty() takes a list, a map or a text, as in Neo4j, not a"
+
+        /** length(), nodes() or relationships() of a value of another kind than a path, after the function's name ([pathOf]). */
+        const val PATH_OF_OTHER = "takes a path, as in Neo4j, not a"
 
         /** Why a node's or a relationship's property read by a text key is refused, as Neo4j refuses it when it plans the statement: see indexOfKind. */
         const val TEXT_KEY_OF_PROPERTY =

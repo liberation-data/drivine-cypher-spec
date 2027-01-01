@@ -51,6 +51,8 @@ class DeleteExpressionTest {
         Triple(pair, "MATCH (u:User) WITH {key: collect(u)} AS nodeMap DETACH DELETE nodeMap.key[0]", emptyMap<String, Any?>()) to "[[1,0]]",
         // Delete5 [6]: a relationship of a list in a map in a map.
         Triple(pair, "MATCH (:User)-[r]->(:User) WITH {key: {key: collect(r)}} AS rels DELETE rels.key.key[0]", emptyMap<String, Any?>()) to "[[2,1]]",
+        // Delete5 [7]: paths of a list in a map, each held by its ids (liberation-data/drivine-cypher-spec#163).
+        Triple(pair, "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]", emptyMap<String, Any?>()) to "[[0,0]]",
         // Delete3 [1]: a path, with its nodes' relationships.
         Triple(
             listOf("CREATE (x:X), (n1), (n2), (n3) CREATE (x)-[:R]->(n1) CREATE (n1)-[:R]->(n2) CREATE (n2)-[:R]->(n3)"),
@@ -551,16 +553,6 @@ class DeleteExpressionTest {
             "CREATE ()-[:R {` relationship`: 1}]->()" to "MATCH ()-[r]->() WITH {key: r} AS m DELETE m.key",
             "CREATE ()-[:R {` node`: 1}]->()" to "MATCH ()-[r]->() WITH [{key: r}] AS l DELETE l[0].key",
         )) assertEquals("[] leaving ${if ("-[" in setup) "[[2,0]]" else "[[0,0]]"}", deleting(listOf(setup), cypher).let { (g, l) -> "$g leaving $l" }, cypher)
-    }
-
-    @Test
-    fun `a list of paths is still refused as not compiled yet`() {
-        // Delete5 [7]: a list of paths waits for typed paths (liberation-data/drivine-cypher-spec#163).
-        val cypher = "MATCH p = (:User)-[r]->(:User) WITH {key: collect(p)} AS pathColls DELETE pathColls.key[0], pathColls.key[1]"
-        for (compiler in compilers) assertEquals(
-            "A path is not a value drivine gives the same on each store: use nodes(p), relationships(p) and length(p).",
-            assertThrows<CompilerException> { compiler.compile(cypher) }.message, "${compiler::class.simpleName}: $cypher",
-        )
     }
 
     @Test
