@@ -1606,6 +1606,7 @@ abstract class SqlCypherCompiler(
      * As [indexedRange], for `IN` the list the statement is given at [list], each of whose [items] is a text, a finite number, a
      * truth value or null: a test the index answers that holds wherever the property equals one of them, as `=` finds them equal
      * (liberation-data/drivine-cypher-spec#917). [of] is the property's node, where its labels are known, as for an equality.
+     * A list of no item but null finds nothing, so a store's test of it is false, which reads no node (drivine-cypher-spec#1025).
      * Null where the store has none.
      */
     protected open fun indexedIn(property: String, list: String, items: List<Any?>, of: IndexedProperty? = null): String? = null
@@ -11866,15 +11867,18 @@ abstract class SqlCypherCompiler(
                     // a test its index answers stands beside it (liberation-data/drivine-cypher-spec#917). Not where the list holds a
                     // list, a map or a temporal value, which the index's key of a text or a number doesn't find.
                     val items = (given(binary.right) as? List<*>)?.takeIf { items ->
-                        conjunct && nodeProperty(binary.left, scope) && items.any { it != null } &&
+                        conjunct && nodeProperty(binary.left, scope) &&
                             items.all { it == null || it is String || it is Boolean || (it is Number && (it !is Double || it.isFinite()) && (it !is Float || it.isFinite())) }
                     }
                     val of = items?.let { indexedOf(binary.left, binary.right, scope) }
                     val indexed = items?.let { indexedIn(a, b, it, of) }
+                    // A list of no item but null finds nothing, so its test is false, and no node is read or implied by it
+                    // (drivine-cypher-spec#1025).
+                    val found = items?.any { it != null } == true
                     // Its node is then read through the index, as for an equality the MATCH's own WHERE writes (see [indexRead]).
-                    if (indexed != null && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
+                    if (found && indexed != null && of != null && of.matched && of.props in matchLabels) matchIndexed += of.props
                     // A fragment's: its labels are implied, as an equality's are ([impliedLabels]).
-                    if (indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
+                    if (found && indexed != null && of != null && of.props in labelsOf) implied.getOrPut(of.props) { mutableSetOf() } += impliedLabels(of)
                     Value.Bool(if (indexed != null) "($indexed AND $tested)" else tested)
                 }
                 Operator.STARTS_WITH -> {
