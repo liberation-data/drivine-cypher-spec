@@ -113,7 +113,7 @@ class JavaPatternTest {
     /** [function] called as SQLite calls it, with [args] (a text, a whole number or null): its result, or what it threw. */
     private fun call(function: HostFunction, vararg args: Any?): Any? {
         val result = Captured()
-        function.body.call(Given(args.toList()), args.size, result)
+        function.call(Given(args.toList()), args.size, result)
         return result.value
     }
 

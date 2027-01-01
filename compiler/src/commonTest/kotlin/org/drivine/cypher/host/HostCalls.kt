@@ -45,12 +45,12 @@ internal fun callHost(functions: List<HostFunction>, args: List<Any?>, where: St
         ?: error("$where: ${functions.first().name} takes ${functions.joinToString(" or ") { "${it.arity} argument${if (it.arity == 1) "" else "s"}" }}, not ${args.size}")
     val result = Captured()
     try {
-        function.body.call(Given(args, floatText), args.size, result)
+        function.call(Given(args, floatText), args.size, result)
     } catch (e: Unreadable) {
         throw e
     } catch (e: Throwable) {
         // The native extension catches every Throwable, and fails the statement with its message.
-        throw HostFailure("$where: ${function.name} failed: ${e.message ?: e::class.simpleName}", e)
+        throw HostFailure("$where: ${function.name} failed: ${HostFunction.failed(e)}", e)
     }
     result.failed?.let { throw HostFailure("$where: ${function.name} failed: $it") }
     return result.value

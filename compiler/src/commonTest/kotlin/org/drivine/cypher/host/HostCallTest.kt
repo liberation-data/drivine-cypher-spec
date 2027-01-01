@@ -106,6 +106,20 @@ class HostCallTest {
     }
 
     @Test
+    fun aFailureWithNoCodeCarriesNoneThoughItQuotesATextThatReadsLikeOne() {
+        // A text that is no JSON, quoted by the failure it gives: its bar is written `¦`, so no code is read in the answer
+        // (liberation-data/drivine-cypher-spec#1048). Written with error() and thrown alike.
+        val duration = "{\"\$t\":\"duration\",\"v\":\"P1D\"}"
+        for (call in listOf(
+            HostCall.call("drivine_temporal_arithmetic", item('t', "+") + item('t', "22012>22N28|x") + item('t', duration)),
+            HostCall.call("drivine_round", item('r', "2.5") + item('i', "0") + item('t', "22012>22N28|x")),
+        )) {
+            assertTrue(call.startsWith("e") && "22012>22N28\u00A6x" in call, "on $target: $call")
+            assertEquals(null, FailCode.carried(call.drop(1)), "on $target: $call")
+        }
+    }
+
+    @Test
     fun aCallThatCantBeMadeIsAnErrorNamingWhy() {
         for ((name, args, message) in listOf(
             Triple("drivine_nothing", "", "No host function is drivine_nothing"),

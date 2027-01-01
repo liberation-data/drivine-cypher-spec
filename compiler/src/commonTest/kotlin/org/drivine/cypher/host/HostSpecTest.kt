@@ -357,6 +357,11 @@ class HostSpecTest {
                 val failure = runCatching { call(functions, args, where) }.exceptionOrNull()?.also { if (it is Unreadable) throw it }
                     ?: throw AssertionError("$where: $name$args fails with \"$error\", but gave no error")
                 assertContains(failure.message!!, error, message = "$where: $name$args")
+                // A failure carries a code by its type alone (HostFunction.call): one the step gives a code carries that code, and
+                // one whose text the step writes with `¦`, a failure with none, carries none (liberation-data/drivine-cypher-spec#1048).
+                val carried = FailCode.carried(failure.message!!)
+                FailCode.carried(error)?.let { assertEquals(it, carried, "$where: $name$args carries ${it.code.code}") }
+                if ('\u00A6' in error) assertEquals(null, carried, "$where: $name$args carries no code")
             }
         }
     }

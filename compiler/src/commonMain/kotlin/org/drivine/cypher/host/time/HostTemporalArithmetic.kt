@@ -1,5 +1,6 @@
 package org.drivine.cypher.host.time
 
+import org.drivine.cypher.host.CodedFailure
 import com.ionspin.kotlin.bignum.decimal.BigDecimal
 import com.ionspin.kotlin.bignum.decimal.RoundingMode
 import kotlinx.datetime.LocalDateTime
@@ -61,7 +62,7 @@ internal object HostTemporalArithmetic {
             operator == "*" && x.double != null && y.kind == Temporal.DURATION -> Temporal.DURATION to times(y, x)
             operator == "/" && x.kind == Temporal.DURATION && y.double != null -> Temporal.DURATION to divided(x, y)
             // Neo4j fails a pair of kinds it has no arithmetic of as it fails any operator of the wrong kinds (22G03>22N01).
-            else -> return result.error(FailCode.TYPE_MISMATCH("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}").text)
+            else -> return result.fail(FailCode.TYPE_MISMATCH("${TemporalArithmeticFunction.UNDEFINED} $operator, ${x.word} and ${y.word}"))
         }
         result.text(CypherJson.writeValueAsString(ValueLayout.tag(kind, v)))
     }
@@ -148,7 +149,7 @@ internal object HostTemporalArithmetic {
         // A year SQLite's text can't write fails by name, as the inline SQL's does where it writes the moment (#263): a time
         // of day writes no year, so it takes any.
         val dated = kind != Temporal.LOCAL_TIME && kind != Temporal.TIME
-        if (dated && (clock.year > 9999 || clock.year < -9999)) throw IllegalArgumentException(FailCode.DRIVINE_NOT_HELD("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}").text)
+        if (dated && (clock.year > 9999 || clock.year < -9999)) throw CodedFailure(FailCode.DRIVINE_NOT_HELD("${Temporals.LONG_YEAR} ${SqliteTimestamps.write(clock)}"))
         return format(SqliteTimestamps.write(clock), kind, if (kind.zoned) offset(text) else null, past)
     }
 
@@ -274,7 +275,7 @@ internal object HostTemporalArithmetic {
      */
     private fun held(text: String, scaled: List<BigDecimal> = emptyList()): String {
         val past = scaled.any { it > BigDecimal.fromLong(Long.MAX_VALUE) || it < BigDecimal.fromLong(Long.MIN_VALUE) }
-        if (past || Temporals.pastLongLength(text)) throw IllegalArgumentException(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} $text").text)
+        if (past || Temporals.pastLongLength(text)) throw CodedFailure(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} $text"))
         return text
     }
 
@@ -314,7 +315,7 @@ internal object HostTemporalArithmetic {
      * as past a Long, or NaN where it is 0, which fails too, as Neo4j 2026.11.0 fails it (#899).
      */
     private fun divided(duration: Side, divisor: Side): String {
-        if (divisor.whole == 0L) throw IllegalArgumentException(FailCode.DIVISION_BY_ZERO(SqliteCypherCompiler.BY_ZERO).text)
+        if (divisor.whole == 0L) throw CodedFailure(FailCode.DIVISION_BY_ZERO(SqliteCypherCompiler.BY_ZERO))
         val k = divisor.double!!
         return approximated(neo4jParts(duration).map { it.toDouble() / k })
     }
@@ -331,9 +332,9 @@ internal object HostTemporalArithmetic {
     private fun approximated(scaled: List<Double>): String {
         val (nanosPerSecond, nanosPerDay, nanosPerMonth) = Triple(1_000_000_000.0, 86_400_000_000_000.0, Temporals.MONTH_SECONDS * 1_000_000_000.0)
         fun whole(d: Double, text: () -> String): Long {
-            if (d > TWO_TO_63 || d < -TWO_TO_63) throw IllegalArgumentException(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} ${text()}").text)
+            if (d > TWO_TO_63 || d < -TWO_TO_63) throw CodedFailure(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} ${text()}"))
             // NaN fails too, as Neo4j 2026.11.0's safeDoubleToLong fails it, where 2026.10.1 made it 0 (#899).
-            if (d.isNaN()) throw IllegalArgumentException(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} a duration scaled to a part of NaN").text)
+            if (d.isNaN()) throw CodedFailure(FailCode.DURATION_OVERFLOW("${Temporals.PAST_LONG} a duration scaled to a part of NaN"))
             return d.toLong()
         }
         val (m, d0, s0, n0) = scaled

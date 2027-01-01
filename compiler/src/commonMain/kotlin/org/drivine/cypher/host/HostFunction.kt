@@ -1,6 +1,7 @@
 package org.drivine.cypher.host
 
 import org.drivine.DrivineInternalApi
+import org.drivine.cypher.sql.Failure
 
 /*
  * The functions compiled SQL calls on SQLite (see SqliteFunctions), written once, here, for every host: the native
@@ -63,7 +64,20 @@ interface HostResult {
 
     /** Fails the statement with [message]. */
     fun error(message: String)
+
+    /**
+     * Fails the statement with [failure], its code first ([Failure.text]): the one way a body fails with a code. A body's
+     * [error] carries none ([HostFunction.call]).
+     */
+    fun fail(failure: Failure) = error(failure.text)
 }
+
+/**
+ * A body's failure that carries its code, thrown where [HostResult.fail] can't be reached: the host fails the statement with
+ * [failure]'s text ([HostFunction.failed]). Any other Throwable carries none.
+ */
+@DrivineInternalApi
+open class CodedFailure(val failure: Failure) : IllegalArgumentException(failure.text)
 
 /** A host function's body: it reads [count] arguments from [args] and writes its result to [result]. */
 @DrivineInternalApi
@@ -90,5 +104,28 @@ class HostFunction(
 ) {
     init {
         require(!(innocuous && directOnly)) { "$name can't be both innocuous and direct-only." }
+    }
+
+    /**
+     * Runs [body], as every host runs it, so that only a failure the body gives its code, with [HostResult.fail] or a
+     * [CodedFailure], carries one: a failure's text is read for a code anywhere in it (host.yaml's `failures.pattern`), and a
+     * message of the body's own may quote a value it was given, which may read like one (liberation-data/drivine-cypher-spec#1048).
+     * So [HostResult.error] writes its message [uncoded], and a host fails the statement with [failed] of what the call throws.
+     */
+    fun call(args: HostArgs, count: Int, result: HostResult) = body.call(args, count, object : HostResult by result {
+        override fun error(message: String) = result.error(uncoded(message))
+        override fun fail(failure: Failure) = result.fail(failure)
+    })
+
+    @DrivineInternalApi
+    companion object {
+        /** The text a host fails the statement with for [e], which a call of a function threw: its code first where it has one. */
+        fun failed(e: Throwable): String = if (e is CodedFailure) e.failure.text else uncoded(e.message ?: e::class.simpleName ?: "failed")
+
+        /**
+         * [message], a failure that carries no code, written so that none can be read in it: each bar as U+00A6 (`¦`), as a code
+         * is read only before a bar (host.yaml's `failures`: an uncoded failure's text holds no bar).
+         */
+        fun uncoded(message: String): String = message.replace('|', '\u00A6')
     }
 }

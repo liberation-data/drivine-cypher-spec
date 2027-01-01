@@ -42,7 +42,7 @@ object HostCall {
         require(function.arity < 0 || values.size == function.arity) { "$name takes ${function.arity} argument(s), not ${values.size}." }
         var answer: Any? = null
         var failure: String? = null
-        function.body.call(Args(values), values.size, object : HostResult {
+        function.call(Args(values), values.size, object : HostResult {
             override fun nullValue() { answer = null }
             override fun long(value: Long) { answer = value }
             override fun int(value: Int) { answer = value.toLong() }
@@ -54,7 +54,7 @@ object HostCall {
         })
         failure?.let { "e$it" } ?: written(answer)
     } catch (e: Exception) {
-        "e${e.message ?: e.toString()}"
+        "e${HostFunction.failed(e)}"
     }
 
     /** The arguments [args] holds, each read as its kind. */

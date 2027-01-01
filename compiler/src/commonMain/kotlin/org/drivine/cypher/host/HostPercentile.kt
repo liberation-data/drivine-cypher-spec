@@ -28,7 +28,7 @@ object HostPercentile {
      * out of [0, 1] (22003>22N03). [failure] holds Neo4j's code beside the message, which the host function fails the statement
      * with ([Failure.text]); the message is the words alone.
      */
-    class Refused(val failure: Failure) : RuntimeException(failure.message)
+    class Refused(failure: Failure) : CodedFailure(failure)
 
     /**
      * `percentileCont()` or `percentileDisc()`, by its [name], of the items of [list] at [percentile]: null where no item is a

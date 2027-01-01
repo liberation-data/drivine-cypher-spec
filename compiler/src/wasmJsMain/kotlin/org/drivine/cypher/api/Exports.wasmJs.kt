@@ -46,7 +46,7 @@ fun temporalArithmetic(operator: String, x: String?, y: String?): String? {
     val args = listOf<String?>(operator, x, y)
     var answer: String? = null
     var failure: String? = null
-    org.drivine.cypher.host.HostFunctions.temporalArithmetic.body.call(object : org.drivine.cypher.host.HostArgs {
+    try { org.drivine.cypher.host.HostFunctions.temporalArithmetic.call(object : org.drivine.cypher.host.HostArgs {
         override fun type(i: Int) = if (args[i] == null) org.drivine.cypher.host.SqlType.NULL else org.drivine.cypher.host.SqlType.TEXT
         override fun long(i: Int) = args[i]!!.toLong()
         override fun int(i: Int) = args[i]!!.toInt()
@@ -63,7 +63,7 @@ fun temporalArithmetic(operator: String, x: String?, y: String?): String? {
         override fun text16(value: String) { answer = value }
         override fun blob(value: ByteArray) {}
         override fun error(message: String) { failure = message }
-    })
+    }) } catch (e: Throwable) { failure = org.drivine.cypher.host.HostFunction.failed(e) }
     failure?.let { throw IllegalArgumentException(it) }
     return answer
 }

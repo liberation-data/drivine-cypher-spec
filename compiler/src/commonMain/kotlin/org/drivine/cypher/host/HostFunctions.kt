@@ -65,7 +65,7 @@ object HostFunctions {
         val sum = try {
             SqliteCypherValues.add(a, b)
         } catch (e: SqliteCypherValues.LongOverflow) {
-            return@HostFunction result.error(FailCode.ARITHMETIC_OVERFLOW(e.message!!).text)
+            return@HostFunction result.fail(FailCode.ARITHMETIC_OVERFLOW(e.message!!))
         }
         if (sum == null) result.nullValue() else result.text(SqliteCypherValues.write(sum))
     }
@@ -139,7 +139,7 @@ object HostFunctions {
         try {
             result.text(SqliteCypherValues.listText(node))
         } catch (e: SqliteCypherValues.ListTextHeld) {
-            result.error(FailCode.DRIVINE_NOT_HELD(e.message!!).text)
+            result.fail(FailCode.DRIVINE_NOT_HELD(e.message!!))
         }
     }
 
@@ -181,7 +181,7 @@ object HostFunctions {
         val value = try {
             args.text(0)?.let(TextInteger::of)
         } catch (e: TextInteger.TooLarge) {
-            return@HostFunction result.error(FailCode.NUMBER_RANGE(e.message!!, FailCode.TO_INTEGER_RANGE).text)
+            return@HostFunction result.fail(FailCode.NUMBER_RANGE(e.message!!, FailCode.TO_INTEGER_RANGE))
         }
         if (value == null) result.nullValue() else result.text(value.toString())
     }
@@ -199,7 +199,7 @@ object HostFunctions {
         val value = try {
             HostPercentile.of(list as? ArrayNode, SqliteCypherValues.read(args.text(1)), name)
         } catch (e: HostPercentile.Refused) {
-            return@HostFunction result.error(e.failure.text)
+            return@HostFunction result.fail(e.failure)
         }
         if (value == null) result.nullValue() else result.text(SqliteCypherValues.write(value))
     }
@@ -238,10 +238,10 @@ object HostFunctions {
             JavaPatterns.of(pattern)
         } catch (e: UnsupportedPatternException) {
             // Java matches it, so Neo4j answers the statement: this platform can't, and fails it with Drivine's own code.
-            return@HostFunction result.error(FailCode.DRIVINE_NOT_HELD(e.message!!).text)
+            return@HostFunction result.fail(FailCode.DRIVINE_NOT_HELD(e.message!!))
         } catch (e: IllegalArgumentException) {
             // A pattern Java refuses, which Neo4j fails `=~` of with 22000>22N11 ("Invalid Regex: …") and the error code SemanticError.
-            return@HostFunction result.error(FailCode.INVALID_VALUE("Invalid Regex: ${e.message ?: pattern}", FailCode.REGEX_INVALID).text)
+            return@HostFunction result.fail(FailCode.INVALID_VALUE("Invalid Regex: ${e.message ?: pattern}", FailCode.REGEX_INVALID))
         }
         result.int(if (compiled.find(text) != null) 1 else 0)
     }

@@ -34,9 +34,9 @@ internal object SqliteHost {
     private class Host(private val function: HostFunction) : Function() {
         override fun xFunc() {
             try {
-                function.body.call(args, args(), result)
+                function.call(args, args(), result)
             } catch (e: Exception) {
-                error(e.message ?: e.javaClass.simpleName)
+                error(HostFunction.failed(e))
             }
         }
 

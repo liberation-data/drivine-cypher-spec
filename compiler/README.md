@@ -833,7 +833,7 @@ fails it (Postgres's 2201B and 22008, Oracle's ORA-12725 to ORA-12733 and ORA-01
 A date made of a map of its fields whose day is past its month's end fails there too until #885 lands (branch
 fix/885-map-field-ranges), where the compiler tests the day itself, so those rules then see a date's text alone. The module's SQLite host functions fail with the same text, the code
 first (`HostFunctions`): the native library writes `<function>: ` before a failure thrown inside one, and `HostCall`
-answers `e` and the text, which the pattern finds once the `e` is taken off. SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
+answers `e` and the text, which the pattern finds once the `e` is taken off. A function's failure carries a code by its type alone, `HostResult.fail` or a thrown `CodedFailure`: every host runs a function through `HostFunction.call` and fails with `HostFunction.failed` of what it throws, and a failure with no code is written with each bar as `¦`, so a value it quotes that reads like a code is never read as one (#1048). SQLite's `drivine_fail` of a full-text index's figures missing from its table has no code yet.
 `drivine_temporal`'s failure to read a temporal value's text carries 22000>22N11, Neo4j's code for a text the statement
 read, with `SyntaxError` after it, and `regexp`'s of a pattern Java refuses `SemanticError`, as Neo4j gives them; it can't tell one from a text the compiled SQL made of a map's fields, which Neo4j fails with 22007>22N11 and `ArgumentError` where a
 field is past its range (a day past its month's end, an hour past 23), so there the code is approximate, until a
