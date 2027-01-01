@@ -273,7 +273,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      * - Triggers on the node table, of SQL alone, as the full-text index's are, so a plain `sqlite3` still writes the store:
      *   they queue a node of the label written, take a changed one's row out of [side], and forget a deleted one.
      * Every node of the label [side] doesn't hold is queued, so the catch-up before a search packs them: an index made over
-     * nodes already there, or over a record of form 2, which made no table, is filled so, once.
+     * nodes already there, or over a record of form 2, which made no table, is filled so, once. Where any of its triggers
+     * was gone, [side] is emptied first ([triggersMissing]), so the rows of nodes written meanwhile are packed again too.
      */
     private fun vector(spec: VectorIndexSpec, side: String): List<String> {
         val queue = SqliteSql.vectorQueue(side)
@@ -281,6 +282,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         return listOf(
             "CREATE TABLE IF NOT EXISTS $side (nid INTEGER PRIMARY KEY REFERENCES $nodes (nid) ON DELETE CASCADE, embedding BLOB NOT NULL)",
             "CREATE TABLE IF NOT EXISTS $queue (nid INTEGER PRIMARY KEY)",
+            "DELETE FROM $side WHERE ${triggersMissing(side)}",
             "INSERT OR IGNORE INTO $queue (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} AND NOT EXISTS (SELECT 1 FROM $side WHERE nid = c.nid)",
             """
                 CREATE TRIGGER IF NOT EXISTS ${side}_i AFTER INSERT ON $nodes WHEN ${labelled("new")} BEGIN
@@ -328,7 +330,8 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
      *   ([SqliteSql.fullTextCatchUp]).
      * Every node of the label the side table doesn't hold is queued, and the queue caught up, and the statistics are counted
      * again: so an ensure that makes the index again over what an earlier one left, its side table dropped by hand or a
-     * trigger, leaves it whole, as one made anew.
+     * trigger, leaves it whole, as one made anew: where any of its triggers was gone, the side table is emptied first
+     * ([triggersMissing]), so the rows of nodes written meanwhile are written again too.
      */
     private fun fullText(spec: FullTextIndexSpec, side: String): List<String> {
         val dirty = SqliteSql.fullTextQueue(side)
@@ -341,6 +344,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             "CREATE VIRTUAL TABLE IF NOT EXISTS ${side}_v USING fts5vocab($side, 'instance')",
             fullTextStatsTable,
             "CREATE TABLE IF NOT EXISTS $dirty (nid INTEGER PRIMARY KEY)",
+            "INSERT INTO $side ($side) SELECT 'delete-all' WHERE ${triggersMissing(side)}",
             "INSERT OR IGNORE INTO $dirty (nid) SELECT c.nid FROM $nodes c WHERE ${labelled("c")} " +
                 "AND NOT EXISTS (SELECT 1 FROM $side WHERE rowid = c.nid)",
             "INSERT INTO $fullTextStats (object_name, n, total_len) SELECT ${literal(side)}, COUNT(*), COALESCE(SUM(${length("c")}), 0) " +
@@ -421,18 +425,37 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
         statement("UPDATE $catalog SET name = ${item.name?.let(::literal) ?: "name"}, object_name = ${literal(objectName)}, details = json_set(details, '$.$FORM', ${currentForm(item.kind)}) WHERE ${recordOf(item)}")
 
     /**
+     * Whether any of the triggers that keep the side table [side] in step with the nodes is gone: then rows of nodes
+     * written while it was have gone stale, and the create empties the table, so every node of the label is queued and
+     * derived again, as a table made anew (liberation-data/drivine-cypher-spec#989). An index whose triggers are all
+     * there, and one made the first time, are left as they are: what is stored is the same, so this is no new form.
+     */
+    private fun triggersMissing(side: String): String =
+        "(SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name IN (${listOf("_i", "_d", "_u").joinToString { literal(side + it) }})) < 3"
+
+    /**
+     * Whether the object a record names is there: its index, or for a full-text or a vector index ([made]'s [parts]) every
+     * object its create makes, the side table, its queue, its triggers, and a full-text index's vocabulary and
+     * [fullTextStats], so an ensure makes again an index one of whose objects was dropped by hand, as it would leave writes
+     * failing or the side table behind the nodes written after (liberation-data/drivine-cypher-spec#989).
+     */
+    private fun present(objectType: String, parts: List<String>): String =
+        if (parts.isEmpty()) "EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name)"
+        else "(SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, ${parts.joinToString()})) = ${parts.size + 1}"
+
+    /**
      * What is recorded of [kinds], and still there: an index dropped by hand is not listed, so that it is made again when
      * asked for. After the records, where [objects] names any, a row for each object of `sqlite_master` under a name
      * Drivine gives an object of [objects], recorded or not: its `type`, its `table`, the statement that made it (`sql`),
      * and of an index whether it is `unique` (`pragma_index_list`), which `store.schema` reads to tell another item under
      * the name ([org.drivine.cypher.store.schema.ItemForm]).
      */
-    private fun listed(kinds: String, objects: List<String>, objectType: String = "'index'"): String = if (objects.isEmpty()) """
+    private fun listed(kinds: String, objects: List<String>, objectType: String = "'index'", parts: List<String> = emptyList()): String = if (objects.isEmpty()) """
         $JSON_ROWS
         SELECT json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details))
         FROM $catalog c
         WHERE kind IN ($kinds)
-          AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name))
+          AND (object_name IS NULL OR ${present(objectType, parts)})
         ORDER BY label, properties
     """.trimIndent() else """
         $JSON_ROWS
@@ -440,7 +463,7 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
             SELECT 0 AS part, label, properties, json_object('kind', kind, 'label', label, 'properties', json(properties), 'name', name, 'details', json(details)) AS listed
             FROM $catalog c
             WHERE kind IN ($kinds)
-              AND (object_name IS NULL OR EXISTS (SELECT 1 FROM sqlite_master WHERE type = $objectType AND name = c.object_name))
+              AND (object_name IS NULL OR ${present(objectType, parts)})
             UNION ALL
             SELECT 1, m.name, NULL,
                    json_object('object', m.name, 'type', m.type, 'table', m.tbl_name, 'sql', m.sql,
@@ -455,7 +478,22 @@ class SqliteDdl(name: String) : SqlStoreDdl(name, ENGINE, MAX_OBJECT_NAME) {
     override fun listIndexesQuery(kind: SchemaItemKind): String = listed(
         literal(kind.name), if (kind == SchemaItemKind.RANGE_INDEX) listOf(RANGE) else emptyList(),
         if (kind == SchemaItemKind.FULLTEXT_INDEX || kind == SchemaItemKind.VECTOR_INDEX) "'table'" else "'index'",
+        made(kind),
     )
+
+    /**
+     * Whether every object the create of the full-text or vector index whose record is `c` makes is there ([present]):
+     * what an ensure's listing and a search's lookup ask alike, so a search reads no side table an ensure would make
+     * again, as one whose trigger was dropped would be behind the nodes (liberation-data/drivine-cypher-spec#987, #989).
+     */
+    fun everyObjectMade(kind: SchemaItemKind): String = present("'table'", made(kind))
+
+    /** The names of what a full-text or a vector index's create makes beside its side table, `c.object_name`: see [present]. */
+    private fun made(kind: SchemaItemKind): List<String> = when (kind) {
+        SchemaItemKind.VECTOR_INDEX -> listOf("_q", "_i", "_d", "_u").map { "c.object_name || ${literal(it)}" }
+        SchemaItemKind.FULLTEXT_INDEX -> listOf("_q", "_v", "_i", "_d", "_u").map { "c.object_name || ${literal(it)}" } + literal(fullTextStats)
+        else -> emptyList()
+    }
 
     override fun listConstraintsQuery(): String = listed(literal(SchemaItemKind.UNIQUENESS_CONSTRAINT.name), listOf(UNIQUE))
 

@@ -121,7 +121,7 @@ class SearchJsonTest {
         // liberation-data/drivine-cypher-spec#834: the index's FTS5 table, the record's object_name, where it, its vocabulary and its queue are there.
         assertEquals(
             "{\"sql\":\"SELECT object_name FROM g_schema c WHERE kind = \$_cy_ft1 AND label = \$_cy_ft2 AND properties = \$_cy_ft3 AND object_name IS NOT NULL" +
-                " AND (SELECT COUNT(*) FROM sqlite_master m WHERE m.type = 'table' AND m.name IN (c.object_name, c.object_name || '_v', c.object_name || '_q')) = 3\"," +
+                " AND (SELECT count(*) FROM sqlite_master WHERE name IN (c.object_name, c.object_name || '_q', c.object_name || '_v', c.object_name || '_i', c.object_name || '_d', c.object_name || '_u', 'g_ft_stats')) = 7\"," +
                 "\"parameters\":{\"_cy_ft1\":\"FULLTEXT_INDEX\",\"_cy_ft2\":\"A\",\"_cy_ft3\":\"[\\\"t\\\"]\"}}",
             CompileJson.compile("{\"store\": \"sqlite\", \"graph\": {\"name\": \"g\"}, \"searchIndex\": {\"label\": \"A\", \"properties\": [\"t\"]}}"),
         )

@@ -12,6 +12,7 @@ import org.drivine.cypher.store.ddl.SqliteDdl
 import org.junit.jupiter.api.Test
 import java.sql.SQLException
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -138,6 +139,77 @@ class FullTextSideTableTest {
         store.fullTextIndex("Doc", "body")
         assertIndexed(store, "the index was made again")
         assertEquals(listOf(listOf<Any?>(side)), store.select(lookup.sql, lookup.parameters), "the lookup of the index made again")
+    }
+
+    @Test
+    fun `an index one of whose objects was dropped by hand is not listed, and made again it is listed and kept`() {
+        val vector = org.drivine.schema.VectorIndexSpec("Doc", "e", 2, org.drivine.schema.SimilarityFunction.COSINE)
+        val vectorSide = SqliteDdl(GRAPH).vectors("Doc", "e")
+        // The statistics table is every full-text index's, whose triggers write to it.
+        val shapes = listOf(
+            Triple("full text", side, listOf("", "_q", "_v", "_i", "_d", "_u").map { side + it } + stats),
+            Triple("vector", vectorSide, listOf("", "_q", "_i", "_d", "_u").map { vectorSide + it }),
+        )
+        for ((what, table, names) in shapes) for (name in names) store().use { store ->
+            fun make() = if (what == "vector") SqliteDdl(GRAPH).createIndex(vector, null).forEach { store.sql((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+            else store.fullTextIndex("Doc", "body")
+            val kind = if (what == "vector") org.drivine.schema.SchemaItemKind.VECTOR_INDEX else org.drivine.schema.SchemaItemKind.FULLTEXT_INDEX
+            fun listed() = store.sql(SqliteDdl(GRAPH).listIndexesQuery(kind)).joinToString().contains("Doc")
+            store.run("CREATE (:Doc {id: 'a', body: 'alpha', e: [1.0, 0.0]}), (:Doc {id: 'b', body: 'beta', e: [0.0, 1.0]})")
+            make()
+            assertTrue(listed(), "$what is listed once made")
+            val type = store.sql("SELECT type FROM sqlite_master WHERE name = '$name'").single().single()
+            if (name == "${table}_v") store.sql("DROP TABLE $name") else if (type == "trigger") store.sql("DROP TRIGGER $name") else {
+                if (name == table) store.sql("DROP TABLE IF EXISTS ${table}_v")
+                store.sql("DROP TABLE $name")
+            }
+            assertFalse(listed(), "$what with $name dropped by hand is not listed, so an ensure makes it again")
+            // A search's lookup asks what the listing asks, so it reads no side table an ensure would make again (#987).
+            val lookup = FullTextSearch.lookup(SearchStore.SQLITE, GraphOptions(GRAPH), "Doc", listOf("body"))!!
+            if (what == "full text") assertEquals(emptyList(), store.select(lookup.sql, lookup.parameters), "the lookup with $name dropped by hand")
+            // Written while a trigger is gone, as writes then go on: the side table falls behind them, and made again it is
+            // emptied and derived anew, not left holding the rows of the nodes changed meanwhile (#989).
+            if (type == "trigger") {
+                store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'epsilon', '$.e', json('[0.5, 0.5]')) WHERE props ->> '$.id' = 'a'")
+                store.sql("DELETE FROM $nodes WHERE props ->> '$.id' = 'b'")
+            }
+            make()
+            assertTrue(listed(), "$what made again after $name was dropped")
+            if (what == "full text") assertEquals(listOf(listOf<Any?>(table)), store.select(lookup.sql, lookup.parameters), "the lookup once made again after $name was dropped")
+            store.sql("UPDATE $nodes SET props = json_set(props, '$.body', 'gamma') WHERE props ->> '$.id' = 'a'")
+            store.sql("DELETE FROM $nodes WHERE props ->> '$.id' = 'b'")
+            store.sql("INSERT INTO $nodes (labels, props) VALUES ('[\"Doc\"]', '{\"id\": \"c\", \"body\": \"delta\"}')")
+            if (what == "full text") assertIndexed(store, "$name dropped by hand and the index made again")
+            if (what == "vector") {
+                SqliteSql.vectorCatchUp(nodes, vectorSide, "Doc", "e", 2).forEach { store.sql(it) }
+                assertEquals(
+                    store.sql("SELECT c.nid, hex(${SqliteFunctions.VECTOR_PACK}(c.props -> '$.\"e\"', 2)) FROM $nodes c WHERE ${SqliteSql.holdsLabel("c.labels", "Doc")} AND c.props -> '$.\"e\"' IS NOT NULL ORDER BY c.nid"),
+                    store.sql("SELECT nid, hex(embedding) FROM $vectorSide ORDER BY nid"),
+                    "the vector side table after $name was dropped by hand and the index made again, against every node packed anew",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `an index whose objects are all there is made again as it stands, its side table not emptied`() = store().use { store ->
+        val odd = "It's \\label"
+        val vector = org.drivine.schema.VectorIndexSpec(odd, "e", 2, org.drivine.schema.SimilarityFunction.COSINE)
+        val vectorSide = SqliteDdl(GRAPH).vectors(odd, "e")
+        val oddSide = SqliteDdl(GRAPH).texts(odd, listOf("body"))
+        fun make() {
+            store.fullTextIndex(odd, "body")
+            SqliteDdl(GRAPH).createIndex(vector, null).forEach { store.sql((it as org.drivine.cypher.store.ddl.DdlStatement.Text).statement) }
+        }
+        store.run("CREATE (:`$odd` {id: 'a', body: 'alpha', e: [1.0, 0.0]})")
+        make()
+        SqliteSql.vectorCatchUp(nodes, vectorSide, odd, "e", 2).forEach { store.sql(it) }
+        // A row no node gives, in each side table: the heal, were it to run, would take it out (#989).
+        store.sql("UPDATE $vectorSide SET embedding = x'00'")
+        store.sql("INSERT INTO $oddSide (rowid, w) VALUES (999, 'marker')")
+        make()
+        assertEquals(listOf(listOf<String?>("00")), store.sql("SELECT hex(embedding) FROM $vectorSide"), "the vector side table made again")
+        assertEquals(listOf(listOf<String?>("1")), store.sql("SELECT COUNT(*) FROM ${oddSide}_v WHERE term = 'marker'"), "the FTS5 table made again")
     }
 
     @Test
