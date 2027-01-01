@@ -206,6 +206,7 @@ class StoreDdlTest {
         assertEquals(tables["sqlite"]!!["file"]!!.textValue(), SqliteDdl.FILE, "sqlite file")
         assertEquals(texts(tables["sqlite"]!!["indexes"]!!), sqlite.openIndexes, "sqlite indexes")
         assertEquals(tables["sqlite"]!!["indexesMade"]!!.textValue(), sqlite.indexesMade, "sqlite indexesMade")
+        assertEquals(texts(tables["sqlite"]!!["raiseFloor"]!!), sqlite.raiseFloor, "sqlite raiseFloor")
     }
 
     @Test

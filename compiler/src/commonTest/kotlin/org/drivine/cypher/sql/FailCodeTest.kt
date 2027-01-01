@@ -11,6 +11,9 @@ import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTimedValue
 
 /** The fail channel's code (liberation-data/drivine-cypher-spec#1019): its text, its reading out of a store's error, and deferred sites. */
 class FailCodeTest {
@@ -64,6 +67,81 @@ class FailCodeTest {
         assertNull(FailCode.of("ORA-01722: unable to convert string value containing 'a' to a number\nORA-03302: (ORA-01722 details) invalid string value: abc\nORA-06512: at line 3 '22N38>22N03|x'"))
         // SQLite's error has no context: its message is read whole.
         assertEquals(FailCode.TYPE_MISMATCH, FailCode.of("[SQLITE_ERROR] SQL error or missing database (22G03>22N01|A condition is a truth value)"))
+    }
+
+    @Test
+    fun `Oracle's unique constraint detail line quotes the row's values and a code there is none the statement raised`() {
+        // Oracle 23ai's ORA-00001 gives the row's values in an ORA-03301 detail line, which may be any text: it is context, and
+        // failures.native maps the error, ORA-00001, to 22N79>22N80. ORA-01722's ORA-03302 line, which carries the cast's text, is read.
+        val unique = "ORA-00001: unique constraint (DRIVINE.DRIVINE_P_K) violated on table DRIVINE.DRIVINE_NODE columns (SYS_NC00012$)\nORA-03301: (ORA-00001 details) row with column values (SYS_NC00012$:'22G03>22N01|x') already exists\n\nhttps://docs.oracle.com/error-help/db/ora-00001/"
+        assertEquals("ORA-00001: unique constraint (DRIVINE.DRIVINE_P_K) violated on table DRIVINE.DRIVINE_NODE columns (SYS_NC00012$)", FailCode.beforeContext(unique).trimEnd())
+        assertNull(FailCode.carried(unique))
+        assertNull(FailCode.carried(unique.replace("\n", " ")))
+        assertEquals(FailCode.ARGUMENT_VALUE, FailCode.of("ORA-01722: unable to convert string value containing '2' to a number\nORA-03302: (ORA-01722 details) invalid string value: 22N38>22N03|x"))
+    }
+
+    @Test
+    fun `the scan cuts a text where CONTEXT's first match is and white space is ASCII's on every target`() {
+        val context = Regex(FailCode.CONTEXT)
+        val texts = listOf(
+            "  Where: x", "a  b \t\n Detail: x", "a\nORA-03301: x ORA-06512: y", "aWhere: b", "a Where b: Where: c", "a LINE 12: b",
+            "a LINE : b", "a LINE 1x: b", "a\u000BHINT: b", "a\u000CQUERY: b", "a \rSTATEMENT: b", "ORA-06512:", "a ORA-0651 ORA-03301:",
+            "a  Wher", "a ", "", "x Location", "x Position:", "a\u00A0Where: b", "a\u2028Detail: b", "a\u3000Hint: b", "a\u0085CONTEXT: b",
+            "a \u00A0Where: b", "a\u00A0 Where: b",
+        )
+        for (text in texts) {
+            val cut = context.find(text)?.range?.first
+            assertEquals(cut?.let { text.substring(0, it) } ?: text, FailCode.beforeContext(text), text)
+        }
+        assertEquals("", FailCode.beforeContext("  Where: x"))
+        assertEquals("a  b", FailCode.beforeContext("a  b \t\n Detail: x"))
+        assertEquals("a\n", FailCode.beforeContext("a\nORA-03301: x ORA-06512: y"))
+        assertEquals("aWhere: b", FailCode.beforeContext("aWhere: b"))
+        // A marker after Unicode's white space alone, a no-break space or a line separator, is no context on any target, as on
+        // the JVM, whose \s is ASCII's: the code after it is read. After an ASCII space beside one, it is context.
+        for (space in listOf('\u00A0', '\u2028', '\u2029', '\u3000', '\u0085', '\u1680', '\u2007', '\u202F', '\uFEFF')) {
+            val text = "ORA-20419: x${space}Where: 22G03>22N01|y"
+            assertEquals(text, FailCode.beforeContext(text), "U+${space.code.toString(16)}")
+            assertEquals(FailCode.TYPE_MISMATCH, FailCode.of(text), "U+${space.code.toString(16)}")
+            assertNull(context.find(text), "U+${space.code.toString(16)}")
+            assertNull(FailCode.of("ORA-20419: x$space Where: 22G03>22N01|y"), "U+${space.code.toString(16)} and a space")
+        }
+    }
+
+    @Test
+    fun `an error text of a long run of white space is read for its context and its code in time linear in the text`() {
+        // CONTEXT once began with a bare \s+, which the engine tried from each character of a run of white space, so a text of a
+        // long run, a value a failure names, took time quadratic in it: 40,000 spaces took 12.8 s on the JVM, 200,000 never
+        // finished. Its lookbehind, which keeps a host's engine linear, the module's own engine on Kotlin/Native and Wasm tries in
+        // time that grows with how far into the text it is (16,000 letters: 1.7 s on Wasm, 12 s on a native debug binary), so
+        // beforeContext scans. Each now takes milliseconds; the ceiling, 5 s, is room for a slow machine's debug binary.
+        val run = " ".repeat(200_000)
+        fun <T> within(what: String, block: () -> T): T {
+            val (value, took) = measureTimedValue(block)
+            assertTrue(took < 5.seconds, "$what took $took, over its ceiling of 5 s: does a match start inside a run of white space?")
+            return value
+        }
+        val marked = "ERROR: 22G03>22N01|x$run\n  Where: SQL statement \"SELECT '25N13|y'\""
+        assertEquals("ERROR: 22G03>22N01|x", within("beforeContext of a run before Where:") { FailCode.beforeContext(marked) })
+        assertEquals(FailCode.TYPE_MISMATCH, within("carried of a run before Where:") { FailCode.of(marked) })
+        val unmarked = "ERROR: 22G03>22N01|x${run}y"
+        assertEquals(unmarked, within("beforeContext of a run before no context") { FailCode.beforeContext(unmarked) })
+        assertEquals(FailCode.TYPE_MISMATCH, within("carried of a run before no context") { FailCode.of(unmarked) })
+        assertNull(within("carried of a run alone") { FailCode.of(run) })
+        // Of tabs and line ends too, and of a text the pattern reads at each character: a chain, a word of capitals, bars.
+        val mixed = "\t\n\r ".repeat(50_000)
+        assertEquals("x", within("beforeContext of mixed white space before DETAIL:") { FailCode.beforeContext("x${mixed}DETAIL: y") })
+        // A chain of 40,000 causes, with a bar and without: PATTERN's chain is bounded, as Kotlin/Native's and Wasm's engine
+        // repeats a group by recursion, which overflowed the stack at 5,000. Each code has fewer causes than the bound.
+        assertNull(within("carried of a chain with no bar") { FailCode.of("22G03" + ">22N01".repeat(40_000)) })
+        assertNull(within("carried of a chain with a bar") { FailCode.of("22G03" + ">22N01".repeat(40_000) + "|x") })
+        assertEquals(FailCode.MERGE_NULL, within("carried after a long chain") { FailCode.of("22G03" + ">22N01".repeat(40_000) + "|x 22G03>22N31|y") })
+        assertTrue(FailCode.entries.all { it.causes.size <= FailCode.MOST_CAUSES })
+        assertEquals(FailCode.VECTOR_TYPE, FailCode.of("x 52N37>22N38>22N01|y"))
+        assertNull(FailCode.of("x 22G03" + ">22N01".repeat(FailCode.MOST_CAUSES + 1) + "|y"))
+        assertNull(within("carried of capitals") { FailCode.of("A".repeat(200_000) + "|") })
+        assertNull(within("carried of separators and codes") { FailCode.of(" 22G03;Neo.ClientError.Statement".repeat(10_000)) })
+        assertNull(within("carried of bars") { FailCode.of("|".repeat(200_000)) })
     }
 
     @Test

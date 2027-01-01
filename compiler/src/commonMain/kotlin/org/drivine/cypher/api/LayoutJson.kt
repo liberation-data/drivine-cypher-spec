@@ -47,7 +47,9 @@ import org.drivine.cypher.store.migrate.LayoutRepair
  *   (liberation-data/drivine-cypher-spec#107, #329), the text a compiled statement that writes stores of it: each temporal value,
  *   given as a request's parameter gives one (`{"$temporal": "DATE", "text": "2024-01-01"}`, its kind as
  *   [org.drivine.cypher.sql.Temporal] names it), its tag `{"$t", "v", "s"}`, each map key that begins with `$` escaped, at any
- *   depth, and bytes the list of their signed values, `[1, 2, -1]`; one whose text is no value of its kind, an offset with
+ *   depth, and bytes the list of their signed values, `[1, 2, -1]`; with `"raisesFloor": 1` where it holds a moment in a time
+ *   zone by name on SQLite, before whose save the library raises the store's write floor (#255), and refused on Postgres and
+ *   Oracle, which hold none yet; one whose text is no value of its kind, an offset with
  *   seconds among them, is an error, with the message a statement given it is refused with ([CypherJson.temporalTag]). Each
  *   float as the store holds it: on Postgres a whole one with its fraction (`10000000.0`), on Oracle every one as extended
  *   JSON's double (`{"$numberDouble": "1.5"}`, NaN and the infinities `"NaN"`, `"Infinity"`, `"-Infinity"`), on SQLite an
@@ -119,7 +121,9 @@ internal object LayoutJson {
         // As a parameter is read: the value is at 2, inside the request's object.
         val value = TypedJson.value(given ?: throw IllegalArgumentException("A write request gives the value."), depth = 2)
         // The text the store holds, spliced in as it is: a float's fraction, an infinity's 9e999 and Oracle's extended doubles kept.
-        return "{\"value\":${StoreValues.text(value, of)}}"
+        // A value holding a moment in a time zone by name, on SQLite, raises the store's write floor first, as a statement does (#255).
+        val floor = StoreValues.raisesFloor(value, of)?.let { ",\"raisesFloor\":$it" } ?: ""
+        return "{\"value\":${StoreValues.text(value, of)}$floor}"
     }
 
     /** A `rewrite` or `repairRow` request, [request], answered by [answer] of its row, store, labels and declarations. */

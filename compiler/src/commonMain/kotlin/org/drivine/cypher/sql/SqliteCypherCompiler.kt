@@ -89,9 +89,11 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /**
      * The number [number], an `INTEGER` or a `REAL` as SQLite reads it, as a key: itself, but the float 2^63, which Neo4j finds
      * equal to the greatest long, 2^63 - 1, as it reads a float past a long's range as that long (liberation-data/drivine-cypher-spec#931):
-     * the greatest long. SQLite compares an integer with a float exactly, so the two were kept apart.
+     * the greatest long. SQLite compares an integer with a float exactly, so the two were kept apart. [number] is written
+     * once, as a key of an expression is written out at each place it is grouped by: each caller tests it is a number first,
+     * so it is never null, and `COALESCE` of `NULLIF` gives the same key as a `CASE` that read it twice (#255).
      */
-    private fun numberKey(number: String) = "CASE WHEN $number = 9.2233720368547758E18 THEN 9223372036854775807 ELSE $number END"
+    private fun numberKey(number: String) = "COALESCE(NULLIF($number, 9.2233720368547758E18), 9223372036854775807)"
 
     /**
      * A number by its value as SQLite reads it out of the JSON, `->>`, an `INTEGER` or a `REAL`, and any other value by its JSON
@@ -243,7 +245,14 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     /** Its keys in the order SQLite's store writes an object's, by their text, so a tag worked out is the same text as one stored. */
     override fun tagObject(entries: List<Pair<String, String>>) = jsonObject(entries.sortedBy { it.first })
 
-    override fun tagText(json: String) = "($json ->> '\$.v')"
+    // The empty text written as char(), not '', which a tool that finds a regular expression's patterns in the SQL reads, beside
+    // one, as a quote within a text (SqliteRegexpPatternsTest).
+    override fun tagText(json: String) = "(($json ->> '\$.v') || COALESCE(${temporalSql.bracketed("($json ->> '\$.z')")}, char()))"
+
+    // Read too where a tag has no key `s`, which a duration hasn't: no tag with its zone apart lacks its key.
+    override fun inFlightText(json: String) = "($json ->> '\$.v')"
+
+    override fun withZone(tag: String, zone: String) = shared(tag, zone) { (t, z) -> "CASE WHEN $z IS NULL THEN $t ELSE json_set($t, '\$.z', $z) END" }
 
     override fun tagKey(json: String) = "($json ->> '\$.s')"
 
@@ -658,7 +667,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * The SQL value the JSON [x] sorts by among values of its kind: a temporal value's tag by its sort key, a duration, which has
      * none, by its text; any other as `->>` reads it.
      */
-    private fun sortValue(x: String) = "CASE WHEN ${tagKind(x)} IS NOT NULL THEN COALESCE(${tagKey(x)}, ${tagText(x)}) ELSE ($x ->> '$') END"
+    private fun sortValue(x: String) = "CASE WHEN ${tagKind(x)} IS NOT NULL THEN COALESCE(${tagKey(x)}, ${inFlightText(x)}) ELSE ($x ->> '$') END"
 
     /**
      * Where the kind comes, then the SQL value `->>` reads, which orders a number before a text, and a truth value, 1 or 0, among
@@ -670,7 +679,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * number, whose text the value is, which comes after every number.
      */
     override fun openSortKey(json: String) = shared(json) { (x) ->
-        (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '5' ELSE " else "") + "CASE json_type($x) WHEN 'object' THEN ${tagRank(x, "'1'") { "'2~$it' || COALESCE(${tagKey(x)}, ${tagText(x)})" }} WHEN 'array' THEN '2!' || ${SqliteFunctions.SORT_KEY}($x) WHEN 'text' THEN '3' " +
+        (if (nonFinite) "CASE WHEN ${isNaN(x)} THEN '5' ELSE " else "") + "CASE json_type($x) WHEN 'object' THEN ${tagRank(x, "'1'") { "'2~$it' || COALESCE(${tagKey(x)}, ${inFlightText(x)})" }} WHEN 'array' THEN '2!' || ${SqliteFunctions.SORT_KEY}($x) WHEN 'text' THEN '3' " +
             "WHEN 'true' THEN '4' WHEN 'false' THEN '4' WHEN 'integer' THEN '5' WHEN 'real' THEN '5' END" + if (nonFinite) " END" else ""
     }.let { rank -> listOf(rank, shared(json) { (x) -> "($x ->> '$')" }) }
 
@@ -714,7 +723,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         val direction = if (min) "ASC" else "DESC"
         // A tag's sort key in its kind's rank, so a value of any other kind reads no tag (see [openSortKey]).
         val order = if (key != null) "${kindOrder(value)} $direction, $key $direction" else
-            "CASE ${typeOf(value)} WHEN 'object' THEN ${tagRank(value, "'1'") { "'2~$it' || COALESCE(${tagKey(value)}, ${tagText(value)})" }} WHEN 'array' THEN '2' WHEN 'string' THEN '3' " +
+            "CASE ${typeOf(value)} WHEN 'object' THEN ${tagRank(value, "'1'") { "'2~$it' || COALESCE(${tagKey(value)}, ${inFlightText(value)})" }} WHEN 'array' THEN '2' WHEN 'string' THEN '3' " +
                 "WHEN 'boolean' THEN '4' WHEN 'number' THEN '5' END $direction, " +
                 // A list by its items, as [sortKey] orders one, not as its text, which put [3] after [10] (drivine4j#271).
                 "CASE WHEN ${typeOf(value)} = 'array' THEN ${SqliteFunctions.SORT_KEY}($value) ELSE ($value ->> '$') END $direction"
@@ -1047,6 +1056,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
     override fun chainFenced(query: String) = "WITH once AS MATERIALIZED ($query) SELECT * FROM once"
 
     /**
+     * A value worked out by temporal arithmetic inline is costly ([costly]), as on Oracle (drivine-cypher-spec#514): flattened into
+     * the query that reads it, its SQL was written out again at each read of a `min()`'s kind tests and sort key, and SQLite took
+     * 85 s to prepare `min()` of a moved moment filtered by a `WHERE`, once a moment's text and key read its zone too (#255).
+     */
+    override val marksInlineTemporalArithmetic get() = true
+
+    /** Kept apart as [chainFenced] keeps a query, materialized: see [costly]. */
+    override fun fenced(query: String) = chainFenced(query)
+
+    /**
      * By Java's `Math`, as Neo4j works these out: see [org.drivine.backend.sqlite.SqliteMathFunction]. SQLite's own give
      * null where Neo4j gives NaN or negative infinity.
      */
@@ -1261,7 +1280,7 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
      * (`${'$'}i - ${'$'}i`, `n.inf + n.negative`), it is the map the class writes for it, which the store would keep in its place.
      */
     private fun finite(json: String) = shared(json) { (x) ->
-        "CASE WHEN instr($x, $NAN_JSON) > 0 THEN ${SqliteFunctions.FAIL}(${literal(NAN_WRITTEN)}) ELSE $x END"
+        "CASE WHEN instr($x, $NAN_JSON) > 0 THEN ${SqliteFunctions.FAIL}(${literal(FailCode.DRIVINE_NOT_HELD(NAN_WRITTEN).text)}) ELSE $x END"
     }
 
     override fun withoutLabel(labels: String, label: String) =
@@ -1369,10 +1388,16 @@ class SqliteCypherCompiler(graph: String, encoder: CypherEncoder?) : SqlCypherCo
         /** Why an integer divided or taken % by an integer zero fails, in Neo4j's words: see [byIntegerZero]. */
         const val BY_ZERO = "/ by zero"
 
-        /** What fails the statement where an integer is divided or taken % by an integer zero: see [byIntegerZero]. */
-        val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(BY_ZERO)})"
+        /**
+         * What fails the statement where an integer is divided or taken % by an integer zero, with Neo4j's code for it, as the
+         * compiled SQL's other failures carry theirs ([FailCode], liberation-data/drivine-cypher-spec#1019): see [byIntegerZero].
+         */
+        val BY_ZERO_FAILS = "${SqliteFunctions.FAIL}(${literal(FailCode.DIVISION_BY_ZERO(BY_ZERO).text)})"
 
-        /** Why a statement that writes NaN it works out fails: see [finite]. */
+        /**
+         * Why a statement that writes NaN it works out fails: see [finite]. Neo4j stores NaN, so the failure is this store's, with
+         * Drivine's own code ([FailCode.DRIVINE_NOT_HELD]).
+         */
         const val NAN_WRITTEN = "A statement that writes works out NaN, which SQLite's JSON holds as no number: it would store another value in its place."
 
         /** NaN, as a statement given it writes it, as SQL: see the class. */

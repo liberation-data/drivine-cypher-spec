@@ -36,7 +36,11 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.drivine.cypher.host.HostFunction
+import org.drivine.cypher.host.HostArgs
 import org.drivine.cypher.host.HostFunctions
+import org.drivine.cypher.host.SqlType
+import org.drivine.cypher.sql.Carried
+import org.drivine.cypher.sql.FailCode
 import org.drivine.cypher.host.TextEncoding
 import org.drivine.sqlite.ext.SQLITE_BUSY
 import org.drivine.sqlite.ext.SQLITE_DETERMINISTIC
@@ -177,6 +181,36 @@ class SqliteExtensionTest {
         assertEquals("error" to "drivine_test_throws: boom", call("drivine_test_throws", 0))
         register(db, HostFunction("drivine_test_throws_bare", 0, deterministic = true) { _, _, _ -> throw IllegalStateException() })
         assertEquals("error" to "drivine_test_throws_bare: IllegalStateException", call("drivine_test_throws_bare", 0))
+        registered.forEach { it.destroy!!(it.app) }
+    }
+
+    @Test
+    fun aModuleFunctionsFailureKeepsNeo4jsCodeWhereverTheExtensionPutsItsName() {
+        load(sqlite)
+        registered.clear()
+        // The module's own bodies, given texts the fake SQLite doesn't hold: drivine_to_integer fails by writing its error, which
+        // the extension passes on as it is; drivine_temporal_arithmetic by throwing, which it writes after the function's name.
+        fun given(vararg values: Any) = object : HostArgs {
+            override fun type(i: Int) = if (values[i] is Long) SqlType.INTEGER else SqlType.TEXT
+            override fun long(i: Int) = values[i] as Long
+            override fun int(i: Int) = long(i).toInt()
+            override fun double(i: Int) = long(i).toDouble()
+            override fun text(i: Int) = values[i].toString()
+            override fun text16(i: Int) = text(i)
+            override fun blob(i: Int) = text(i).encodeToByteArray()
+        }
+        register(db, HostFunction("drivine_test_to_integer", 0, deterministic = true) { _, _, result ->
+            HostFunctions.toInteger.body.call(given("99999999999999999999"), 1, result)
+        })
+        register(db, HostFunction("drivine_test_arithmetic", 0, deterministic = true) { _, _, result ->
+            HostFunctions.temporalArithmetic.body.call(given("/", "{\"\$t\":\"duration\",\"v\":\"P1D\"}", 0L), 3, result)
+        })
+        val written = call("drivine_test_to_integer", 0)
+        assertEquals("error" to "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large", written)
+        assertEquals(Carried(FailCode.NUMBER_RANGE, FailCode.TO_INTEGER_RANGE), FailCode.carried(written!!.second as String))
+        val thrown = call("drivine_test_arithmetic", 0)
+        assertEquals("error" to "drivine_test_arithmetic: 22012>22N28|/ by zero", thrown)
+        assertEquals(FailCode.DIVISION_BY_ZERO, FailCode.of(thrown!!.second as String))
         registered.forEach { it.destroy!!(it.app) }
     }
 
