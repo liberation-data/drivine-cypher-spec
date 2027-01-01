@@ -200,10 +200,10 @@ class SqliteExtensionTest {
             override fun blob(i: Int) = text(i).encodeToByteArray()
         }
         register(db, HostFunction("drivine_test_to_integer", 0, deterministic = true) { _, _, result ->
-            HostFunctions.toInteger.body.call(given("99999999999999999999"), 1, result)
+            HostFunctions.toInteger.call(given("99999999999999999999"), 1, result)
         })
         register(db, HostFunction("drivine_test_arithmetic", 0, deterministic = true) { _, _, result ->
-            HostFunctions.temporalArithmetic.body.call(given("/", "{\"\$t\":\"duration\",\"v\":\"P1D\"}", 0L), 3, result)
+            HostFunctions.temporalArithmetic.call(given("/", "{\"\$t\":\"duration\",\"v\":\"P1D\"}", 0L), 3, result)
         })
         val written = call("drivine_test_to_integer", 0)
         assertEquals("error" to "22003>22N03;Neo.ClientError.Statement.TypeError|integer, 99999999999999999999, is too large", written)

@@ -187,16 +187,16 @@ internal fun dispatch(ctx: CPointer<sqlite3_context>?, count: Int, argv: CPointe
     try {
         val function = Sqlite.api.user_data!!(ctx)!!.asStableRef<HostFunction>().get()
         name = function.name
-        function.body.call(SqlArgs(argv), count, SqlResult(ctx))
+        function.call(SqlArgs(argv), count, SqlResult(ctx))
     } catch (e: Throwable) {
         fail(ctx, name, e)
     }
 }
 
-/** Fails the call with the Throwable's message; with SQLITE_ERROR alone where even the message can't be written. */
+/** Fails the call with the Throwable's text ([HostFunction.failed]); with SQLITE_ERROR alone where even that can't be written. */
 private fun fail(ctx: CPointer<sqlite3_context>?, name: String, e: Throwable) {
     try {
-        SqlResult(ctx).error("$name: ${e.message ?: e::class.simpleName ?: "failed"}")
+        SqlResult(ctx).error("$name: ${HostFunction.failed(e)}")
     } catch (_: Throwable) {
         try {
             Sqlite.api.result_error_code!!(ctx, SQLITE_ERROR)

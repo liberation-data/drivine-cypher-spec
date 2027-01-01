@@ -1,5 +1,6 @@
 package org.drivine.cypher.host.time
 
+import org.drivine.cypher.host.CodedFailure
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.math.truncate
@@ -43,7 +44,7 @@ internal object HostTemporal {
      * (liberation-data/drivine-cypher-spec#885).
      */
     private class NoTemporalValue(text: String, reason: String) :
-        IllegalArgumentException(FailCode.INVALID_VALUE("'$text' is no temporal value: $reason", FailCode.TEMPORAL_TEXT_INVALID).text)
+        CodedFailure(FailCode.INVALID_VALUE("'$text' is no temporal value: $reason", FailCode.TEMPORAL_TEXT_INVALID))
 
     /**
      * `drivine_temporal(operation, …)`: null where any argument after the operation is null (the operation unread, as
@@ -122,7 +123,7 @@ internal object HostTemporal {
     internal inline fun pastJavaYear(move: () -> LocalDateTime): LocalDateTime = try {
         move()
     } catch (e: CommonTime.TemporalException) {
-        throw IllegalArgumentException(FailCode.ARITHMETIC_OVERFLOW(listOfNotNull(Temporals.YEAR_RANGE, e.message).joinToString(" ")).text)
+        throw CodedFailure(FailCode.ARITHMETIC_OVERFLOW(listOfNotNull(Temporals.YEAR_RANGE, e.message).joinToString(" ")))
     }
 
     /** [read] of [text], a failure to parse naming [text], the whole text given, rather than what of it java.time was given. */
