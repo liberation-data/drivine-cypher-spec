@@ -203,6 +203,9 @@ enum class FailCode(chain: String, val neo4j: String?) {
         /** The most causes [PATTERN] reads in a chain after its GQLSTATE: more than any code has. */
         const val MOST_CAUSES = 7
 
+        /** A code, `<code>[;<neo4j>]`: the code the first group, Neo4j's error code the second. [PATTERN] finds it, and a refusal's failure starts with it ([refused]). */
+        private const val CODE = """(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,$MOST_CAUSES})(?:;($NEO4J))?"""
+
         /**
          * The code a failure's text starts with, found anywhere in a store's error but its context ([CONTEXT]), as each store wraps the
          * text in words of its own (`ERROR: `, `invalid input syntax for type integer: "`, `ORA-20419: `): the code the first
@@ -212,7 +215,7 @@ enum class FailCode(chain: String, val neo4j: String?) {
          * the stack on an error holding a chain of 5,000 (`>22N01` again and again, a value a failure names). A longer chain is no
          * code either way, as none is in [entries], and no match starts inside it, after a capital, a digit or a `>`.
          */
-        const val PATTERN = """(?:^|[^0-9A-Za-z_>])(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,$MOST_CAUSES})(?:;($NEO4J))?\|"""
+        const val PATTERN = """(?:^|[^0-9A-Za-z_>])$CODE\|"""
 
         /**
          * Where a store's error text goes on into context, which a host never reads a code in ([beforeContext]): Postgres's parts
@@ -307,7 +310,7 @@ enum class FailCode(chain: String, val neo4j: String?) {
          * A refusal's failure's prefix, `<code>[;<neo4j>]`, whole: the code the first group, Neo4j's error code the second. Never
          * [PATTERN]: that finds a code anywhere in a store's error, where a refusal's failure is the compiler's own, code first.
          */
-        private val prefix = Regex("""(DRIVINE_NOT_HELD|[0-9A-Z]{5}(?:>[0-9A-Z]{5}){0,$MOST_CAUSES})(?:;($NEO4J))?""")
+        private val prefix = Regex(CODE)
 
         /**
          * The code a refusal's failure carries ([org.drivine.cypher.CompilerException.failure], a JSON answer's `failure`,

@@ -36,7 +36,7 @@ class HostSpecTest {
         val SHAPES = setOf(
             setOf("function", "args", "result"), setOf("function", "args", "error"), setOf("function", "ascending"), setOf("read", "value"), setOf("key", "result"),
             setOf("write", "result"), setOf("write", "error"), setOf("failure", "code"), setOf("failure", "code", "neo4j"),
-            setOf("refusal", "code"), setOf("refusal", "code", "neo4j"),
+            setOf("refusal", "code"), setOf("refusal", "code", "neo4j"), setOf("refusal", "code", "message"), setOf("refusal", "code", "neo4j", "message"),
         )
 
         /** A `failure` step's keys: the store, what raised the error, and its text as the store's driver gives it. */
@@ -169,6 +169,11 @@ class HostSpecTest {
         assertContains(assertFails { check(found, "found") }.message!!, "found")
         val misspelt = CypherJson.readTree("""{"refusal": {"refusal": "y", "failur": "25N13|y"}, "code": "25N13"}""")
         assertContains(assertFails { check(misspelt, "misspelt") }.message!!, "a refusal has the keys")
+        // A failure of another message still carries its code, and a host raises with the refusal's message, not the failure's.
+        val unequal = CypherJson.readTree("""{"refusal": {"refusal": "a", "failure": "25N13|b"}, "code": "25N13", "message": "a"}""")
+        assertEquals(Outcome.RAN, check(unequal, "unequal"))
+        val failures = CypherJson.readTree("""{"refusal": {"refusal": "a", "failure": "25N13|b"}, "code": "25N13", "message": "b"}""")
+        assertContains(assertFails { check(failures, "failures") }.message!!, "failures")
     }
 
     @Test
@@ -177,7 +182,8 @@ class HostSpecTest {
         val syntax = FailCode.INVALID_VALUE("'22012>22N28|x' is no time zone.", FailCode.TEMPORAL_TEXT_INVALID)
         assertEquals(Carried(FailCode.INVALID_VALUE, FailCode.TEMPORAL_TEXT_INVALID), FailCode.refused(syntax.payload()))
         assertEquals(Carried(FailCode.DRIVINE_NOT_HELD, null), FailCode.refused("DRIVINE_NOT_HELD;Neo.ClientError.Statement.TypeError|y"))
-        for (none in listOf("", "|", "y", "25N13", " 25N13|y", "x|25N13|y", "25N13 |y", "25N13;TypeError|y", "22ZZZ|y", "25N13;Neo.ClientError.Statement.TypeError;x|y")) {
+        for (none in listOf("", "|", "y", "25N13", " 25N13|y", "x|25N13|y", "25N13 |y", "25N13;TypeError|y", "22ZZZ|y", "25N13;Neo.ClientError.Statement.TypeError;x|y",
+            "|y", "25N13;|y", "25n13|y", "25N13\uFF5Cy", "25N13\uFF5Cx|y", "22N38>22N03>22N03>22N03>22N03>22N03>22N03>22N03>22N03|y", "DRIVINE_NOT_HELD>22N01|y")) {
             assertEquals(null, FailCode.refused(none), none)
         }
     }
@@ -347,9 +353,10 @@ class HostSpecTest {
             val code = step["code"]!!.let { if (it.isNull) null else it.textValue() ?: throw IllegalArgumentException("$where: code is a text or null") }
             val carried = answer["failure"]?.let { FailCode.refused(it.textValue()!!) }
             assertEquals(code, carried?.code?.code, "$where: the code the refusal carries")
-            // A failure that carries a code has the refusal's message after its first bar, byte for byte.
-            if (carried != null) assertEquals(answer["refusal"]!!.textValue(), answer["failure"]!!.textValue()!!.substringAfter('|'), "$where: the failure's message")
             step["neo4j"]?.let { assertEquals(it.textValue(), carried?.neo4j, "$where: Neo4j's error code the refusal carries") }
+            // A host raises with the refusal's message, never the failure's after its bar, which the compiler writes the same but
+            // which a host never reads (RefusalCodeTest pins that the compiler's are equal).
+            step["message"]?.let { assertEquals(it.textValue(), answer["refusal"]!!.textValue(), "$where: the message a host raises the refusal with") }
             return Outcome.RAN
         }
         val name = step["function"]!!.textValue()!!
