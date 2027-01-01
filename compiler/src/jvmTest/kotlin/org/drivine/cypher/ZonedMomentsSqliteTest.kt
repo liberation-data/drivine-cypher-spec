@@ -65,9 +65,15 @@ class ZonedMomentsSqliteTest {
             store.run("CREATE (:Y {l: ${texts.joinToString(", ", "[", "]") { "'$it'" }}})")
             assertEquals("[[[null,null,null,null],[null,null,null,null],[null,null,null,null],[null,null,null,null]]]", store.run("MATCH (n:Y) RETURN [x IN n.l | ${of("x")}]"))
             assertEquals(
-                "[[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",null,null]]",
-                store.run("MATCH (n:Y) RETURN [x IN n.l | toString(datetime(x))]"),
+                "[[\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\",\"2020-06-01T12:00:00+02:00[Europe/Stockholm]\"]]",
+                store.run("MATCH (n:Y) RETURN [x IN n.l[0..2] | toString(datetime(x))]"),
             )
+            // datetime() of a text with a zone by name after no time of day fails, as Neo4j fails it (22007>22N36), where it was
+            // null (liberation-data/drivine-cypher-spec#1050).
+            for (i in 2..3) {
+                val failed = store.run("MATCH (n:Y) RETURN toString(datetime(n.l[$i]))")
+                assertEquals(org.drivine.cypher.sql.FailCode.TEMPORAL_PARSE, org.drivine.cypher.sql.FailCode.of(failed), failed)
+            }
             // An offset Z before a zone that has another then fails, as Neo4j fails it.
             assertEquals(true, store.run("RETURN datetime(\$s)", mapOf("s" to "2020-06-01T12:00Z[Europe/London]")).startsWith("fails"))
             // A moment in a zone, not its text, is made a value of each kind, of a kind known or not.

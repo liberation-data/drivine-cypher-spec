@@ -355,12 +355,26 @@ class Temporals(
      * in a time zone by name, a text that ends with one after a time of day is made a moment as a literal's is ([TemporalSql.zonedAt]),
      * with its offset or without, and fails where its offset or zone is none the zone database has, as Neo4j fails it (#255). Neo4j
      * reads a zone by name in datetime()'s text alone, and only after a time of day: any other text that ends with one is none.
+     *
+     * A moment's text with a `[` anywhere but before such a zone, a zone of a character no zone's name has (`[+02:00]`, `[x|y]`),
+     * or one after no time of day (`2020-01-01[Europe/Paris]`), fails as Neo4j fails it, 22007>22N36, where it was null; on a
+     * store that holds no moment in a zone by name, one with a zone by name fails as not held, where it was null, until the
+     * store holds one (liberation-data/drivine-cypher-spec#1050). Each fails before any of the store's functions reads the text,
+     * which name it with no code (#1048).
      */
     fun convert(text: String, to: Temporal): String {
+        // A `[` in the text, which no text of a kind's pattern holds.
+        fun bracketed(t: String) = "$t LIKE '%[%'"
+        val noMoment = { t: String -> refuse?.let { "WHEN ${bracketed(t)} THEN ${it(FailCode.TEMPORAL_PARSE(BRACKET_NO_ZONE), t)} " }.orEmpty() }
         if (sql.zonesHeld) return shared(listOf(text)) { (t) ->
             val of = byKind(t) { from, x -> convert(x, from, to, keepFraction = true) }
-            if (to == Temporal.DATE_TIME) "CASE WHEN ${sql.group(t, literal(sql.regex(CLOCK_ZONE_SUFFIX)), 1)} IS NOT NULL THEN ${sql.zonedAt(t)} ELSE $of END"
+            if (to == Temporal.DATE_TIME) "CASE WHEN ${sql.group(t, literal(sql.regex(CLOCK_ZONE_SUFFIX)), 1)} IS NOT NULL THEN ${sql.zonedAt(t)} ${noMoment(t)}ELSE $of END"
             else "CASE WHEN ${zoneOf(t)} IS NOT NULL THEN NULL ELSE $of END"
+        }
+        val refusing = refuse
+        if (to == Temporal.DATE_TIME && refusing != null) return shared(listOf(text)) { (t) ->
+            "CASE WHEN ${sql.matches(t, literal(sql.whole(CLOCK_ZONE_NAMED)))} THEN ${refusing(FailCode.DRIVINE_NOT_HELD(ZONE_IN_TEXT), t)} " +
+                "${noMoment(t)}ELSE ${byKind(t) { from, x -> convert(x, from, to) }} END"
         }
         return byKind(text) { from, t -> convert(t, from, to) }
     }
@@ -1782,10 +1796,30 @@ class Temporals(
         const val ZONE_SUFFIX = "\\x5B([A-Za-z0-9_/+-]+)\\x5D$"
 
         /**
+         * The characters of a time zone's name in a moment's text, in brackets, as Neo4j 2026.11.0 reads one: letters, digits, `~`,
+         * `.`, `_`, a space, `/`, `+` and `-`. A text whose brackets hold any other, or nothing, is no moment (22007>22N36); one
+         * whose brackets hold these and no zone's name fails by its zone, 22000>22N11 (liberation-data/drivine-cypher-spec#1050).
+         */
+        const val ZONE_NAME = "[A-Za-z0-9~._ /+-]+"
+
+        /**
          * [ZONE_SUFFIX] right after a time of day and its offset, `T12:00+02:00[Europe/Stockholm]`, the only place Neo4j reads a zone by
          * name in a text: its id group 1 (#255). Any other text with one is none, which no kind's pattern reads.
          */
-        const val CLOCK_ZONE_SUFFIX = "T[0-9]{2}[0-9:.,+Z-]*\\x5B([A-Za-z0-9_/+-]+)\\x5D$"
+        const val CLOCK_ZONE_SUFFIX = "T[0-9]{2}[0-9:.,+Z-]*\\x5B($ZONE_NAME)\\x5D$"
+
+        /**
+         * [CLOCK_ZONE_SUFFIX], the whole of the zone in brackets, as Postgres's and Oracle's regular expressions read a `[`,
+         * which hold no moment in a time zone by name, so read no group (liberation-data/drivine-cypher-spec#1050).
+         */
+        const val CLOCK_ZONE_NAMED = "T[0-9]{2}[0-9:.,+Z-]*[[]$ZONE_NAME]$"
+
+        /** Why a moment's text with a `[` where no time zone by name is read fails, as Neo4j fails it (22007>22N36). */
+        const val BRACKET_NO_ZONE = "A moment's text has a time zone by name in brackets only after its time of day, of letters, digits, spaces and ~ . _ / + -, as in Neo4j, else it is no moment:"
+
+        /** Why a moment's text with a time zone by name read as the statement runs fails on a store that holds no moment in one. */
+        const val ZONE_IN_TEXT = "A moment's text with a time zone by name, read as the statement runs, is not compiled to SQL on this store yet:"
+
         /** The units a truncation cuts a value to a moment of its own year by: of no week, nor of a decade or longer ([overridden]). */
         private val SAME_YEAR_UNITS = setOf("year", "quarter", "month", "day", "hour", "minute", "second", "millisecond", "microsecond")
 

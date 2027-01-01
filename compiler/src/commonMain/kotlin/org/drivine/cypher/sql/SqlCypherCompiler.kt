@@ -11343,13 +11343,18 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * The text of the time zone the JSON [zone], an expression's, gives. On a store that holds a zone by name, the value made
-         * reads it before [zoneGuard] tests it, and failed parsing that value where it is no offset: it fails here, as the guard
-         * fails it, naming the zone (#255).
+         * The text of the time zone the JSON [zone], an expression's, gives, tested before the value is made of it: a zone that is
+         * no offset the store's text reads fails here, as [zoneGuard] fails it, naming the zone. The value made reads the zone
+         * before the guard tests it: on SQLite it failed parsing that value (#255); on Postgres and Oracle the store's timestamp
+         * cast, Postgres's `<graph>_held` and Oracle's `<graph>_era` failed first, with no code, quoting the zone's text, where a
+         * host read a code a text such as `Europe/25N13|y` held, and a zone by name made a date that is none, whose error a host
+         * reads as Neo4j's 22000 where Neo4j answers (liberation-data/drivine-cypher-spec#1048, #1050).
          */
-        private fun zoneText(zone: String): String = if (!temporalSql.zonesHeld) text(zone) else shared(text(zone)) { (z) ->
+        private fun zoneText(zone: String): String = shared(text(zone)) { (z) ->
+            // A text where Postgres's and Oracle's CASE take one, as SQLite's takes the failure's number beside it.
+            fun failing(failure: Failure) = textFailure(failure, z).let { if (temporalSql.zonesHeld) it else "CAST($it AS ${temporalSql.textType})" }
             "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE)))} THEN $z " +
-                "WHEN ${noZoneOffset(z)} THEN ${textFailure(NO_ZONE_OFFSET, z)} ELSE ${textFailure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), z)} END"
+                "WHEN ${noZoneOffset(z)} THEN ${failing(NO_ZONE_OFFSET)} ELSE ${failing(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED))} END"
         }
 
         /**

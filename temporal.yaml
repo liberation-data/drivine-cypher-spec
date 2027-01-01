@@ -1602,6 +1602,84 @@ cases:
         cypher: "UNWIND ['+01:00\\n'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
         error: true
 
+  - name: "A time zone read from a property"
+    description: "A time zone a node holds, read as the statement runs, in a moment's text in brackets or beside a moment, is tested before a value is made of it (liberation-data/drivine-cypher-spec#1048, #1050). Neo4j 2026.11.0's answers."
+    steps:
+      - note: "Each zone a node holds, read as the statement runs."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'paris', tz: 'Europe/Paris'}), (:CyTemporal {id: 'mars', tz: 'Mars/Olympus'}), (:CyTemporal {id: 'bogus', tz: 'bogus'}), (:CyTemporal {id: 'offset', tz: '+02:00'}), (:CyTemporal {id: 'coded', tz: '1 25N13|y'})"
+      - note: "A moment's text with a zone by name in brackets after its time of day: Neo4j and SQLite give the moment in that zone."
+        only: [neo4j, sqlite]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
+        rows: ["2020-01-01T00:00:00+01:00[Europe/Paris]"]
+      - note: "Postgres and Oracle, which hold no moment in a zone by name yet (#255), fail it as not held (DRIVINE_NOT_HELD), where it was null."
+        only: [postgres, oracle]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
+        error: true
+      - note: "And where the statement writes it."
+        only: [neo4j, sqlite]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) SET p.d = datetime('2020-01-01T00:00[' + p.tz + ']') RETURN toString(p.d)"
+        rows: ["2020-01-01T00:00:00+01:00[Europe/Paris]"]
+      - only: [postgres, oracle]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) SET p.d = datetime('2020-01-01T00:00[' + p.tz + ']') RETURN toString(p.d)"
+        error: true
+      - note: "A name no zone has: Neo4j fails it, 22000>22N11 (SyntaxError); SQLite fails it by its zone, and Postgres and Oracle as not held, where each was null but SQLite."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'mars'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'bogus'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
+        error: true
+      - note: "An offset in brackets, or a character no zone's name has, is no moment: Neo4j fails it, 22007>22N36 (SyntaxError), and so does each store, where each was null."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'offset'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'coded'}) RETURN toString(datetime('2020-01-01T00:00[' + p.tz + ']'))"
+        error: true
+      - note: "A zone in brackets after a date alone is no moment either, 22007>22N36."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime('2020-01-01[' + p.tz + ']'))"
+        error: true
+      - note: "A moment moved into a zone by name read as the statement runs: Neo4j gives it."
+        only: [neo4j]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime({datetime: datetime('2020-01-01T00:00Z'), timezone: p.tz}))"
+        rows: ["2020-01-01T01:00:00+01:00[Europe/Paris]"]
+      - note: "Each SQL store fails it as not held (DRIVINE_NOT_HELD), testing the zone before the date is made, where Postgres and Oracle made a date that is none first, whose error was read as Neo4j's 22000."
+        only: [sql]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(datetime({datetime: datetime('2020-01-01T00:00Z'), timezone: p.tz}))"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(time({time: time('12:00Z'), timezone: p.tz}))"
+        rows: ["13:00:00+01:00"]
+      - only: [sql]
+        cypher: "MATCH (p:CyTemporal {id: 'paris'}) RETURN toString(time({time: time('12:00Z'), timezone: p.tz}))"
+        error: true
+      - note: "An offset read as the statement runs gives the moment there, on each store."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'offset'}) RETURN toString(datetime({datetime: datetime('2020-01-01T00:00Z'), timezone: p.tz}))"
+        rows: ["2020-01-01T02:00:00+02:00"]
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'offset'}) RETURN toString(time({time: time('12:00Z'), timezone: p.tz}))"
+        rows: ["14:00:00+02:00"]
+      - note: "A text that is no zone fails: Neo4j's 22000>22N11, a SQL store's by the zone's test, before the value is made."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'bogus'}) RETURN toString(datetime({datetime: datetime('2020-01-01T00:00Z'), timezone: p.tz}))"
+        error: true
+      - note: "A zone whose text holds a code and a bar fails, tested before the value is made, where on Postgres and Oracle the store's cast and functions failed first, quoting the text, and a host read its code (#1048)."
+        only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'coded'}) RETURN toString(datetime({year: 2020, month: 1, day: 1, timezone: p.tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'coded'}) RETURN toString(time({hour: 1, timezone: p.tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'coded'}) RETURN toString(datetime({datetime: datetime('2020-01-01T00:00Z'), timezone: p.tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "MATCH (p:CyTemporal {id: 'coded'}) SET p.d = datetime({year: 2020, timezone: p.tz}) RETURN toString(p.d)"
+        error: true
+
   - name: "Converting between temporal kinds"
     description: "A temporal value of one kind is made from a value of another."
     steps:
