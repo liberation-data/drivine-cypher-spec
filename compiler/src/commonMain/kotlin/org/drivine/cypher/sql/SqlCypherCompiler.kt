@@ -16565,6 +16565,8 @@ internal fun propertyRefusal(what: String, mapFirst: Boolean = false) =
  * list, null, or a number, a text, a truth value or a temporal value followed by an item that is none of its kind, holds
  * what no property holds (22N39), as `[[1], {a: 1}]`, `[null, {a: 1}]` and `[1, {a: 1}]`. The one rule of the run-time test
  * (`SqlCypherCompiler.UNSTORABLE_MAP_FIRST`) and of a value given (`unstorable`); a list written is refused when compiling,
- * which carries no code (`VariableKinds.stored`, the `SET`'s check).
+ * which carries no code (`VariableKinds.stored`, the `SET`'s check). Of a map of properties two of whose values fail with
+ * different codes, Neo4j's is the value's it meets first in its hash order of the keys, which no store follows: each
+ * store's order is told, and SQLite's codes pinned, in `FailCodeSqliteTest`'s test of such a map (drivine-cypher-spec#1057).
  */
 internal fun unstorableListCode(mapFirst: Boolean) = if (mapFirst) FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST

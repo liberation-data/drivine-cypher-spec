@@ -69,6 +69,36 @@ class FailCodeSqliteTest {
     }
 
     @Test
+    fun `a map of properties two of whose values fail with different codes carries the code of the value SQLite tests first`() {
+        // Neo4j 2026.11.0 fails such a map with the code of the value it meets first in its own hash order of the keys, neither
+        // written nor sorted (`{b: [[1]], q: [{x: 1}]}` gives 22N01, q first), and that order moves with how the map was made: a
+        // parameter's `{a: 1, y: [[1]], b: [{x: 1}]}` 22N39, the same map written or read from a row 22N01 (drivine-cypher-spec#1057).
+        // No store follows it: SQLite's and Postgres's run-time test gives 22N01 where any value's first item is a map, else the
+        // code of the first value that fails; Oracle's, of the first value in the text, past values that are scalars, lists of
+        // scalars or maps of them; a map given, of its first value that fails, as written. Pinned here, each with Neo4j's code.
+        val wrong = mutableListOf<String>()
+        val row = "MATCH (n:P {id: 1}) WITH n, [%s, 0][n.n - 1] AS m SET n += m"
+        val given = "MATCH (n:P {id: 1}) SET n += ${'$'}m"
+        val cases = listOf(
+            // The statement, its parameters, Neo4j's code and SQLite's.
+            Triple(row.format("{a: [[1]], b: [{x: 1}]}"), emptyMap<String, Any?>(), FailCode.PROPERTY_LIST to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{b: [{x: 1}], a: [1, null]}"), emptyMap(), FailCode.PROPERTY_LIST to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{b: [[1]], q: [{x: 1}]}"), emptyMap(), FailCode.TYPE_MISMATCH to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{w: [[1]], p: [{a: 1}]}"), emptyMap(), FailCode.TYPE_MISMATCH to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{b: {x: 1}, a: [[1]]}"), emptyMap(), FailCode.PROPERTY_LIST to FailCode.PROPERTY_LIST),
+            Triple(given, mapOf("m" to linkedMapOf("b" to listOf(listOf(1)), "a" to listOf(mapOf("x" to 1)))), FailCode.TYPE_MISMATCH to FailCode.PROPERTY_LIST),
+            Triple(given, mapOf("m" to linkedMapOf("b" to listOf(mapOf("x" to 1)), "a" to listOf(1, null))), FailCode.PROPERTY_LIST to FailCode.TYPE_MISMATCH),
+        )
+        for ((statement, parameters, codes) in cases) SqliteStore().use { store ->
+            store.run(seed)
+            val outcome = store.run(statement, parameters)
+            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
+            if (read != codes.second) wrong += "$statement $parameters: ${codes.second.code} wanted (Neo4j's ${codes.first.code}), ${read?.code} read, of $outcome"
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
