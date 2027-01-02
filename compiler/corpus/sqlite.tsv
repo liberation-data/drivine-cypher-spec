@@ -765,6 +765,7 @@
 14a2b4c7cc55	051fedd7d5ba3198	-	RETURN [toInteger($p), toInteger($i) = 9223372036854775807, toInteger($n) < -9223372036854775807, to
 14a8f73575b7	6d74c41c1c61a36c	-	RETURN size(1)
 14b557a03958	be69dcf13c583ce1	typed	MATCH (n:Dated) RETURN properties(n) AS p
+14b5eb6e3702	e45a7cdd4bca3052	-	WITH collect({hour: 1, month: null}) AS l RETURN time(l[0])
 14b99d6cb214	fc94388783cba275	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE COUNT { (m1) ((p)-->(b))+
 14bf7036ca11	230c0e5b6d1d44b1	-	MATCH (n) SET n.z = properties(n) + 1
 14ccf8914ee6	b88017e134d310a1	-	MATCH (a:Single) OPTIONAL MATCH (a)-->(b:NonExistent) OPTIONAL MATCH (a)-->(c:NonExistent) WITH coal
@@ -4117,6 +4118,7 @@
 733e41f1abe1	736041234914b5e8	-	MATCH (a:CyWrite {k: 'a'}), (c:CyWrite {k: 'c'}) CREATE (a)-[:R]->(c)
 733f687849ac	5e902042970a2e2e	-	MATCH (n:CyWrite) FOREACH (i IN [1] | CREATE (a:CyNew {name: 'x'})-[r:CyR {f: COUNT { (n)-[:NEXT]->(
 7349df1153e3	3cded610076ee334	-	UNWIND [1, 1, 2] AS i WITH i, count(*) AS c WHERE count(DISTINCT i) = 1 RETURN i, c
+73529da230ac	186a8ef4228c9aa2	-	WITH collect({year: 2020}) AS l RETURN localtime(l[0])
 735b5ddd8f62	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY size([(q)-->(m1) WHERE size([w2 IN [m1] WHERE p
 735e9878f0dc	7fb85ea00daac9e7	-	WITH ['P-106751991167300DT-55809S'] AS l UNWIND l AS s RETURN duration(s)
 73632a6f8ba6	abfe97938d9b7d4a	-	MATCH (n:Person) MERGE (m {f: (n)-->()})
@@ -7371,6 +7373,7 @@ ce148cfb9041	a6766db2e458fa20	-	MATCH p = (:Person {name: 'Laurence'})-[:KNOWS*]
 ce170f0c3b3c	ea430693ddbc5421	-	MATCH (n:T) RETURN [x IN CASE WHEN n.vn > 1 THEN {a: 1} ELSE 1 END | x] AS r
 ce1af2315041	b052fb3a937a0fd7	-	UNWIND [1, 1, 2] AS i CALL (i) { UNWIND [i, i] AS y WITH DISTINCT y RETURN y AS j } RETURN i, j
 ce2b9df85cd3	e30064b1a6cd77aa	-	MATCH (n:CyTemporal) RETURN toString(n.later) ORDER BY n.later
+ce2d4ae7f725	d462ee22b6a8e825	-	UNWIND $l AS m RETURN localtime(m)
 ce45484556a7	3758c094ed1a51c1	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY EXISTS { MATCH (q) ((a)-->(b))+ () RETURN q AS x1 },
 ce48fce68706	d0fa7b83d54d6be6	-	RETURN EXISTS { UNWIND [1, 2, 3] AS j RETURN j }
 ce4efc3e137c	ac33ffc63e6e1e56	-	RETURN [range(0, 3), range(10, 4, -3), range(1, 0)]

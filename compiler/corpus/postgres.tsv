@@ -3148,6 +3148,7 @@
 56afe13c56d9	505dc59ab4194948	-	MATCH (n:Person) WITH n ORDER BY (n)-[:KNOWS]->(), n.name RETURN n.name
 56b584c2d299	97ca1af89dea0f70	-	MATCH (n:CyWrite) RETURN count(DISTINCT [n.k])
 56b5bb93bd99	4d6f6cbe1b8bb4c1	-	MERGE (n:CyWrite {id: 3, a: $p})
+56b766642658	f2a4d23e40403ee2	-	WITH collect({year: 2020}) AS l RETURN localtime(l[0])
 56b7f0941ec7	51dc716331f7f53b	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY
 56c4064059b7	ebcf0e3964522fc4	-	RETURN [1, 2, 3]['1']
 56ca95442d25	157043d29d729dc9	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE EXISTS { (q)-->(m1) WHERE COUNT { MATCH (m1) ((p)-->(b))
@@ -8230,6 +8231,7 @@ e1600321fcef	d1c4121cfb6dd229	-	MATCH (p:Person) RETURN DISTINCT COUNT { (p)-->(
 e1679ca1dfe8	bfa0a18ced2ab865	-	UNWIND [1e-200] AS e RETURN [0.0 ^ e, 2.0 ^ e, 0.0 ^ -e, 10.0 ^ (e * 1e200), 1e-200 ^ 2, 1e-200 ^ 0.
 e1685426b872	de3683f7f3275f63	-	MATCH (n:CyTemporal) WITH datetime(n.at) AS t RETURN {timezone: t.timezone, offsetMinutes: t.offsetM
 e16aee001502	00eb7a3e07b76479	-	UNWIND [1, 2] AS x RETURN x, [y IN collect(x) | y + x] AS l ORDER BY x
+e16c8714bd37	d364df6508785c99	-	WITH collect({hour: 1, month: null}) AS l RETURN time(l[0])
 e1790035b914	5084d9f5c9b95866	-	MATCH (m1:Movie) CALL { WITH m1 MATCH (m1)-[]->(m1) RETURN m1 AS y } RETURN y
 e17ba9b42a59	72d8f3237e1b5267	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { (q)-->(m1) WHERE EXISTS { MATCH (m1)-->() WHERE
 e17e345b3986	1dafce3dd06c0c0a	-	RETURN round(2.5, 0, 'up')
@@ -8429,6 +8431,7 @@ e640d25269ac	4d6f6cbe1b8bb4c1	-	CREATE (n:CyWrite {b: [$i]})
 e6480edc4f02	72d8f3237e1b5267	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1)-->()
 e654561685cb	1c94300cec51d7ba	-	CREATE CONSTRAINT ON (p:Person) ASSERT (p.email) IS UNIQUE
 e65527b8de06	5a25f4f71d2d6296	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE COUNT { MATCH (q)-->(m1) WHERE EXISTS { (m1) ((p)-->(b))
+e6562f259bd8	0b512f92cb3a031e	-	UNWIND $l AS m RETURN localtime(m)
 e656bc4abc84	b7adb683a5f950f0	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) CALL (*) { MATCH (m1:Movie) RETURN m1.title AS y
 e65c1ac254a0	c935a359d28a156f	-	RETURN 1 IN $l
 e66a1cd19340	8f963d42d0be8ea1	-	WITH datetime({year: 1984, month: 10, day: 11, hour: 12, timezone: '+01:00'}) AS otherDate, datetime

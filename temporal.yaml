@@ -432,6 +432,17 @@ cases:
       - only: [neo4j, sql]
         cypher: "UNWIND [{hour: 1, date: date('2024-01-01')}] AS m RETURN time(m)"
         error: true
+      - note: "One the compiled SQL reads as the statement runs, where the steps above are refused as they compile: an item of a list the statement collects, or of one a parameter gives, its field of a date JSON's null too."
+        only: [sql]
+        cypher: "WITH collect({year: 2020}) AS l RETURN localtime(l[0])"
+        error: true
+      - only: [sql]
+        cypher: "WITH collect({hour: 1, month: null}) AS l RETURN time(l[0])"
+        error: true
+      - only: [sql]
+        cypher: "UNWIND $l AS m RETURN localtime(m)"
+        parameters: {l: [{hour: 1, weekDay: null}]}
+        error: true
       - only: [neo4j, sql]
         cypher: "WITH 2 AS d RETURN localtime({hour: 1, day: d})"
         error: true
