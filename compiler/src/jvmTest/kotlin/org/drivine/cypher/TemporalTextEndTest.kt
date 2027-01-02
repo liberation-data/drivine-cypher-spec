@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  * (liberation-data/drivine-cypher-spec#1051). Oracle's `$` matches before a line break that ends the text too, so on Oracle
  * `'2020-01-01\n'`, read from a row, a parameter or the store, passed as a date and gave one, as each other kind did, where
  * Neo4j 2026.11.0 fails it (22007>22N36) and Postgres and SQLite give null, as for any text of no kind's pattern. Oracle's
- * test of a text's kind, and of its year from 1000 on, ends at `\z`, as SQLite's does; Postgres's `$` is the text's end alone.
+ * test of a text's kind, and of its year from 1600 on (its `adPattern`), ends at `\z`, as SQLite's does; Postgres's `$` is the text's end alone.
  * The patterns that read part of a text already tested, its offset or a duration's time, are as they were.
  */
 class TemporalTextEndTest {
@@ -28,11 +28,17 @@ class TemporalTextEndTest {
         "MATCH (p:Z) SET p.d = $function(p.s) RETURN toString(p.d)",
     )
 
+    /**
+     * A date's base of no kind the statement knows, of a function with a date: tested first as of a year from 1000 on, read as
+     * it is, and then as of its kind (`Temporals.ofKinds`).
+     */
+    private fun based(function: String) = "MATCH (p:Z) RETURN toString($function({date: p.s, day: 5}))".takeIf { function in setOf("date", "localdatetime", "datetime") }
+
     /** The texts of [sql] that a pattern ends with `$` in: each SQL text but the JSON path `'$'`. */
     private fun endingWithDollar(sql: String) =
         Regex("'([^']*+(?:''[^']*+)*+)'").findAll(sql).map { it.groupValues[1] }.filter { it.endsWith("$") && it != "$" }.toSet()
 
-    /** Whether [pattern] tests the whole of a text as of a kind: a kind's own pattern, or its test of a year from 1000 on. */
+    /** Whether [pattern] tests the whole of a text as of a kind: a kind's own pattern, or its test of a year from 1000 (Oracle's 1600) on. */
     private fun ofKind(pattern: String) = listOf("^-?[0-9]{4}", "^[1-9][0-9]{3}", "^(1[6-9]|[2-9][0-9])[0-9]{2}", "^[0-9]{2}:", "^(-?)P").any(pattern::startsWith)
 
     @Test
@@ -45,6 +51,12 @@ class TemporalTextEndTest {
             // The kind's own test, where the text is read as one.
             val kind = Temporal.entries.first { it.function == function }
             if ("'${kind.pattern.removeSuffix("$")}\\z'" !in sql) wrong += "$cypher: no ${kind.pattern} ending at \\z"
+        }
+        // The test of a base's year from 1600 on, where Oracle's calendar is Gregorian, ends at the text's end too.
+        for (compiler in oracles) for (cypher in functions.mapNotNull(::based)) {
+            val sql = compiler.compile(cypher, emptyMap()).sql
+            endingWithDollar(sql).filter(::ofKind).takeIf { it.isNotEmpty() }?.let { wrong += "$cypher: $it" }
+            if ("'^(1[6-9]|[2-9][0-9])[0-9]{2}-[0-9]{2}-[0-9]{2}\\z'" !in sql) wrong += "$cypher: no year from 1600 on ending at \\z"
         }
         assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
     }
