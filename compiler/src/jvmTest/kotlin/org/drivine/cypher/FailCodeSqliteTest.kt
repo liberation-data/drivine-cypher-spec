@@ -267,6 +267,8 @@ class FailCodeSqliteTest {
             "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, null], 0][n.n - 1] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) WITH n, [[[]], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
             "MATCH (n:P {id: 1}) WITH n, [[{}], 0][n.n - 1] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[date('2020-01-01'), {a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[date('2020-01-01'), {a: 1}], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.PROPERTY_LIST,
             "MATCH (n:P {id: 1}) WITH n, [{l: [{a: 1}]}, 0][n.n - 1] AS m SET n.x = m.l" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, null], 0][n.n - 1] AS v CREATE (:Q {x: v})" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) WITH n, [[[1], {a: 1}], 0][n.n - 1] AS v MERGE (q:Q {k: 1}) SET q.x = v" to FailCode.PROPERTY_LIST,

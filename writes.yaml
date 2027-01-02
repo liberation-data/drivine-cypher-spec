@@ -3309,6 +3309,11 @@ cases:
         error: true
       - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, n], 0][size(n.q) - 1] AS v SET n.p = v"
         error: true
+      - note: "A temporal value first is no map: Neo4j fails the list with 22N39."
+        cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[date('2020-01-01'), {a: 1}], 0][size(n.q) - 1] AS v SET n.p = v"
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[date('2020-01-01'), {a: 1}], 0][size(n.q) - 1] AS v SET n += {p: v}"
+        error: true
       - note: "Of a map of properties, the code is a value's own first item's: a list of maps in a map the value holds is none of its lists, so the first two are 22N39 and the last two 22N01 (drivine-cypher-spec#1057)."
         cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, {b: [{c: 1}]}], 0][size(n.q) - 1] AS v SET n += {p: v}"
         error: true
@@ -3346,6 +3351,13 @@ cases:
         cypher: "UNWIND $rows AS row WITH {d: date(row.s)} AS m MATCH (n:CyWrite {id: 1}) SET n.d = m.d, n.l = [m.d, date('2026-01-06')] RETURN [toString(n.d), [x IN n.l | toString(x)]]"
         parameters: {rows: [{s: "2026-01-05"}]}
         rows: [["2026-01-05", ["2026-01-05", "2026-01-06"]]]
+      - note: "A text that holds a list of maps' JSON is a text, and a key that holds a colon or a brace is a key, stored."
+        cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.s = row.s, n += {t: row.s}, n += row.props RETURN [n.s, n.t, n.`k:[{`]"
+        parameters: {rows: [{s: "[{\"a\": 1}]", props: {"k:[{": [1, 2]}}]}
+        rows: [["[{\"a\": 1}]", "[{\"a\": 1}]", [1, 2]]]
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n += row.props"
+        parameters: {rows: [{props: {"k:[{": [1], "a": [{"b": 1}]}}]}
+        error: true
       - note: "A row that is a property is written, and one a WHERE leaves out fails nothing."
         cypher: "UNWIND $rows AS row WITH row WHERE row.id = 1 MATCH (n:CyWrite {id: row.id}) SET n += row.props RETURN [n.p, n.f]"
         parameters: {rows: [{id: 1, props: {p: [1, 2], f: 1.5}}, {id: 2, props: {p: {a: 1}}}]}
