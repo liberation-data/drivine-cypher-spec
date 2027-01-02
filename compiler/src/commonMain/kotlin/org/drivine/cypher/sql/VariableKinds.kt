@@ -998,9 +998,11 @@ internal class VariableKinds(
         }
     }
 
-    /** The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s `SET`). */
-    private fun notProperty(what: String) =
-        CompilerException("A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j.")
+    /**
+     * The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s
+     * `SET`): a refusal carries no code, so a list's is the same whichever item comes first.
+     */
+    private fun notProperty(what: String) = CompilerException(propertyRefusal(what).message)
 
     /**
      * Refuses each entry of [properties], a map written of the properties a write makes or sets, as [stored] refuses a property;

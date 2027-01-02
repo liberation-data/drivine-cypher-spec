@@ -19,7 +19,7 @@ failures:
       gqlStatus: "22G03"
       causes: ["22N01"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "A value of a kind an operator, a condition, an index or a key doesn't take: `true + 1`, `WHERE 1`, `[1][n.name]`, `n.n.foo`."
+      meaning: "A value of a kind an operator, a condition, an index or a key doesn't take: `true + 1`, `WHERE 1`, `[1][n.name]`, `n.n.foo`; and a property that is a map, or a list whose first item is a map, whatever follows it: `SET n.x = [{a: 1}, [1]]`."
     - code: "22G03>22N27"
       name: "ENTITY_TYPE"
       gqlStatus: "22G03"
@@ -43,7 +43,7 @@ failures:
       gqlStatus: "22G03"
       causes: ["22N39"]
       neo4j: "Neo.ClientError.Statement.TypeError"
-      meaning: "A list no property holds: of more than one kind, of lists or maps, or holding null: `SET n.x = [1, 'a']`."
+      meaning: "A list no property holds whose first item is no map: of more than one kind, holding a list, or a map after another item, or holding null: `SET n.x = [1, 'a']`, `SET n.x = [[1], {a: 1}]`."
     - code: "22N38>22N01"
       name: "ARGUMENT_TYPE"
       gqlStatus: "22N38"

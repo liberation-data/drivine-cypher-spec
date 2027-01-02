@@ -69,6 +69,36 @@ class FailCodeSqliteTest {
     }
 
     @Test
+    fun `a map of properties two of whose values fail with different codes carries the code of the value SQLite tests first`() {
+        // Neo4j 2026.11.0 fails such a map with the code of the value it meets first in its own hash order of the keys, neither
+        // written nor sorted (`{b: [[1]], q: [{x: 1}]}` gives 22N01, q first), and that order moves with how the map was made: a
+        // parameter's `{a: 1, y: [[1]], b: [{x: 1}]}` 22N39, the same map written or read from a row 22N01 (drivine-cypher-spec#1057).
+        // No store follows it: SQLite's and Postgres's run-time test gives 22N01 where any value's first item is a map, else the
+        // code of the first value that fails; Oracle's, of the first value in the text, past values that are scalars, lists of
+        // scalars or maps of them; a map given, of its first value that fails, as written. Pinned here, each with Neo4j's code.
+        val wrong = mutableListOf<String>()
+        val row = "MATCH (n:P {id: 1}) WITH n, [%s, 0][n.n - 1] AS m SET n += m"
+        val given = "MATCH (n:P {id: 1}) SET n += ${'$'}m"
+        val cases = listOf(
+            // The statement, its parameters, Neo4j's code and SQLite's.
+            Triple(row.format("{a: [[1]], b: [{x: 1}]}"), emptyMap<String, Any?>(), FailCode.PROPERTY_LIST to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{b: [{x: 1}], a: [1, null]}"), emptyMap(), FailCode.PROPERTY_LIST to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{b: [[1]], q: [{x: 1}]}"), emptyMap(), FailCode.TYPE_MISMATCH to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{w: [[1]], p: [{a: 1}]}"), emptyMap(), FailCode.TYPE_MISMATCH to FailCode.TYPE_MISMATCH),
+            Triple(row.format("{b: {x: 1}, a: [[1]]}"), emptyMap(), FailCode.PROPERTY_LIST to FailCode.PROPERTY_LIST),
+            Triple(given, mapOf("m" to linkedMapOf("b" to listOf(listOf(1)), "a" to listOf(mapOf("x" to 1)))), FailCode.TYPE_MISMATCH to FailCode.PROPERTY_LIST),
+            Triple(given, mapOf("m" to linkedMapOf("b" to listOf(mapOf("x" to 1)), "a" to listOf(1, null))), FailCode.PROPERTY_LIST to FailCode.TYPE_MISMATCH),
+        )
+        for ((statement, parameters, codes) in cases) SqliteStore().use { store ->
+            store.run(seed)
+            val outcome = store.run(statement, parameters)
+            val read = if (outcome.startsWith("fails: ")) FailCode.of(outcome) else null
+            if (read != codes.second) wrong += "$statement $parameters: ${codes.second.code} wanted (Neo4j's ${codes.first.code}), ${read?.code} read, of $outcome"
+        }
+        assertTrue(wrong.isEmpty(), wrong.joinToString("\n"))
+    }
+
+    @Test
     fun `a statement over no rows fails nothing`() {
         SqliteStore().use { store ->
             store.run(seed)
@@ -224,6 +254,34 @@ class FailCodeSqliteTest {
             "MATCH (n:P {id: 1}) SET n.x = [n.n, null]" to FailCode.PROPERTY_LIST,
             "MATCH (n:P {id: 1}) WITH n, [1, {a: n.n}][n.n] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) WITH n, [1, {a: 1}][n.n - 1] AS v SET n = v" to FailCode.TYPE_MISMATCH,
+            // A list no property holds read from a row: Neo4j's code is its first item's, 22N01 where that is a map, whatever
+            // follows, and 22N39 for any other (drivine-cypher-spec#1057).
+            "MATCH (n:P {id: 1}) WITH n, [[{a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[[1]], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[[1], {a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, [1]], 0][n.n - 1] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[1, {a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[1, [1]], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [['a', {a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[null, {a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, null], 0][n.n - 1] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[[]], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[{}], 0][n.n - 1] AS v SET n.x = v" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[date('2020-01-01'), {a: 1}], 0][n.n - 1] AS v SET n.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[date('2020-01-01'), {a: 1}], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [{l: [{a: 1}]}, 0][n.n - 1] AS m SET n.x = m.l" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, null], 0][n.n - 1] AS v CREATE (:Q {x: v})" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[[1], {a: 1}], 0][n.n - 1] AS v MERGE (q:Q {k: 1}) SET q.x = v" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, [1]], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[{a: 1}, null], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [[null, {a: 1}], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, {x: [[{a: 1}], 0][n.n - 1]} AS m SET n = m {.x}" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, {x: [[[1], {a: 1}], 0][n.n - 1]} AS m SET n += m {.x}" to FailCode.PROPERTY_LIST,
+            // Of a map of properties, a value's own first item: a list of maps in a map the value holds is none of its lists.
+            "MATCH (n:P {id: 1}) WITH n, [[1, {b: [{c: 1}]}], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[1, 2], 0][n.n - 1] AS w, [[[1], {b: [{c: 1}]}], 0][n.n - 1] AS v SET n += {w: w, x: v}" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[1, 2], 0][n.n - 1] AS w, [[{a: 1}, [1]], 0][n.n - 1] AS v SET n += {w: w, x: v}" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [{b: [{c: 1}]}, 0][n.n - 1] AS v SET n += {x: v}" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) DELETE n" to FailCode.DELETE_CONNECTED,
             "MATCH (n:P {id: 2}) DETACH DELETE n RETURN n.name" to FailCode.DELETED_ENTITY,
             "MATCH (n:P {id: 2}) WHERE 1 = 1 DETACH DELETE n RETURN toString(n)" to FailCode.DELETED_ENTITY,

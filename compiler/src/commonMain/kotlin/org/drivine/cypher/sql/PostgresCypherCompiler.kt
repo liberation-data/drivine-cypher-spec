@@ -730,13 +730,23 @@ class PostgresCypherCompiler(
      * apart, whole and fractional numbers one, a tag by its kind. A map of properties has its first such value's number.
      */
     override fun unstorableItem(json: String, entries: Boolean): String {
-        fun tag(x: String) = "COALESCE($x ->> '${ValueLayout.KIND}' IN ($tagWords) AND jsonb_typeof($x -> '${ValueLayout.TEXT}') = 'string', false)"
-        fun item(x: String) = "CASE jsonb_typeof($x) WHEN 'object' THEN CASE WHEN ${tag(x)} THEN 0 ELSE $UNSTORABLE_MAP END " +
-            "WHEN 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(ui) = 'array' OR jsonb_typeof(ui) = 'object' AND NOT ${tag("ui")}) THEN $UNSTORABLE_NESTED " +
+        fun item(x: String) = "CASE jsonb_typeof($x) WHEN 'object' THEN CASE WHEN ${unstorableTag(x)} THEN 0 ELSE $UNSTORABLE_MAP END " +
+            "WHEN 'array' THEN (SELECT CASE WHEN bool_or(jsonb_typeof(ui) = 'array' OR jsonb_typeof(ui) = 'object' AND NOT ${unstorableTag("ui")}) THEN $UNSTORABLE_NESTED " +
             "WHEN COUNT(DISTINCT CASE jsonb_typeof(ui) WHEN 'object' THEN ui ->> '${ValueLayout.KIND}' WHEN 'null' THEN NULL ELSE jsonb_typeof(ui) END) > 1 THEN $UNSTORABLE_MIXED ELSE 0 END " +
             "FROM jsonb_array_elements($x) ui) ELSE 0 END"
         return if (!entries) item(json)
         else "CASE WHEN jsonb_typeof($json) = 'object' THEN COALESCE((SELECT uc.c FROM (SELECT ${item("ue.value")} AS c FROM jsonb_each($json) ue) uc WHERE uc.c > 0 LIMIT 1), 0) ELSE 0 END"
+    }
+
+    /** Whether the JSON [x], a map, is a temporal value's tag: its kind a tag's word and its text a text ([unstorableItem]). */
+    private fun unstorableTag(x: String) = "COALESCE($x ->> '${ValueLayout.KIND}' IN ($tagWords) AND jsonb_typeof($x -> '${ValueLayout.TEXT}') = 'string', false)"
+
+    /** A list's first item read by its index, which of no list is null; of a map of properties, each value's. */
+    override fun mapFirstItem(json: String, entries: Boolean): String {
+        fun first(x: String) = "COALESCE(jsonb_typeof(($x -> 0)) = 'object' AND NOT ${unstorableTag("($x -> 0)")}, false)"
+        return if (!entries) first(json)
+        // No non-object reaches `jsonb_each`, which fails on one, whatever order the planner tests in: as [nullItem]'s.
+        else "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof($json) = 'object' THEN $json END) mf WHERE ${first("mf.value")})"
     }
 
     /**
