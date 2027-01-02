@@ -6021,9 +6021,7 @@ abstract class SqlCypherCompiler(
                     // A map written, or a list written that holds one or a list, is no property, as Neo4j refuses it, and as drivine's saves do.
                     val written = item.value
                     if (written is Expression.MapLiteral || written is Expression.ListLiteral && written.items.any { it is Expression.MapLiteral || it is Expression.ListLiteral }) {
-                        // Its code by its first item, as Neo4j's ([unstorableListCode]): VariableKinds.stored refuses the list so too.
-                        val mapFirst = (written as? Expression.ListLiteral)?.items?.firstOrNull() is Expression.MapLiteral
-                        throw CompilerException(propertyRefusal(if (written is Expression.MapLiteral) "a map" else "a list of maps or lists", mapFirst).message)
+                        throw CompilerException(notProperty(if (written is Expression.MapLiteral) "a map" else "a list of maps or lists"))
                     }
                     evaluateWritten(item.value, entries = false, target = row) { scope -> comparable(json(expression(item.value, scope))) }
                     if (table == nodes && item.key == Stamps.PROPERTY) execute("UPDATE $nodes SET stamp = ${text(VALUE)} WHERE nid = $row")
@@ -16566,7 +16564,7 @@ internal fun propertyRefusal(what: String, mapFirst: Boolean = false) =
  * the wrong type (22N01), whatever follows it, as `[{a: 1}, [1]]` and `[{a: 1}, null]`; any other, whose first item is a
  * list, null, or a number, a text, a truth value or a temporal value followed by an item that is none of its kind, holds
  * what no property holds (22N39), as `[[1], {a: 1}]`, `[null, {a: 1}]` and `[1, {a: 1}]`. The one rule of the run-time test
- * (`SqlCypherCompiler.UNSTORABLE_MAP_FIRST`), of a value given (`unstorable`) and of a list written (`VariableKinds.stored`, the
- * `SET`'s check).
+ * (`SqlCypherCompiler.UNSTORABLE_MAP_FIRST`) and of a value given (`unstorable`); a list written is refused when compiling,
+ * which carries no code (`VariableKinds.stored`, the `SET`'s check).
  */
 internal fun unstorableListCode(mapFirst: Boolean) = if (mapFirst) FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST

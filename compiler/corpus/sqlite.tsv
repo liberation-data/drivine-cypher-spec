@@ -748,6 +748,7 @@
 144ca2bb1f23	f011114f7552cde2	-	MATCH (p:Person) WITH p.name AS name WHERE p.born < 1965 RETURN name ORDER BY name
 144f4cb18ce7	fa8a2645676099fc	-	UNWIND [[1.0e-200], [0], [1], [1.0], [1.0e200], [-1.0e200]] AS l WITH l, count(*) AS c RETURN count(
 14525d457288	5bf9d53130b5775c	-	RETURN toString(date({year: 1500, week: 10, dayOfWeek: 3}))
+14580db0c97b	9167e722f6617daa	-	MATCH (n:CyWrite {id: 1}) WITH n, [[1, 2], 0][size(n.q) - 1] AS w, [[[1], {b: [{c: 1}]}], 0][size(n.
 1465a1983dc2	624839f6693a7f46	-	RETURN date({date: date('2024-03-15'), day: 32})
 146c9d461a16	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { MATCH (q)-->(m1) RETURN m1 AS x1 ORDER BY
 147be4b58553	6e21d600fd7d9bc1	-	MATCH (:Person {name: 'Keanu'}) ((x)-[r:ACTED_IN]->(m) WHERE r.role = 'Neo' AND NOT (m)<-[:ACTED_IN]
@@ -850,6 +851,7 @@
 170f8e052033	e420f75785732441	-	UNWIND ['b', 'B', 'a'] AS t RETURN DISTINCT t ORDER BY coalesce(toLower(toUpper(trim(t))), toUpper(t
 17205681db4b	00a19ec9d174aa51	-	MATCH (n:CyWrite {id: 'a'}) SET n.f = n {.id} RETURN n.id
 173959a0519e	4647b71ec639f049	-	MATCH (n:CyTemporal) RETURN [toString(duration.between(n.day, n.next)), toString(duration.between(n.
+174885b9a350	eb5d6c45383e5515	-	MATCH (n:CyWrite {id: 1}) WITH n, [[1, 2], 0][size(n.q) - 1] AS w, [[{a: 1}, [1]], 0][size(n.q) - 1]
 174a54d5e1d0	33340c7d84cf7b6f	-	MATCH (p:Person {name: 'Keanu'}) UNWIND labels(p) AS l WITH l ORDER BY l RETURN toString(collect(l))
 174f820e7127	92c6f52ae41f8268	-	MATCH (n:CyWrite) RETURN n.k ORDER BY n.k
 175ecc6e9a0c	73aa44448b3e3ac2	-	CREATE (:CyWrite:A {name: 'a'})-[:T]->(:CyWrite:B {name: 'b'})
@@ -3741,6 +3743,7 @@
 688154e7e10b	1c94300cec51d7ba	-	CREATE RANGE INDEX IF NOT EXISTS FOR (n:ContentElement) ON (n.root_document_id, n.ordinal)
 688173ac45be	1a7d75d837dbd6ab	-	WITH 0.0 / 0.0 AS h RETURN localtime({hour: h})
 6889502ee3ea	40c8ba0682fb7af3	-	MATCH (n) WHERE NOT n:Code RETURN coalesce(n.title, n.name) AS k, EXISTS { MATCH (n:Movie) WHERE n.r
+689807bb1c54	992c676f235ee918	-	MATCH (n:CyWrite {id: 1}) WITH n, [[1, {b: [{c: 1}]}], 0][size(n.q) - 1] AS v SET n += {p: v}
 68ae5a574387	4c526c92ed66a90a	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RETURN q.name AS name ORDER BY COUNT { MATCH (q)-->(m1
 68bc710cd806	e9a95fcd33b9c3ee	-	MATCH (p:Person) WITH DISTINCT p AS q ORDER BY COUNT { MATCH (q)-->(m1) CALL (m1) { RETURN m1 AS x2
 68c04466adc9	92632f83f955650b	-	MATCH (q:Person {name: 'Carrie'})-[:ACTED_IN]->(m1) RETURN m1.title AS title, COUNT { CALL () { UNWI
@@ -4860,6 +4863,7 @@
 87f39ae4208d	8d465cea09318a9f	-	WITH 9007199254740993 AS x UNWIND [10] AS y RETURN [9007199254740993 % 10, x % 10, x % y, -900719925
 87f71ecddf65	2be29a94f6c8423c	-	UNWIND [{a: {b: 1}}] AS n RETURN [n.a['b']]
 87faba439dc1	124172f93711e208	search	search: {"labels":["Chunk"],"properties":["text"],"query":"near about"}
+880535524fc7	2374c6f19f0f0a83	-	MATCH (n:CyWrite {id: 1}) WITH n, [{b: [{c: 1}]}, 0][size(n.q) - 1] AS v SET n += {p: v}
 88074c5da7b3	50ea3fdf205b4245	vector	vector: {"labels":["Doc","Chunk"],"property":"embedding","similarity":"COSINE","size":3,"topK":10,"p
 880d23d5edf2	9095402bde85a9af	-	MATCH (n:CyWrite) RETURN (n.n AND true) + 1
 880f50b7a558	73f65d4db6da341a	-	MATCH (p:Person) WITH p AS q, count(*) AS c WHERE COUNT { MATCH (q)-->(m1) CALL { WITH m1 MATCH (m1)

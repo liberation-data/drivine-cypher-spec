@@ -245,6 +245,11 @@ class FailCodeSqliteTest {
             "MATCH (n:P {id: 1}) WITH n, [[null, {a: 1}], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.PROPERTY_LIST,
             "MATCH (n:P {id: 1}) WITH n, {x: [[{a: 1}], 0][n.n - 1]} AS m SET n = m {.x}" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) WITH n, {x: [[[1], {a: 1}], 0][n.n - 1]} AS m SET n += m {.x}" to FailCode.PROPERTY_LIST,
+            // Of a map of properties, a value's own first item: a list of maps in a map the value holds is none of its lists.
+            "MATCH (n:P {id: 1}) WITH n, [[1, {b: [{c: 1}]}], 0][n.n - 1] AS v SET n += {x: v}" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[1, 2], 0][n.n - 1] AS w, [[[1], {b: [{c: 1}]}], 0][n.n - 1] AS v SET n += {w: w, x: v}" to FailCode.PROPERTY_LIST,
+            "MATCH (n:P {id: 1}) WITH n, [[1, 2], 0][n.n - 1] AS w, [[{a: 1}, [1]], 0][n.n - 1] AS v SET n += {w: w, x: v}" to FailCode.TYPE_MISMATCH,
+            "MATCH (n:P {id: 1}) WITH n, [{b: [{c: 1}]}, 0][n.n - 1] AS v SET n += {x: v}" to FailCode.TYPE_MISMATCH,
             "MATCH (n:P {id: 1}) DELETE n" to FailCode.DELETE_CONNECTED,
             "MATCH (n:P {id: 2}) DETACH DELETE n RETURN n.name" to FailCode.DELETED_ENTITY,
             "MATCH (n:P {id: 2}) WHERE 1 = 1 DETACH DELETE n RETURN toString(n)" to FailCode.DELETED_ENTITY,

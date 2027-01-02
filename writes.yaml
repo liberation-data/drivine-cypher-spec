@@ -3309,6 +3309,15 @@ cases:
         error: true
       - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, n], 0][size(n.q) - 1] AS v SET n.p = v"
         error: true
+      - note: "Of a map of properties, the code is a value's own first item's: a list of maps in a map the value holds is none of its lists, so the first two are 22N39 and the last two 22N01 (drivine-cypher-spec#1057)."
+        cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, {b: [{c: 1}]}], 0][size(n.q) - 1] AS v SET n += {p: v}"
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, 2], 0][size(n.q) - 1] AS w, [[[1], {b: [{c: 1}]}], 0][size(n.q) - 1] AS v SET n += {w: w, p: v}"
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, 2], 0][size(n.q) - 1] AS w, [[{a: 1}, [1]], 0][size(n.q) - 1] AS v SET n += {w: w, p: v}"
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [{b: [{c: 1}]}, 0][size(n.q) - 1] AS v SET n += {p: v}"
+        error: true
       - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n += row"
         parameters: {rows: [{p: 1}, {p: {a: 1}}]}
         error: true

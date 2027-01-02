@@ -3495,6 +3495,7 @@
 60741a95065c	d283aab823b5d7fb	-	RETURN [1] + [[2, 3]][0]
 607cc1256cb1	5bf44556bdd14a55	-	MATCH (:Person)-[r:ACTED_IN]->() RETURN r.role AS role, {role: r.role, n: count(*)} AS n ORDER BY ro
 607ed1a47f91	83a20897c6e719fd	-	CALL { RETURN [1, 2] AS l UNION RETURN [1, 'a'] AS l } RETURN toString(l)
+608318e6eca1	c58db06ab5ab6e62	-	MATCH (n:CyWrite {id: 1}) WITH n, [{b: [{c: 1}]}, 0][size(n.q) - 1] AS v SET n += {p: v}
 60853292daae	8803c29a92318065	-	MATCH (n:CyWrite) OPTIONAL MATCH (n)-[r]->() RETURN [n.k, r.i] ORDER BY n.k, r.i
 6088cfa7d861	1d3e1cee53c66b11	-	RETURN duration('PT-1.999999999S') * 4611686018427387905
 608991a82fd3	3861d3694a27fca4	-	RETURN NOT 'a'
@@ -7583,6 +7584,7 @@ d09ee1aa340a	de3c0354adfef150	-	MATCH (n) RETURN [(n)-->(m $p) | m]
 d0a7af6c3f8c	d3e7ac2b1671e85b	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND EXISTS { (q)-->() WHERE p.name IS NOT NULL } RETUR
 d0b60bdf51bd	921ee811c6bc48b1	-	MATCH (p:Person) WITH p AS q WHERE size([w1 IN [q] WHERE size([(w1) ((p)-->(b))+ () | 1]) > 0]) > 0
 d0b81f980996	7ece5c18bb9b7c4d	-	MATCH (p:Person) WITH DISTINCT p AS q WHERE size([w1 IN [q] WHERE size([(w1) ((p)-->(b))+ () | 1]) >
+d0be1e433e6c	784215dda2855af7	-	MATCH (n:CyWrite {id: 1}) WITH n, [[1, 2], 0][size(n.q) - 1] AS w, [[[1], {b: [{c: 1}]}], 0][size(n.
 d0bfd236ddbb	4e7dce70fdbf6e8d	-	MATCH (n:CyWrite) MERGE (m:CyMade {id: n.id}) ON CREATE SET m.f = NOT (n)-[:NEXT]->() RETURN [n.id,
 d0dacaa1a1ab	0add320ae02da9a2	-	MATCH (n:A) WITH n, n AS m RETURN head([n]) < head([m]) AS r
 d0e1044591e0	6cab5c17da7199fc	-	MATCH (:CyWrite {i: 2})-[r:DS]->() RETURN count(r)
@@ -7763,6 +7765,7 @@ d5d40276aa90	1787f3f3f9ab96b5	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p RE
 d5e1e64b910b	617ed8a60218db5f	-	RETURN [toFloat('1_e5'), toFloat('_1'), toFloat('1_'), toFloat('1__0'), toFloat('0_1'), toFloat('9_2
 d5e4c99e8fe0	3648a50cfdc7113d	-	CALL { UNWIND [{a: null}] AS x RETURN x.a AS v UNION ALL RETURN [10] AS v } RETURN collect(v) AS c,
 d5f0c9a60f27	f39570cd01254ba1	-	UNWIND [3, 1, 2] AS x WITH percentileDisc(x, 0.5) AS m RETURN m * 10 AS r
+d5f48a396704	bae2273b2110e03f	-	MATCH (n:CyWrite {id: 1}) WITH n, [[1, 2], 0][size(n.q) - 1] AS w, [[{a: 1}, [1]], 0][size(n.q) - 1]
 d608751497ac	54d1c8fcf41ef457	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND size([(q)-->(m1) WHERE EXISTS { (m1) ((p)-->(b))+
 d60b353f9305	d75930e093be68c2	-	MATCH (p:Person) MATCH (q:Person) WHERE q = p AND size([w1 IN [q] WHERE size([w2 IN [w1] WHERE p.nam
 d60e672df04a	c3e308533807fc6e	-	MATCH (p:Person) WITH p AS q, count(*) AS c ORDER BY EXISTS { MATCH (q)-->(x) WHERE (x)<--(p) }, q.n
@@ -7892,6 +7895,7 @@ d90af5c6b526	017ac5f9c6ef8a13	-	UNWIND [1, 2, 3] AS o RETURN o, NOT EXISTS { UNW
 d912493809ad	68260b08f334126d	-	MATCH (s:CyWrite {id: 1}) MERGE (n:CyWrite {x: s.none})
 d926be765853	655d66ca7ccf82b0	-	MATCH (p:Person)-[r]->() MATCH (q:Person) WHERE EXISTS { (q) (()-[r]->())+ () } RETURN q.name
 d929f8f51bd5	ee515bb94f92e831	-	MATCH (n:CyWrite) SET n.z = (size([x IN $m | x]) = 1)
+d9355358b018	738e8a1037d0234a	-	MATCH (n:CyWrite {id: 1}) WITH n, [[1, {b: [{c: 1}]}], 0][size(n.q) - 1] AS v SET n += {p: v}
 d93bb9149e17	2e6a29a82411775c	-	MATCH (n:CyTemporal {id: 'r'}) RETURN datetime.truncate('second', n.z, {nanosecond: n.ns})
 d93e3fd23175	8415a8927b1dd187	-	MATCH (n:CyWrite) WHERE (toFloat(n.vb)) IS NULL DETACH DELETE n
 d942aa42a33e	589482dc31af46fb	-	MATCH (a:CyWrite {k: 'a'}) UNWIND [1, 2] AS i MERGE (a)-[r:T]->(a) DELETE r WITH r, count(*) AS c RE
