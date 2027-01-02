@@ -2,7 +2,9 @@
 # Neo4j's full-text index does. See README.md.
 #
 # A search is a label, the properties of its full-text index, a query as a user writes it, and topK, the most hits it
-# gives, as a library's loadMatching takes them, with no threshold. It names its hits by their `id` property.
+# gives, as a library's loadMatching takes them, with no threshold. It names its hits by their `id` property. Where the
+# root has more labels than the index's, `labels` gives the others: they keep some of the index's hits, each scored as the
+# index scores it, against the best of those kept (liberation-data/drivine-cypher-spec#1024).
 #
 # The stores are neo4j, memgraph, falkordb, postgres, oracle, oracle-text and sqlite. `oracle` is Oracle with no full-text
 # index made, which Drivine scores by BM25; `oracle-text` is Oracle with the index made, which is Oracle Text and scores
@@ -34,12 +36,15 @@ graph: |
          (:Paper {id: 'p2', title: 'fruit', body: 'kiwi pie'}),
          (:Paper {id: 'p3', body: 'nothing here'}),
          (:Paper {id: 'p4', title: 'kiwi'}),
-         (:`It's \label` {id: 'odd', body: 'kiwi tart'})
+         (:`It's \label` {id: 'odd', body: 'kiwi tart'}),
+         (:Memo:Pinned {id: 'mp', body: 'kelp'}), (:Memo:Pinned {id: 'mq', body: 'moss'}), (:Memo:Pinned {id: 'mr', body: 'kelp fern'}),
+         (:Memo {id: 'ms1', body: 'moss fern'}), (:Memo {id: 'ms2', body: 'moss'}), (:Memo {id: 'ms3', body: 'moss reed'})
 
 indexes:
   - {kind: "FULLTEXT_INDEX", label: "Doc", properties: ["body"]}
   - {kind: "FULLTEXT_INDEX", label: "Paper", properties: ["title", "body"]}
   - {kind: "FULLTEXT_INDEX", label: "It's \\label", properties: ["body"]}
+  - {kind: "FULLTEXT_INDEX", label: "Memo", properties: ["body"]}
 
 cases:
   - name: "Words are ORed"
@@ -257,6 +262,22 @@ cases:
         note: "Oracle Text scores by its own measure, not BM25 (liberation-data/drivine-cypher-spec#102), and scores note and about alike; FalkorDB scores by RediSearch's, and gave note, about, graphs. So on them the step pins the hits and not their order; on Oracle Text topK 1 pins its best."
       - search: {label: "Doc", properties: ["body"], query: "kiwi", topK: 1}
         ranked: ["kiwi"]
+
+  - name: "Further labels"
+    description: "A root's labels after the index's keep some of its hits and leave each score as it is: the index scores over its own nodes, and the best of the hits kept is the one the others are scored against."
+    steps:
+      - search: {label: "Memo", properties: ["body"], query: "kelp moss", topK: 2}
+        ranked: ["mp", "mr"]
+        except: ["oracle-text", "falkordb"]
+      - search: {label: "Memo", labels: ["Pinned"], properties: ["body"], query: "kelp moss", topK: 3}
+        ranked: ["mp", "mr", "mq"]
+        except: ["oracle-text", "falkordb"]
+        note: "Of the Memos, moss is in four and kelp in two, so kelp weighs more and mp, then mr, come before mq. Among the Pinned alone kelp would be the commoner, and mq would come first: the SQL stores scored over those until liberation-data/drivine-cypher-spec#1024. Neo4j 2026.10.1 scored mp 0.542, mr 0.412 and mq 0.233 either way. Oracle Text and RediSearch score by their own measures."
+      - search: {label: "Memo", labels: ["Pinned"], properties: ["body"], query: "kelp moss", topK: 1}
+        ranked: ["mp"]
+        except: ["oracle-text", "falkordb"]
+      - search: {label: "Memo", labels: ["Pinned"], properties: ["body"], query: "kelp moss", topK: 50}
+        ids: ["mp", "mq", "mr"]
 
   - name: "No word to look for"
     description: "A query of operators, punctuation or excluded words alone is refused, on every store, before it reaches one."

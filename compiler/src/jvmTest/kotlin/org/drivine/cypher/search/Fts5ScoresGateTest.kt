@@ -50,7 +50,8 @@ class Fts5ScoresGateTest {
                 val label = search["label"].asText()
                 val properties = search["properties"].map { it.asText() }
                 val side = sides[label to properties] ?: continue
-                compareAlike(store, "${case["name"].asText()}: ${search["query"].asText()}", label, properties, search["query"].asText(), side)
+                val labels = listOf(label) + search["labels"]?.map { it.asText() }.orEmpty()
+                compareAlike(store, "${case["name"].asText()}: ${search["query"].asText()}", labels, properties, search["query"].asText(), side)
                 compared++
             }
             assertTrue(compared > 30, "compared $compared searches")
@@ -183,13 +184,13 @@ class Fts5ScoresGateTest {
     }
 
     @Test
-    fun `a search of more labels than the index's is narrowed by it and scores alike`() {
+    fun `a search of more labels than the index's is answered by it and scores alike`() {
         SqliteStore().use { store ->
             store.registerSearchFunctions()
             store.rows(spec["graph"].asText())
             store.rows("CREATE (:Doc:Blog {id: 'b1', body: 'graph data graph'}), (:Doc:Blog {id: 'b2', body: 'kiwi soup'}), (:Doc:Blog {id: 'b3', body: 'a short note'})")
             val side = made(store, "g_ft_doc", "Doc", listOf("body"))
-            // Written after the index was made: the narrowed search's catch-up, of the index's label, writes them first.
+            // Written after the index was made: the search's catch-up, of the index's label, writes them first.
             store.rows("MATCH (d:Blog {id: 'b2'}) SET d.body = 'graph kiwi'")
             store.rows("CREATE (:Doc:Blog {id: 'b4', body: 'graph data soup'})")
             store.rows("MATCH (d:Doc {id: 'graphs'}) SET d:Blog")
@@ -203,9 +204,9 @@ class Fts5ScoresGateTest {
             for (query in listOf("graph", "graph data", "+graph -kiwi", "\"short note\"", "kiw*", "soup -kiwi", "\"graph graph\"")) {
                 val plan = FullTextSearch.plan(SearchStore.SQLITE, GraphOptions(SqliteStore.GRAPH), SearchRequest(listOf("Doc", "Blog"), listOf("body"), query, SearchIndex(fts5 = side)))
                 val sql = (plan as SearchPlan).sql!!
-                // Narrowed by the index's MATCH, never by its vocabulary, which counts the first label's nodes alone.
+                // Answered by the index as a search of its label alone is, whose nodes it scores over (#1024).
                 assertEquals(Bm25.countsByIndex(TextQuery.parse(query)), sql.contains("$side MATCH"), sql)
-                assertTrue(!sql.contains("${side}_v"), sql)
+                assertEquals(Bm25.countsByIndex(TextQuery.parse(query)), sql.contains("g_ft_stats"), sql)
                 compareAlike(store, query, listOf("Doc", "Blog"), listOf("body"), query, side)
             }
             assertEquals(listOf(listOf("0")), store.sql(first.behind!!), "the catch-up emptied the queue")

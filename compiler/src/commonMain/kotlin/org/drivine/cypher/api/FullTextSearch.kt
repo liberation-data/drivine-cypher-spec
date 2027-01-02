@@ -56,7 +56,9 @@ data class SearchIndex(val trigram: Boolean = false, val oracleText: String? = n
 /**
  * A full-text search, as a library asks it.
  *
- * @param labels the root's labels; the index is on the first.
+ * @param labels the root's labels; the index is on the first. On a SQL store the nodes are scored over the index's, those of
+ *   the first label, and the others only keep some of them as hits, each score as it is, as Neo4j's index scores its own
+ *   nodes and a label after it filters them (liberation-data/drivine-cypher-spec#1024).
  * @param properties every property the index covers, by the names they are stored under and in the order its declaration
  *   gives them, as the catalog's record, Postgres's trigram index, Oracle's side table and the derived index name hold them:
  *   not only one a caller named to choose the index. Choosing it, and refusing a property no index covers or a root with
@@ -247,7 +249,7 @@ object FullTextSearch {
         val keys = SqlStoreDdl.storedKeys(request.properties)
         val text = PostgresSql.searchedText("c", keys)
         val len = "length(${PostgresSql.joinedText("c", keys)})"
-        val labelled = listOf(request.labels.joinToString(" AND ") { PostgresSql.hasLabel("c", it) })
+        val labelled = listOf(PostgresSql.hasLabel("c", request.labels.first()))
         // A node that matches a term holds each of its words: what the trigram index answers is whether it holds them.
         val narrowed = if (request.index.trigram) {
             listOf(query.scoredWords.joinToString(" OR ", "(", ")") { words -> words.joinToString(" AND ", "(", ")") { "$text LIKE ${postgresText(scope.bound("%${likeText(it)}%"))}" } })
@@ -264,7 +266,7 @@ object FullTextSearch {
                 ln = { "ln($it)" },
                 real = { "CAST($it AS double precision)" },
             ),
-        )
+        ) { row -> request.labels.drop(1).map { PostgresSql.hasLabel(row, it) } }
     }
 
     private fun postgresText(parameter: String) = "CAST($parameter AS text)"
@@ -281,7 +283,7 @@ object FullTextSearch {
         val values = keys.map { OracleSql.searchedText("c", it) }
         val text = values.joinToString(" || ' ' || ") { "LOWER($it)" }
         val len = "NVL(LENGTH(${values.joinToString(" || ' ' || ")}), 0)"
-        fun scanned() = GraphTable(ddl.name, "(c IS node WHERE ${oracleLabels("c", request.labels, scanned = true)})", ORACLE_NODE_COLUMNS, "c")
+        fun scanned() = GraphTable(ddl.name, "(c IS node WHERE ${oracleLabels("c", request.labels.take(1), scanned = true)})", ORACLE_NODE_COLUMNS, "c")
         return Bm25.ranked(
             Query("${Bm25.row("c")}, $text AS text, $len AS len", scanned()).text(),
             Query("$len AS len", scanned()).text(),
@@ -300,7 +302,7 @@ object FullTextSearch {
                 ln = { "LN($it)" },
                 real = { it },
             ),
-        )
+        ) { row -> request.labels.drop(1).map { OracleSql.carriesLabel(row, it) } }
     }
 
     /**
@@ -338,17 +340,16 @@ object FullTextSearch {
     /**
      * Each term is counted by the function [SqliteFunctions.REGEXP_COUNT] the library registers, as Postgres counts it.
      *
-     * With an FTS5 index ([SearchIndex.fts5]), a search of its label alone reads each word's counts from the index
-     * ([Bm25.rankedByIndex]), and scores as it would without one. A search of more labels than the index's is narrowed by it
-     * to the nodes that hold some scoring term, every node whose count the search takes, and counts in the text as without.
-     * A query with a phrase that holds a word twice, a word of 16,384 bytes or more, or more than [Bm25.MOST_INDEXED_WORDS]
+     * With an FTS5 index ([SearchIndex.fts5]), a search reads each word's counts from the index ([Bm25.rankedByIndex]), and
+     * scores as it would without one; its labels after the index's keep some of the nodes scored, as without. A query with a phrase that holds a word twice, a word of 16,384 bytes or more, or more than [Bm25.MOST_INDEXED_WORDS]
      * words in its scoring terms, is scored without the index ([Bm25.countsByIndex]).
      */
     private fun sqlite(ddl: SqliteDdl, request: SearchRequest, query: TextQuery, scope: SearchParameters): String {
         val keys = SqlStoreDdl.storedKeys(request.properties)
         val text = SqliteSql.searchedText("c", keys)
         val len = "length(${SqliteSql.joinedText("c", keys)})"
-        val labelled = listOf(request.labels.joinToString(" AND ") { SqliteSql.hasLabel("c", it) })
+        val labelled = listOf(SqliteSql.hasLabel("c", request.labels.first()))
+        val kept = { row: String -> request.labels.drop(1).map { SqliteSql.hasLabel(row, it) } }
         val dialect = Bm25.Dialect(
             count = { text, term -> "${SqliteFunctions.REGEXP_COUNT}($text, ${sqliteText(scope.bound(TextQuery.lookingAhead(term)))})" },
             holds = { text, term -> "${SqliteFunctions.REGEXP_COUNT}($text, ${sqliteText(scope.bound(term))}) > 0" },
@@ -357,24 +358,16 @@ object FullTextSearch {
         )
         val side = indexed(request, query)
         if (side != null) {
-            if (request.labels.size == 1) {
-                val missing = "${SqliteFunctions.FAIL}('The full-text index''s figures for $side are missing from ${ddl.fullTextStats}: ensure the index again.')"
-                val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats, missing)
-                return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect)
-            }
-            val narrowed = labelled + "c.nid IN (SELECT rowid FROM $side WHERE $side MATCH ${scope.bound(query.fts5Scored)})"
-            return Bm25.ranked(
-                Query("${Bm25.row("c")}, $text AS text, $len AS len", Table(ddl.nodes, "c"), narrowed).text(),
-                Query("$len AS len", Table(ddl.nodes, "c"), labelled).text(),
-                query,
-                dialect,
-            )
+            val missing = "${SqliteFunctions.FAIL}('The full-text index''s figures for $side are missing from ${ddl.fullTextStats}: ensure the index again.')"
+            val index = Bm25.Fts5Index(side, "${side}_v", ddl.fullTextStats, missing)
+            return Bm25.rankedByIndex(ddl.nodes, labelled, text, len, query, index, scope::bound, dialect, kept)
         }
         return Bm25.ranked(
             Query("${Bm25.row("c")}, $text AS text, $len AS len", Table(ddl.nodes, "c"), labelled).text(),
             Query("$len AS len", Table(ddl.nodes, "c"), labelled).text(),
             query,
             dialect,
+            kept,
         )
     }
 
