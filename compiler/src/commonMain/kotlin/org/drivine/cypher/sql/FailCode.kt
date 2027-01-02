@@ -133,6 +133,12 @@ enum class FailCode(chain: String, val neo4j: String?) {
     VECTOR_VALUE("52N37>22NBG", "Neo.ClientError.Statement.ArgumentError"),
 
     /**
+     * A field a temporal value's map names that its kind, or the calendar its other fields name, hasn't: `localtime({year: 2020})`,
+     * `date({date: x, hour: 1})`, `date({year: 2020, month: 1, week: 1})`, a truncation's `{day: 1, dayOfWeek: 1}`.
+     */
+    TEMPORAL_FIELD_ASSIGN("22G05>22N40", "Neo.ClientError.Statement.TypeError"),
+
+    /**
      * Drivine's own: the statement is Cypher that Neo4j answers, and this store can't hold the value or the compiler can't
      * work it out on it yet: a year past 9999, a time zone by name read as it runs, NaN stored on SQLite, `toString()` of a
      * map read as it runs. Never one of Neo4j's errors.

@@ -10826,8 +10826,10 @@ abstract class SqlCypherCompiler(
                 val fields = written.entries.associate { (key, value) -> key to expression(value, scope) }
                 val dated = kind == Temporal.DATE || kind == Temporal.LOCAL_DATE_TIME || kind == Temporal.DATE_TIME
                 val known = if (kind == Temporal.DURATION) DURATION_MAP_FIELDS else if (dated) INSTANT_MAP_FIELDS + Temporals.CALENDAR_FIELDS else INSTANT_MAP_FIELDS
-                // A time of day has no date to give, as Neo4j has it.
-                if (kind.instant && !dated) fields.keys.firstOrNull { it in Temporals.CALENDAR_FIELDS }?.let { throw CompilerException("${function.name}() takes no field $it.") }
+                // A time of day has no date to give, as Neo4j has it: a field of a date fails it whatever its value, null too,
+                // before any other the map gives (22N40, Cannot assign 'year' of a LOCAL TIME), where the stores left out a year,
+                // a month or a day and gave the time of the rest (drivine-cypher-spec#1053).
+                if (kind.instant && !dated) fields.keys.firstOrNull { it in Temporals.DATE_FIELDS }?.let { throw CompilerException("${function.name}() takes no field $it.") }
                 // Neo4j refuses `quarters` in a duration's map, though a duration has it as a field to read, and leaves it out where
                 // it is null, written or a parameter's, as any field (#533): the SQL stores took it as three months.
                 fun nullField(value: Expression) = value == Expression.Literal(null) || value is Expression.Parameter && given(value) == null
@@ -10879,6 +10881,10 @@ abstract class SqlCypherCompiler(
                 else -> throw CompilerException("${function.name}() takes a text or a map of its fields.")
             }
             val known = givenKindOf(written, given)
+            // A map a parameter gives with a field of a date fails a time of day, whatever the field's value, as one the
+            // statement writes is refused above (drivine-cypher-spec#1053).
+            if (kind in Temporals.TIMES && known == Value.Known.MAP) (given(written) as? Map<*, *>)?.keys?.firstOrNull { it in UNTIMED_FIELDS }
+                ?.let { throw CompilerException("${function.name}() takes no field $it.") }
             // A map of its fields that a parameter gives or an expression makes, which Neo4j reads as the statement runs, is
             // refused, not read as a text or a tag, which gave null (drivine-cypher-spec#328).
             if (known == Value.Known.MAP) unsupported("${function.name}() of a map a parameter or an expression gives")
@@ -10906,10 +10912,27 @@ abstract class SqlCypherCompiler(
                     val gathering = checking && kindErrors != null
                     if (gathering) kindErrors!! += truly("${tagKind(row)} IS NULL AND ${typeOf(row)} IN ('array', 'number', 'boolean')")
                     fun refused(noun: String) = if (!checking || gathering) "NULL" else textFailing(FailCode.TEMPORAL_CALL(TEMPORAL_OF_KIND), "${function.name}() of $noun", x)
-                    "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $fromTag ELSE CASE ${typeOf(x)} WHEN 'object' THEN ${textFailing(FailCode.DRIVINE_NOT_HELD(TEMPORAL_OF_MAP), "${function.name}()", x)} " +
+                    // One that holds a field of a date, null too, fails a time of day by that field, as Neo4j fails it (#1053);
+                    // any other as not compiled yet.
+                    val notHeld = textFailing(FailCode.DRIVINE_NOT_HELD(TEMPORAL_OF_MAP), "${function.name}()", x)
+                    val ofMap = if (kind !in Temporals.TIMES) notHeld else shared(untimedField(x)) { (field) ->
+                        "CASE WHEN $field IS NULL THEN $notHeld ELSE ('' || ${failureOf(FailCode.TEMPORAL_FIELD_ASSIGN(TEMPORAL_UNTIMED_FIELD), "${literal("${function.name}() of ")} || $field", x)}) END"
+                    }
+                    "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $fromTag ELSE CASE ${typeOf(x)} WHEN 'object' THEN $ofMap " +
                         "WHEN 'array' THEN ${refused("a list")} WHEN 'number' THEN ${refused("a number")} WHEN 'boolean' THEN ${refused("a truth value")} ELSE $fromText END END"
                 } })
             }
+        }
+
+        /**
+         * The first of [UNTIMED_FIELDS], in its order, that the JSON map [map] holds, of any value, JSON's null too; null where
+         * it holds none. One read of the map's entries ([mapEntries]), where a test of each field wrote the map out twelve times
+         * (drivine-cypher-spec#1053).
+         */
+        private fun untimedField(map: String): String {
+            val e = alias("uf")
+            val ranked = UNTIMED_FIELDS.withIndex().joinToString(" ", "CASE ${entryKey(e)} ", " END") { (i, key) -> "WHEN ${literal(key)} THEN ${literal("${'a' + i}$key")}" }
+            return "(SELECT SUBSTR(MIN($ranked), 2) FROM ${mapEntries(map, e)})"
         }
 
         /**
@@ -14779,6 +14802,13 @@ abstract class SqlCypherCompiler(
         const val TEMPORAL_OF_MAP = "A temporal value of a map read as the statement runs is Cypher, and is not compiled to SQL yet:"
 
         /**
+         * What `time()` or `localtime()` fails with, as it runs, of a map read as the statement runs that holds a field a time of
+         * day takes none of ([UNTIMED_FIELDS]), as Neo4j fails it (`22N40`) (drivine-cypher-spec#1053): see `temporal`. The
+         * function and the field follow.
+         */
+        const val TEMPORAL_UNTIMED_FIELD = "A time of day is made of a map of no field of a date, as in Neo4j:"
+
+        /**
          * What `+`, `-`, `*` or `/` fails with, as it runs, of a truth value read beside a number in a statement that writes, as Neo4j
          * fails it (drivine-cypher-spec#345): see `truthRead`. One that only reads gives null (#455). The operator follows.
          */
@@ -15090,6 +15120,12 @@ abstract class SqlCypherCompiler(
 
         /** The fields a map makes a moment or a time of day of. */
         val INSTANT_MAP_FIELDS = setOf("year", "month", "day", "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone")
+
+        /**
+         * The fields of a map that a time of day takes none of, as Neo4j fails each, whatever its value (22N40, Cannot assign 'year'
+         * of a LOCAL TIME): a date's, and a `date` or a `datetime` to take them from (drivine-cypher-spec#1053).
+         */
+        val UNTIMED_FIELDS = Temporals.DATE_FIELDS + setOf("date", "datetime")
 
         /** The fields a map makes a duration of: not `quarters`, as Neo4j refuses it there ([QUARTERS_REFUSED], #533). */
         val DURATION_MAP_FIELDS = Temporals.DURATION_MAP_FIELDS

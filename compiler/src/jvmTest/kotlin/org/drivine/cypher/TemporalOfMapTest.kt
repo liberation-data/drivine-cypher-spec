@@ -41,6 +41,27 @@ class TemporalOfMapTest {
     }
 
     @Test
+    fun `a time of day of a map read as the statement runs that holds a field of a date fails by that field, as Neo4j fails it`() {
+        // drivine-cypher-spec#1053: whatever the field's value, JSON's null too, in a list the statement collects or a parameter
+        // gives, on every SQL store; one of no such field, and a date of a map of any fields, fail as not compiled yet.
+        val untimed = "22G05>22N40|A time of day is made of a map of no field of a date, as in Neo4j: "
+        assertContains(sqlite("WITH collect({year: 2020}) AS l RETURN localtime(l[0]) AS r"), "${untimed}localtime() of year")
+        assertContains(sqlite("WITH collect({hour: 1, month: null}) AS l RETURN time(l[0]) AS r"), "${untimed}time() of month")
+        assertContains(sqlite("UNWIND \$l AS m RETURN localtime(m) AS r", mapOf("l" to listOf(mapOf("hour" to 1L, "weekDay" to null)))), "${untimed}localtime() of weekDay")
+        // Of several, the first of the fields of a date in their order, not as the map holds them nor by name; none, in a map of no fields.
+        assertContains(sqlite("WITH collect({hour: 1, datetime: null, month: 2, year: null}) AS l RETURN localtime(l[0]) AS r"), "${untimed}localtime() of year")
+        assertContains(sqlite("WITH collect({}) AS l RETURN time(l[0]) AS r"), "DRIVINE_NOT_HELD|")
+        assertContains(sqlite("WITH collect({hour: 1, timezone: '+01:00'}) AS l RETURN time(l[0]) AS r"), "DRIVINE_NOT_HELD|")
+        assertContains(sqlite("WITH collect({year: 2020, hour: 1}) AS l RETURN date(l[0]) AS r"), "DRIVINE_NOT_HELD|")
+        listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
+            // The field is read from the map's entries once, and joined to the text as the statement runs.
+            val sql = compiler.compile("WITH collect({hour: 1}) AS l RETURN time(l[0]) AS r").sql
+            listOf(untimed, "'time() of '", "'weekDay'").forEach { assertContains(sql, it, message = compiler::class.simpleName) }
+            assertFalse(untimed in compiler.compile("WITH collect({hour: 1}) AS l RETURN date(l[0]) AS r").sql, compiler::class.simpleName)
+        }
+    }
+
+    @Test
     fun `a text or a temporal value read as the statement runs is made as before`() {
         assertContains(sqlite("WITH collect('12:30') AS l RETURN localtime(l[0]) AS r"), "12:30")
         assertContains(sqlite("WITH collect(localtime('12:30')) AS l RETURN localtime(l[0]) AS r"), "12:30")
