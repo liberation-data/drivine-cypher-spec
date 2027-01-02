@@ -11364,11 +11364,14 @@ abstract class SqlCypherCompiler(
          * reads, as [Temporal.zoneForm] tells it ([ZoneForm.NO_ZONE]): neither a zone of [Temporal.ZONE_HELD_NOT_YET] nor a zone
          * by name. Neo4j fails it (22000>22N11, `SyntaxError`), where each store failed it as not held (#1044). SQLite asks its
          * zone function for the name's id ([TemporalSql.zoneId]); Postgres and Oracle, which hold no zone's name yet, test its
-         * shape ([Temporal.ZONE_NAME_SHAPE]), so there a text of that shape that names no zone (`EST`, `abc/def`) is still not
-         * held, until they hold the zones (#255). Null where [z] is, tested after [noZoneOffset].
+         * shape ([Temporal.ZONE_NAME_SHAPE]), where `UTC`, `GMT` or `UT` and a sign start none ([Temporal.ZONE_PREFIX_SIGN]), so
+         * there a text of that shape that names no zone (`EST`, `abc/def`) is still not held, until they hold the zones (#255),
+         * but `UTC+1` fails as no zone. Null where [z] is, tested after [noZoneOffset].
          */
         private fun noZone(z: String): String {
-            val named = temporalSql.zoneId(z)?.let { "$it IS NOT NULL" } ?: temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE_NAME_SHAPE)))
+            val named = temporalSql.zoneId(z)?.let { "$it IS NOT NULL" }
+                ?: ("(${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE_NAME_SHAPE)))} AND NOT " +
+                    "${temporalSql.matches(z, literal(temporalSql.regex(Temporal.ZONE_PREFIX_SIGN)))})")
             return "NOT (${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE_HELD_NOT_YET)))} OR $named)"
         }
 

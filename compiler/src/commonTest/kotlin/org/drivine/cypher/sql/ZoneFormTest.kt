@@ -34,14 +34,21 @@ class ZoneFormTest {
     @Test
     fun aStoreThatHoldsNoZonesNameTellsEachMeasuredTextByItsShape() {
         // Postgres's and Oracle's run-time test, which has no zone's names (noZone): a text Neo4j reads is never failed as no
-        // zone, and one it fails is failed so but where it is shaped as a zone's name, not held there until #255.
+        // zone, and one it fails is failed so but where it is shaped as a zone's name, not held there until #255. UTC, GMT or UT
+        // and a sign start no zone's name, so a text that does and is no zone of ZONE_HELD_NOT_YET (`UTC+1`) is failed so.
         val shape = Regex(Temporal.ZONE_NAME_SHAPE)
         val held = Regex(Temporal.ZONE_HELD_NOT_YET)
-        for (id in ZoneFormTable.ids) for (text in listOf(id, id.uppercase(), id.lowercase())) assertTrue(shape.matches(text), text)
+        val prefixed = Regex(Temporal.ZONE_PREFIX_SIGN)
+        for (id in ZoneFormTable.ids) for (text in listOf(id, id.uppercase(), id.lowercase())) {
+            assertTrue(shape.matches(text), text)
+            assertTrue(!prefixed.containsMatchIn(text), text)
+        }
+        val named = { text: String -> shape.matches(text) && !prefixed.containsMatchIn(text) }
         for (row in ZoneFormTable.rows) {
-            val noZone = !Regex(Temporal.ZONE).matches(row.text) && !held.matches(row.text) && !shape.matches(row.text)
+            val noZone = !Regex(Temporal.ZONE).matches(row.text) && !held.matches(row.text) && !named(row.text)
             if (row.form != ZoneForm.NO_ZONE) assertTrue(!noZone, row.text)
-            else if (!noZone) assertTrue(shape.matches(row.text) && CommonZones.id(row.text) == null, row.text)
+            else if (!noZone) assertTrue(named(row.text) && CommonZones.id(row.text) == null, row.text)
+            if (Regex("(?i)(UTC|GMT|UT)[+-].*").matches(row.text) && row.form == ZoneForm.NO_ZONE) assertTrue(noZone, row.text)
         }
     }
 

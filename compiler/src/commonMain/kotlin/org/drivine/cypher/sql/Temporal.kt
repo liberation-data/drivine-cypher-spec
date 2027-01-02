@@ -114,6 +114,13 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
          */
         const val ZONE_NAME_SHAPE = "^[A-Za-z][A-Za-z0-9_+-]+(/[A-Za-z][A-Za-z0-9_+-]*)*$"
 
+        /**
+         * `UTC`, `GMT` or `UT` in any case and a sign, the start of a text: no zone's name [org.drivine.cypher.time.CommonZones]
+         * holds starts so, so a text that does and is no zone of [ZONE_HELD_NOT_YET] (`UTC+1`, `GMT+2`, `UTC+0`) is no zone, though
+         * it has [ZONE_NAME_SHAPE] (liberation-data/drivine-cypher-spec#1044).
+         */
+        const val ZONE_PREFIX_SIGN = "^([Uu][Tt][Cc]?|[Gg][Mm][Tt])[+-]"
+
         private val ZONE_REGEX_WHOLE = Regex(ZONE)
         private val ZONE_HELD_NOT_YET_REGEX = Regex(ZONE_HELD_NOT_YET)
 

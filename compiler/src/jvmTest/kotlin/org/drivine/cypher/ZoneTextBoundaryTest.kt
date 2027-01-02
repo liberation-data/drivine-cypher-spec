@@ -94,7 +94,11 @@ class ZoneTextBoundaryTest {
                 // A zone by name: SQLite asks its zone function for the id; Postgres and Oracle, which hold no zone's name yet,
                 // test its shape alone.
                 if (compiler is SqliteCypherCompiler) assertTrue("drivine_zone('id', " in sql, "$name: $sql")
-                else assertTrue("'^[A-Za-z][A-Za-z0-9_+-]+(/[A-Za-z][A-Za-z0-9_+-]*)*" in sql, "$name: $sql")
+                else {
+                    assertTrue("'^[A-Za-z][A-Za-z0-9_+-]+(/[A-Za-z][A-Za-z0-9_+-]*)*" in sql, "$name: $sql")
+                    // UTC, GMT or UT and a sign, which starts no zone's name, is no zone where ZONE_HELD_NOT_YET doesn't take it.
+                    assertTrue("'^([Uu][Tt][Cc]?|[Gg][Mm][Tt])[+-]'" in sql, "$name: $sql")
+                }
                 assertTrue("22000>22N11;Neo.ClientError.Statement.SyntaxError|A time zone is Z" in sql, "$name: $sql")
             }
         }
