@@ -176,6 +176,12 @@ failures:
       causes: ["22NBG"]
       neo4j: "Neo.ClientError.Statement.ArgumentError"
       meaning: "A vector index queried with a vector it can't measure: of no length where it measures by cosine, or a list of other than numbers."
+    - code: "22G05>22N40"
+      name: "TEMPORAL_FIELD_ASSIGN"
+      gqlStatus: "22G05"
+      causes: ["22N40"]
+      neo4j: "Neo.ClientError.Statement.TypeError"
+      meaning: "A field a temporal value's map names that its kind, or the calendar its other fields name, hasn't: `localtime({year: 2020})`, `date({date: x, hour: 1})`, `date({year: 2020, month: 1, week: 1})`, a truncation's `{day: 1, dayOfWeek: 1}`."
     - code: "DRIVINE_NOT_HELD"
       name: "DRIVINE_NOT_HELD"
       gqlStatus: "DRIVINE_NOT_HELD"

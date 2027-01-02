@@ -2211,7 +2211,7 @@ class Temporals(
         private const val UNDATED = "undated"
 
         /** The fields of a moment's date, which a time of day has none of. */
-        private val DATE_FIELDS = setOf("year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay")
+        internal val DATE_FIELDS = setOf("year", "quarter", "month", "week", "weekYear", "day", "ordinalDay", "dayOfQuarter", "dayOfWeek", "weekDay")
 
         /** The fields of a moment's time of day, which a date has none of. */
         private val CLOCK_FIELDS = setOf("hour", "minute", "second", "millisecond", "microsecond", "nanosecond")

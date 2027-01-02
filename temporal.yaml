@@ -280,6 +280,165 @@ cases:
         cypher: "WITH null AS z RETURN datetime({year: 2024, timezone: z})"
         error: true
 
+  - name: "A time of day of a map with a field of a date"
+    description: "A time or a local time made of a map that holds a field of a date, or a date or a datetime to take them from, fails, whatever the field's value, null too, and whatever else the map holds, as Neo4j 2026.11.0 fails it (22G05>22N40, Cannot assign 'year' of a LOCAL TIME), written in the statement, given as a parameter or read as it runs: the SQL stores left out a year, a month or a day and gave the time of the rest, `00:00` of `localtime({year: 2020})` (#1053)."
+    steps:
+      - note: "Each field of a date, alone and beside a field of the time, written."
+        only: [neo4j, sql]
+        cypher: "RETURN localtime({year: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, year: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({month: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, month: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({day: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, day: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({week: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, week: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({weekYear: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, weekYear: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({quarter: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, quarter: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({dayOfQuarter: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, dayOfQuarter: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({ordinalDay: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, ordinalDay: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({dayOfWeek: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, dayOfWeek: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({weekDay: 2})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, weekDay: 2})"
+        error: true
+      - note: "Beside a time zone, after the time's fields, null, of a value that is no number, past the time's range, and before a field by no name or a field of the time without the one above it: the field of a date fails first."
+        only: [neo4j, sql]
+        cypher: "RETURN time({year: 2020, timezone: '+01:00'})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, month: 2, timezone: '+01:00'})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({hour: 1, minute: 2, day: 3})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({year: null, hour: 1})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({day: null})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({year: 'a', hour: 1})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({year: 2020, hour: 25})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({foo: 1, year: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, nanosecond: 1, year: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({hour: 12, week: 2})"
+        error: true
+      - note: "Laid over another time, or taken from a date or a datetime."
+        only: [neo4j, sql]
+        cypher: "RETURN localtime({time: localtime('10:00'), year: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({time: localtime('10:00'), month: null})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH localtime('10:00') AS t RETURN localtime({time: t, year: 2020})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({date: date('2024-01-01')})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({date: date('2024-01-01'), hour: 1})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({datetime: datetime('2024-01-01T10:00Z')})"
+        error: true
+      - note: "Written to a property."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'untimed', t: localtime({hour: 1, year: 2020})})"
+        error: true
+      - note: "A map a parameter gives, and a field's value a parameter gives, null too."
+        only: [neo4j, sql]
+        cypher: "RETURN localtime($m)"
+        parameters: {m: {year: 2020}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time($m)"
+        parameters: {m: {hour: 1, week: 2}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime($m)"
+        parameters: {m: {hour: 1, month: null}}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN localtime({hour: 1, day: $d})"
+        parameters: {d: 2}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN time({hour: 1, day: $d})"
+        parameters: {d: null}
+        error: true
+      - note: "A map read as the statement runs, and a field's value read so, null too."
+        only: [neo4j, sql]
+        cypher: "UNWIND [{year: 2020}] AS m RETURN localtime(m)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{hour: 1, weekYear: 2020}] AS m RETURN time(m)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{hour: 1, quarter: null}] AS m RETURN localtime(m)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [{hour: 1, date: date('2024-01-01')}] AS m RETURN time(m)"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH 2 AS d RETURN localtime({hour: 1, day: d})"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "WITH null AS d RETURN time({ordinalDay: d})"
+        error: true
+
   - name: "Adding durations"
     description: "A duration added to a moment lands on the month's last day if the day doesn't exist; durations add to each other."
     steps:

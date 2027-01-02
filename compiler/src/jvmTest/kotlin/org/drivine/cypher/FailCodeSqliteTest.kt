@@ -153,6 +153,13 @@ class FailCodeSqliteTest {
             "WITH p, [localtime('10:00'), 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.hours)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [p.dur, 1][p.n - 1] AS x RETURN reduce(a = 0, y IN [1] | x.timezone)" to FailCode.TEMPORAL_FIELD_NAME,
             "WITH p, [1, {a: 1}][p.n] AS m RETURN toString(m)" to FailCode.DRIVINE_NOT_HELD,
+            // A time of day of a map read as the statement runs that holds a field of a date, of any value, null too, as Neo4j
+            // 2026.11.0 failed each (#1053); one of no such field is not compiled yet.
+            "WITH p, [{year: 2020}, 1][p.n - 1] AS m RETURN localtime(m)" to FailCode.TEMPORAL_FIELD_ASSIGN,
+            "WITH p, [{hour: 1, week: p.n}, 1][p.n - 1] AS m RETURN time(m)" to FailCode.TEMPORAL_FIELD_ASSIGN,
+            "WITH p, [{hour: 1, day: p.none}, 1][p.n - 1] AS m RETURN localtime(m)" to FailCode.TEMPORAL_FIELD_ASSIGN,
+            "WITH p, [{date: p.d}, 1][p.n - 1] AS m RETURN time(m)" to FailCode.TEMPORAL_FIELD_ASSIGN,
+            "WITH p, [{hour: p.n}, 1][p.n - 1] AS m RETURN localtime(m)" to FailCode.DRIVINE_NOT_HELD,
         )
 
         /** Each statement SQLite fails in `drivine_fail` by name, or in one of the module's host functions, and the code Neo4j failed it with. */
