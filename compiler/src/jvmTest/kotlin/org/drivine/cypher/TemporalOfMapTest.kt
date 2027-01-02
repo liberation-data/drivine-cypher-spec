@@ -48,12 +48,15 @@ class TemporalOfMapTest {
         assertContains(sqlite("WITH collect({year: 2020}) AS l RETURN localtime(l[0]) AS r"), "${untimed}localtime() of year")
         assertContains(sqlite("WITH collect({hour: 1, month: null}) AS l RETURN time(l[0]) AS r"), "${untimed}time() of month")
         assertContains(sqlite("UNWIND \$l AS m RETURN localtime(m) AS r", mapOf("l" to listOf(mapOf("hour" to 1L, "weekDay" to null)))), "${untimed}localtime() of weekDay")
+        // Of several, the first of the fields of a date in their order, not as the map holds them nor by name; none, in a map of no fields.
+        assertContains(sqlite("WITH collect({hour: 1, datetime: null, month: 2, year: null}) AS l RETURN localtime(l[0]) AS r"), "${untimed}localtime() of year")
+        assertContains(sqlite("WITH collect({}) AS l RETURN time(l[0]) AS r"), "DRIVINE_NOT_HELD|")
         assertContains(sqlite("WITH collect({hour: 1, timezone: '+01:00'}) AS l RETURN time(l[0]) AS r"), "DRIVINE_NOT_HELD|")
         assertContains(sqlite("WITH collect({year: 2020, hour: 1}) AS l RETURN date(l[0]) AS r"), "DRIVINE_NOT_HELD|")
         listOf(PostgresCypherCompiler("g"), OracleCypherCompiler("g"), SqliteCypherCompiler("g")).forEach { compiler ->
-            // Postgres's SQL joins the field to the text with concat().
+            // The field is read from the map's entries once, and joined to the text as the statement runs.
             val sql = compiler.compile("WITH collect({hour: 1}) AS l RETURN time(l[0]) AS r").sql
-            listOf(untimed, "time() of weekDay").forEach { assertContains(sql, it, message = compiler::class.simpleName) }
+            listOf(untimed, "'time() of '", "'weekDay'").forEach { assertContains(sql, it, message = compiler::class.simpleName) }
             assertFalse(untimed in compiler.compile("WITH collect({hour: 1}) AS l RETURN date(l[0]) AS r").sql, compiler::class.simpleName)
         }
     }

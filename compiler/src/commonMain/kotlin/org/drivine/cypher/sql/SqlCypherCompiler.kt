@@ -10915,13 +10915,24 @@ abstract class SqlCypherCompiler(
                     // One that holds a field of a date, null too, fails a time of day by that field, as Neo4j fails it (#1053);
                     // any other as not compiled yet.
                     val notHeld = textFailing(FailCode.DRIVINE_NOT_HELD(TEMPORAL_OF_MAP), "${function.name}()", x)
-                    val ofMap = if (kind !in Temporals.TIMES) notHeld else UNTIMED_FIELDS.joinToString("", "CASE ", "ELSE $notHeld END") { key ->
-                        "WHEN ${propertyOf(x, key)} IS NOT NULL THEN ${textFailing(FailCode.TEMPORAL_FIELD_ASSIGN(TEMPORAL_UNTIMED_FIELD), "${function.name}() of $key", x)} "
+                    val ofMap = if (kind !in Temporals.TIMES) notHeld else shared(untimedField(x)) { (field) ->
+                        "CASE WHEN $field IS NULL THEN $notHeld ELSE ('' || ${failureOf(FailCode.TEMPORAL_FIELD_ASSIGN(TEMPORAL_UNTIMED_FIELD), "${literal("${function.name}() of ")} || $field", x)}) END"
                     }
                     "CASE WHEN ${tagKind(x)} IS NOT NULL THEN $fromTag ELSE CASE ${typeOf(x)} WHEN 'object' THEN $ofMap " +
                         "WHEN 'array' THEN ${refused("a list")} WHEN 'number' THEN ${refused("a number")} WHEN 'boolean' THEN ${refused("a truth value")} ELSE $fromText END END"
                 } })
             }
+        }
+
+        /**
+         * The first of [UNTIMED_FIELDS], in its order, that the JSON map [map] holds, of any value, JSON's null too; null where
+         * it holds none. One read of the map's entries ([mapEntries]), where a test of each field wrote the map out twelve times
+         * (drivine-cypher-spec#1053).
+         */
+        private fun untimedField(map: String): String {
+            val e = alias("uf")
+            val ranked = UNTIMED_FIELDS.withIndex().joinToString(" ", "CASE ${entryKey(e)} ", " END") { (i, key) -> "WHEN ${literal(key)} THEN ${literal("${'a' + i}$key")}" }
+            return "(SELECT SUBSTR(MIN($ranked), 2) FROM ${mapEntries(map, e)})"
         }
 
         /**
