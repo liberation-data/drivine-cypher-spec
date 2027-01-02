@@ -745,7 +745,8 @@ class PostgresCypherCompiler(
     override fun mapFirstItem(json: String, entries: Boolean): String {
         fun first(x: String) = "COALESCE(jsonb_typeof(($x -> 0)) = 'object' AND NOT ${unstorableTag("($x -> 0)")}, false)"
         return if (!entries) first(json)
-        else "(jsonb_typeof($json) = 'object' AND EXISTS (SELECT 1 FROM jsonb_each($json) mf WHERE ${first("mf.value")}))"
+        // No non-object reaches `jsonb_each`, which fails on one, whatever order the planner tests in: as [nullItem]'s.
+        else "EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof($json) = 'object' THEN $json END) mf WHERE ${first("mf.value")})"
     }
 
     /**
