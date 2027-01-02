@@ -187,9 +187,10 @@ enum class ZoneForm {
     OFFSET,
 
     /**
-     * A zone Neo4j reads that the compiler makes no value in yet: `z`, an offset with seconds (`+01:30:45`, `+01:00:00`), or
+     * A zone Neo4j reads that no store's value is made in yet: `z`, an offset with seconds (`+01:30:45`, `+01:00:00`), or
      * `UTC`, `GMT` or `UT` in any case, alone or before an offset (`UT`, `utc+01:00`), where it is no zone by name
-     * ([Temporal.ZONE_HELD_NOT_YET]). Refused as not held, never as no zone.
+     * ([Temporal.ZONE_HELD_NOT_YET]). Written or given as the statement compiles, `z` and an offset whose seconds are none
+     * are the offset they are (`Z`, `+01:00`); else refused as not held, never as no zone.
      */
     HELD_NOT_YET,
 
