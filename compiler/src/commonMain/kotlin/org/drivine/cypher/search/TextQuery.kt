@@ -71,11 +71,6 @@ internal class TextQuery private constructor(
      * finds exactly the nodes the terms' expressions find, the excluded ones left out.
      */
     val fts5: String,
-    /**
-     * The scoring terms of [fts5] alone, ORed: the nodes that hold some scoring term, every one whose count a search takes,
-     * whether or not it lacks a required term or holds an excluded one.
-     */
-    val fts5Scored: String,
     /** Each term of [scored] as [fts5] asks it, in turn: what a search counts the nodes that hold it by, where it can. */
     val scoredFts5: List<String>,
 ) {
@@ -239,11 +234,10 @@ internal class TextQuery private constructor(
             }
             // An excluded prefix in parentheses, or RediSearch reads `-44*` as the start of the number -44.
             val search = "($sought)" + excludedSearch.joinToString("") { if (it.endsWith("*")) " -($it)" else " -$it" }
-            val fts5Scored = scoredFts5.joinToString(" OR ", "(", ")")
             // The excluded terms ORed after one NOT: FTS5 nests each NOT a level deeper, and refuses a tree of more than 256.
-            val fts5 = (listOf(fts5Scored) + requiredFts5).joinToString(" AND ", "(", ")") +
+            val fts5 = (listOf(scoredFts5.joinToString(" OR ", "(", ")")) + requiredFts5).joinToString(" AND ", "(", ")") +
                 if (excludedFts5.isEmpty()) "" else excludedFts5.joinToString(" OR ", " NOT (", ")")
-            return TextQuery(scored, required, excluded, scoredWords, excludedWords, text, search, fts5, fts5Scored, scoredFts5)
+            return TextQuery(scored, required, excluded, scoredWords, excludedWords, text, search, fts5, scoredFts5)
         }
     }
 

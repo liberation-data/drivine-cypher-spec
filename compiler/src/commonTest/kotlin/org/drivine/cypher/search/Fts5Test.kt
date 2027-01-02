@@ -50,7 +50,6 @@ class Fts5Test {
         assertEquals("((\"${hex("of")} ${hex("sou")}\" *))", q("of-sou*"))
         assertEquals("((\"${hex("short")}\" OR \"${hex("graph")}\") AND \"${hex("short")}\") NOT (\"${hex("data")}\")", q("+short graph -data"))
         assertEquals("((\"${hex("graph")}\")) NOT (\"${hex("data")}\" OR \"${hex("sou")}\" *)", q("graph -data NOT sou*"))
-        assertEquals("(\"${hex("short")}\" OR \"${hex("graph")}\")", TextQuery.parse("+short graph -data").fts5Scored)
         assertEquals(listOf("\"${hex("short")}\"", "\"${hex("graph")}\""), TextQuery.parse("+short graph -data").scoredFts5)
     }
 }

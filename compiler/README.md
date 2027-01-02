@@ -253,10 +253,11 @@ FullTextSearch.plan(store, graph, SearchRequest(labels, properties, query, index
      expressions*): POSIX's `[[:alnum:]]`, read as Java's `\p{Alnum}` with Unicode's classes, `$` and a lookahead `(?=…)`,
      as drivine4j's `SqlitePatterns` reads them. `TextQueryCountTest` counts its terms so, by Java's expressions, on the JVM
      alone. With an FTS5 table (`fts5`), which holds each node's words as `FullTextSearch.words` gives them (each library's
-     `drivine_fts_words`), a search of the index's label alone reads each word's counts from the table's `fts5vocab`
-     'instance' table, `<table>_v`, and the label's count of nodes and total length from `<graph>_ft_stats`, and a search of
-     more labels finds its candidates by the table's `MATCH`; either way it scores as it would without the table, to the
-     last bit (`Fts5ScoresGateTest`). A query with a phrase that holds a word twice is scored without it, as is one with a
+     `drivine_fts_words`), a search reads each word's counts from the table's `fts5vocab` 'instance' table, `<table>_v`,
+     and the label's count of nodes and total length from `<graph>_ft_stats`, and scores as it would without the table, to
+     the last bit (`Fts5ScoresGateTest`). On every SQL store a search of more labels than the index's scores over the index's
+     nodes, those of its label, as Neo4j's index does, and its other labels keep some of the nodes scored, each score as it
+     is, against the best of those kept (liberation-data/drivine-cypher-spec#1024). A query with a phrase that holds a word twice is scored without it, as is one with a
      word of 16,384 bytes or more, which FTS5 holds cut, and one of more than 499 words in its scoring terms, each read by a
      `SELECT` of its own, past SQLite's 500 in one `UNION ALL`. Where `sql` reads the table, the plan's
      `catchUp` holds the statements that bring the table up to date: the node table's triggers, SQL alone so that a plain

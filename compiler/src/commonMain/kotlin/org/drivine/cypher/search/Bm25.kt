@@ -11,7 +11,9 @@ import org.drivine.cypher.json.jvmDoubleText
  * A prefix term is scored as Lucene scores a prefix query: the same [PREFIX] for every node that holds it (drivine4j#612).
  *
  * Each term's count is [TextQuery]'s, a whole word or phrase matched in the lower-cased text. Its rarity is over every node
- * of the label, and so is the average length, however a store narrows the nodes it counts.
+ * of the index's label, and so is the average length, however a store narrows the nodes it counts. A search's other labels
+ * only filter what is scored, as Neo4j's index scores over its own nodes and a label after it keeps some of its hits
+ * (liberation-data/drivine-cypher-spec#1024).
  */
 internal object Bm25 {
 
@@ -48,8 +50,10 @@ internal object Bm25 {
      * The nodes whose text meets [query], each with its BM25 score against the best of them, so the best scores one: a
      * query of `nid`, the node's row ([ROW]) and `score`, only the nodes that score above 0. [candidates] is a query of `nid`,
      * the row, `text` and `len` for
-     * the nodes of the label that may hold a scoring term, which a store narrows by an index where it has one; [label] is a
-     * query of `len` for every node of the label. `text` is lower-cased, as a term is matched in it, and `len` is the length
+     * the nodes of the index's label that may hold a scoring term, which a store narrows by an index where it has one; [label]
+     * is a query of `len` for every node of the index's label; [kept] gives the tests, of the rows named by its argument, that a
+     * scored node must meet to be a hit: the search's other labels, which leave each score as it is, and only the best of the
+     * hits they keep is the one the others are scored against (liberation-data/drivine-cypher-spec#1024). `text` is lower-cased, as a term is matched in it, and `len` is the length
      * in characters of the text before it was, 0 where there is none: lowering every node's text only to measure it took
      * most of the time a rare word's search did.
      *
@@ -62,7 +66,7 @@ internal object Bm25 {
      * they now carry, so the library reads its projection from them and joins its node table no second time (#223); their
      * scores against the best as drivine4j's are.
      */
-    fun ranked(candidates: String, label: String, query: TextQuery, sql: Dialect): String {
+    fun ranked(candidates: String, label: String, query: TextQuery, sql: Dialect, kept: (String) -> List<String> = { emptyList() }): String {
         val tf = query.scored.indices.map { "tf${it + 1}" }
         val df = query.scored.indices.map { "df${it + 1}" }
         val required = query.required.indices.map { "r${it + 1}" }
@@ -87,7 +91,7 @@ internal object Bm25 {
                 score(listOf("w.${tf[i]}" to "w.${df[i]}"), "w.n", "w.len", "NULLIF(w.avglen, 0)", sql.ln)
             }
         }
-        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(weighed.text(), "w"), required.map { "w.$it > 0" } + excluded.map { "w.$it = 0" })
+        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(weighed.text(), "w"), required.map { "w.$it > 0" } + excluded.map { "w.$it = 0" } + kept("w"))
         return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
     }
 
@@ -110,7 +114,8 @@ internal object Bm25 {
      * count and the count of nodes that hold it are read from the index, not worked out from every node's text, which a
      * common word's search spent most of its time on (liberation-data/drivine-cypher-spec#834).
      *
-     * The search's root must be the index's label alone, so that the index holds exactly the nodes [ranked] counts among:
+     * The index holds exactly the nodes [ranked] counts among, those of its label, and a search's other labels are [kept]'s
+     * tests of what is scored, as [ranked]'s are:
      * - the candidates are the nodes the index finds for the whole query ([TextQuery.fts5]), its required terms held and its
      *   excluded ones not, exactly as [ranked] leaves them;
      * - a word's count in a node is the times the index holds its token for the node ([Fts5.token]), which is how often the
@@ -122,10 +127,10 @@ internal object Bm25 {
      * - the label's count of nodes and their average length are [Fts5Index.stats]'s, which hold them as [ranked]'s plain
      *   reads of the label do.
      *
-     * [nodes] is the node table, [labelled] its rows' test for the label, [text] and [len] the lower-cased text and its
+     * [nodes] is the node table, [labelled] its rows' test for the index's label, [text] and [len] the lower-cased text and its
      * length as [ranked]'s candidates give them, of rows named `c`, and [bound] binds a value as a parameter.
      */
-    fun rankedByIndex(nodes: String, labelled: List<String>, text: String, len: String, query: TextQuery, index: Fts5Index, bound: (Any?) -> String, sql: Dialect): String {
+    fun rankedByIndex(nodes: String, labelled: List<String>, text: String, len: String, query: TextQuery, index: Fts5Index, bound: (Any?) -> String, sql: Dialect, kept: (String) -> List<String> = { emptyList() }): String {
         // Each row names the term it comes of, `t` (0 for the whole query), and how often the node holds it there, `c`: a
         // column of each, so the statement grows with the terms, not with their square, as a column of each term in each row
         // made it: 300 words were 1.1 MB, past SQLite's 1,000,000 bytes.
@@ -175,7 +180,7 @@ internal object Bm25 {
                 score(listOf("w.tf${i + 1}" to "w.df${i + 1}"), "w.n", "w.len", "NULLIF(w.avglen, 0)", sql.ln)
             }
         }
-        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(joined.text(), "w"))
+        val scored = Query("${row("w")}, ${sql.real(score)} AS score", Derived(joined.text(), "w"), kept("w"))
         return Query("${row("b")}, b.score / MAX(b.score) OVER () AS score", Derived(scored.text(), "b"), listOf("b.score > 0")).text()
     }
 

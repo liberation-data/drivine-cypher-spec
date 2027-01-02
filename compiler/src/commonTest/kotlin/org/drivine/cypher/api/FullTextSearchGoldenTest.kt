@@ -22,7 +22,9 @@ import kotlin.test.fail
  * same request as JSON. On a SQL store drivine4j's statement goes on past the ranked candidates, to its own projection of
  * each node's row: drivine4j's candidates carried `nid` alone and it joined them back to the node table, where the module's
  * now carry each node's row, which a library reads with no second join (#223). So the golden's statement is the module's
- * without that row and with drivine4j's projection put back ([projected]), and the rest of it byte for byte.
+ * without that row and with drivine4j's projection put back ([projected]), and the rest of it byte for byte. A search of
+ * two labels is the module's own since it scores over the index's label and keeps the other as a filter (#1024): the
+ * golden's `source` says which answers were written again so.
  */
 @OptIn(org.drivine.DrivineInternalApi::class)
 class FullTextSearchGoldenTest {

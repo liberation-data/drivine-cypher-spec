@@ -700,7 +700,7 @@ A change to a host vector names the store cases it moves, and a change to a pair
 
 ## Full-text search
 
-A full-text search (a library's `loadMatching`) is given a label, the properties of its full-text index, a query as a user writes it, and `topK`, and gives the best `topK` nodes that match, each with a score. On a graph engine the store's own index answers it: Lucene's on Neo4j, Tantivy's on Memgraph, RediSearch's on FalkorDB. On a SQL store Drivine parses the query and scores the nodes itself, by BM25, or through Oracle Text where Oracle has the index. On FalkorDB it parses the query as on a SQL store too, and gives RediSearch the same query in its own syntax, each word matched as it is and the words ORed, as Lucene reads them, where RediSearch on its own ANDs the words and stems them. `search.yaml` pins what a search finds, the same on every store, and how close each other store's ranking must come to Neo4j's. Neo4j's is the one the others are held to.
+A full-text search (a library's `loadMatching`) is given a label, the properties of its full-text index, a query as a user writes it, and `topK`, and gives the best `topK` nodes that match, each with a score. On a graph engine the store's own index answers it: Lucene's on Neo4j, Tantivy's on Memgraph, RediSearch's on FalkorDB. On a SQL store Drivine parses the query and scores the nodes itself, by BM25, or through Oracle Text where Oracle has the index. A root of more labels than the index's is scored over the index's nodes, as Neo4j's index scores its own, and its other labels only keep some of the hits, each scored against the best of those kept. On FalkorDB it parses the query as on a SQL store too, and gives RediSearch the same query in its own syntax, each word matched as it is and the words ORed, as Lucene reads them, where RediSearch on its own ANDs the words and stems them. `search.yaml` pins what a search finds, the same on every store, and how close each other store's ranking must come to Neo4j's. Neo4j's is the one the others are held to.
 
 ```yaml
 graph: |
@@ -736,7 +736,7 @@ ranking:
 
 | Key | What it is |
 |---|---|
-| `search` | The search: its `label`, the `properties` of its index, its `query`, and `topK`. |
+| `search` | The search: its `label`, the one its index is on, the `properties` of its index, its `query`, and `topK`; and `labels`, where the root has more labels than the index's, the others, which keep some of the index's hits and leave each score as it is (liberation-data/drivine-cypher-spec#1024). |
 | `ids` | The hits, in any order. |
 | `ranked` | The hits, best first. |
 | `error` | The message the search is refused with. |
