@@ -97,6 +97,43 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
         /** Neo4j's offset, with seconds or none ([ZONE_OFFSET], [ZONE_OFFSET_SECONDS]), the whole of a text. */
         val ZONE_OFFSET_REGEX = Regex("(?:$ZONE_OFFSET|$ZONE_OFFSET_SECONDS)")
 
+        /**
+         * A time zone Neo4j reads that no store's value is made in yet, the whole of a text: `z`, [ZONE_OFFSET_SECONDS], or
+         * `UTC`, `GMT` or `UT` in any case, alone or before an offset Neo4j reads, with seconds or none (`utc+01:00`). Neo4j
+         * fails `UTC+1`, `GMT+2` and every other prefix before an offset it doesn't read (22000>22N11). `UTC` and `GMT` alone are
+         * zones by name [zoneForm] reads first ([ZoneForm.REGION]). Its groups capture, as Oracle reads no group that doesn't
+         * (liberation-data/drivine-cypher-spec#1044).
+         */
+        const val ZONE_HELD_NOT_YET = "^(z|$ZONE_OFFSET_SECONDS|([Uu][Tt][Cc]|[Gg][Mm][Tt]|[Uu][Tt])($ZONE_OFFSET|$ZONE_OFFSET_SECONDS)?)$"
+
+        private val ZONE_REGEX_WHOLE = Regex(ZONE)
+        private val ZONE_HELD_NOT_YET_REGEX = Regex(ZONE_HELD_NOT_YET)
+
+        /**
+         * The form of the time-zone text [text], as Neo4j 2026.11.0 reads a zone: the rule measured for
+         * liberation-data/drivine-cypher-spec#1044 on 177 texts and on each of the 604 zone ids [org.drivine.cypher.time.CommonZones]
+         * holds, in its own case and in upper case. Neo4j reads a text as a time zone only where the whole of it is
+         * - `Z` or `z`;
+         * - an offset `±hh:mm` or `±hh:mm:ss`: two-digit hours and the colons, minutes and seconds 00-59, at most 18:00:00 either way;
+         * - `UTC`, `GMT` or `UT` in any case, alone or followed by such an offset;
+         * - a zone by name the module holds, in any case (`CommonZones.id(text) != null`).
+         *
+         * It fails every other text with 22000>22N11 (`SyntaxError`), `+01`, `+0100`, `UTC+1`, `GMT+2`, `EST`, `''`, a space
+         * before or after included, and answers alike whether the zone is written, given as a parameter or read as the statement
+         * runs. So one rule serves both: the compiler reads a zone written or given with it as the statement compiles (and the
+         * code a refusal carries, #1047), and the test each store's SQL makes of a zone read as the statement runs mirrors it,
+         * a form at a time (#1044). A pure function: no store, no SQL.
+         *
+         * [ZoneForm.REGION] is given whatever the store: a store that holds no moment in a zone by name
+         * ([TemporalSql.zonesHeld]) takes it as [ZoneForm.HELD_NOT_YET]; the caller decides.
+         */
+        fun zoneForm(text: String): ZoneForm = when {
+            ZONE_REGEX_WHOLE.matches(text) -> ZoneForm.OFFSET
+            org.drivine.cypher.time.CommonZones.id(text) != null -> ZoneForm.REGION
+            ZONE_HELD_NOT_YET_REGEX.matches(text) -> ZoneForm.HELD_NOT_YET
+            else -> ZoneForm.NO_ZONE
+        }
+
         /** [OFFSET], compiled once. */
         val OFFSET_REGEX = Regex(OFFSET)
 
@@ -124,4 +161,33 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
             else -> org.drivine.cypher.json.platformTemporal(value)
         }
     }
+}
+
+/**
+ * The form of a time-zone text, as [Temporal.zoneForm] reads it by Neo4j's rule (liberation-data/drivine-cypher-spec#1044).
+ * Every form but [NO_ZONE] is a zone Neo4j accepts.
+ */
+enum class ZoneForm {
+    /** `Z` or an offset `±hh:mm`, at most 18:00: the offset a value is made in on every store ([Temporal.ZONE]). */
+    OFFSET,
+
+    /**
+     * A zone Neo4j reads that the compiler makes no value in yet: `z`, an offset with seconds (`+01:30:45`, `+01:00:00`), or
+     * `UTC`, `GMT` or `UT` in any case, alone or before an offset (`UT`, `utc+01:00`), where it is no zone by name
+     * ([Temporal.ZONE_HELD_NOT_YET]). Refused as not held, never as no zone.
+     */
+    HELD_NOT_YET,
+
+    /**
+     * A zone by name the module holds, in any case (`Europe/Stockholm`, `europe/stockholm`, `UTC`, `GMT0`): a moment is made
+     * in it where the store holds a moment in a zone by name ([TemporalSql.zonesHeld]); elsewhere the caller takes it as
+     * [HELD_NOT_YET].
+     */
+    REGION,
+
+    /** Any other text, which Neo4j fails with 22000>22N11 (`SyntaxError`): `+01`, `+0100`, `UTC+1`, `EST`, `a`, `''`. */
+    NO_ZONE;
+
+    /** Whether Neo4j reads a text of this form as a time zone. */
+    val accepted: Boolean get() = this != NO_ZONE
 }
