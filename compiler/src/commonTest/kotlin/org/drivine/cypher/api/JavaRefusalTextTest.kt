@@ -43,10 +43,14 @@ class JavaRefusalTextTest {
     }
 
     @Test
-    fun aZoneIdOfTakesByAPrefixIsAZoneByName() {
-        // ZoneId.of reads UTC, GMT or UT, alone or before an offset, as a region of that offset's rules, which no target's
-        // list of zone ids holds; and an offset only as ZoneOffset.of writes one, its colons both there or neither.
-        for (zone in listOf("UT", "UTC+1", "UTC+01:00", "GMT-5", "UT+01:00", "UTC+0")) {
+    fun aZoneByAPrefixIsReadAsNeo4jReadsOne() {
+        // Neo4j reads UTC, GMT or UT, alone or before an offset it reads, `+hh:mm` or `+hh:mm:ss`, as a zone, which no target's
+        // list of zone ids holds, and fails every other text after the prefix (22000>22N11): `UTC+1`, `GMT-5` and `UTC+0` are no
+        // time zone, where ZoneId.of reads them (liberation-data/drivine-cypher-spec#1044).
+        for (zone in listOf("UTCx", "UTC+19", "UT-", "UTC+01:0000", "+01:0000", "+0100:00", "UTC+1", "GMT-5", "UTC+0")) {
+            assertEquals("'$zone' is no time zone.", refusal("RETURN time({hour: 1, timezone: '$zone'})"), zone)
+        }
+        for (zone in listOf("UT", "ut", "UTC+01:00", "gmt-02:30", "UT+01:00", "UTC+01:00:00")) {
             val unsupported = "The time zone '$zone' is Cypher, and is not compiled to SQL yet."
             assertEquals(unsupported, refusal("RETURN time({hour: 1, timezone: '$zone'})"), zone)
             assertEquals(unsupported, refusal("RETURN datetime.truncate('day', date('2024-03-15'), {timezone: '$zone'})"), zone)

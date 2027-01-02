@@ -1602,6 +1602,197 @@ cases:
         cypher: "UNWIND ['+01:00\\n'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
         error: true
 
+  - name: "A time-zone text as Neo4j reads one"
+    description: "Neo4j 2026.11.0 reads a time zone only as Z or z; an offset of two-digit hours, minutes and, where given, seconds, at most 18:00; UTC, GMT or UT in any case, alone or before such an offset; or a zone by name the IANA database holds, in any case. It fails every other text with 22000>22N11 (SyntaxError), written, given as a parameter or read as the statement runs alike. So does each SQL store, where it failed one read as the statement runs as not held, and refused a written `UTC+1` as not compiled yet; Postgres and Oracle, which hold no zone's name yet, fail a text shaped as a zone's name that names none (`EST`, `abc/def`) as not held (liberation-data/drivine-cypher-spec#1044). Neo4j 2026.11.0's answers."
+    steps:
+      - note: "A text that is no zone fails, read as the statement runs, written or given: Neo4j's 22000>22N11, Invalid value for TimeZone."
+        only: [neo4j, sql]
+        cypher: "UNWIND ['a'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'a'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "a"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND [''] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: ''}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: ""}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['EST'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'EST'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "EST"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['01:00'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: '01:00'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "01:00"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['Europe Paris'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'Europe Paris'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "Europe Paris"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['abc/def'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'abc/def'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "abc/def"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['UTC+1'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'UTC+1'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "UTC+1"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['GMT+2'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'GMT+2'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "GMT+2"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['UT+1'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'UT+1'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "UT+1"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['UTC+0'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'UTC+0'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "UTC+0"}
+        error: true
+      - only: [neo4j, sql]
+        cypher: "UNWIND ['GMT-0'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'GMT-0'}))"
+        error: true
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "GMT-0"}
+        error: true
+      - note: "z is Z, written or given, on each store."
+        only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'z'}))"
+        rows: ["2020-06-01T12:00:00Z"]
+      - only: [neo4j, sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "z"}
+        rows: ["2020-06-01T12:00:00Z"]
+      - note: "Read as the statement runs, Neo4j gives Z too; each SQL store fails it as not held (DRIVINE_NOT_HELD), never as no zone."
+        only: [neo4j]
+        cypher: "UNWIND ['z'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        rows: ["2020-06-01T12:00:00Z"]
+      - only: [sql]
+        cypher: "UNWIND ['z'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - note: "UTC, GMT or UT, alone or before an offset, in any case: Neo4j keeps the zone by that name, which no SQL store holds yet, so each refuses it as not held (DRIVINE_NOT_HELD), written, given or read as the statement runs, where a written one was refused as no time zone."
+        only: [neo4j]
+        cypher: "UNWIND ['ut'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        rows: ["2020-06-01T12:00:00Z[UT]"]
+      - only: [sql]
+        cypher: "UNWIND ['ut'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'ut'}))"
+        rows: ["2020-06-01T12:00:00Z[UT]"]
+      - only: [sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'ut'}))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "ut"}
+        rows: ["2020-06-01T12:00:00Z[UT]"]
+      - only: [sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "ut"}
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['utc+01:00'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        rows: ["2020-06-01T12:00:00+01:00[UTC+01:00]"]
+      - only: [sql]
+        cypher: "UNWIND ['utc+01:00'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'utc+01:00'}))"
+        rows: ["2020-06-01T12:00:00+01:00[UTC+01:00]"]
+      - only: [sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'utc+01:00'}))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "utc+01:00"}
+        rows: ["2020-06-01T12:00:00+01:00[UTC+01:00]"]
+      - only: [sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "utc+01:00"}
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['gmt-02:30'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        rows: ["2020-06-01T12:00:00-02:30[GMT-02:30]"]
+      - only: [sql]
+        cypher: "UNWIND ['gmt-02:30'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'gmt-02:30'}))"
+        rows: ["2020-06-01T12:00:00-02:30[GMT-02:30]"]
+      - only: [sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: 'gmt-02:30'}))"
+        error: true
+      - only: [neo4j]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "gmt-02:30"}
+        rows: ["2020-06-01T12:00:00-02:30[GMT-02:30]"]
+      - only: [sql]
+        cypher: "RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: $tz}))"
+        parameters: {tz: "gmt-02:30"}
+        error: true
+
   - name: "A time zone read from a property"
     description: "A time zone a node holds, read as the statement runs, in a moment's text in brackets or beside a moment, is tested before a value is made of it (liberation-data/drivine-cypher-spec#1048, #1050). Neo4j 2026.11.0's answers."
     steps:

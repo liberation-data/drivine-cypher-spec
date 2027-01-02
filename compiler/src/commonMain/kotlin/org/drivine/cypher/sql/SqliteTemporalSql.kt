@@ -130,6 +130,8 @@ class SqliteTemporalSql(shared: (List<String>, (List<String>) -> String) -> Stri
 
     override fun zonedAt(text: String, hint: String?) = "${SqliteFunctions.ZONE}('at', $text${hint?.let { ", $it" } ?: ""})"
 
+    override fun zoneId(zone: String) = "${SqliteFunctions.ZONE}('id', $zone)"
+
     override fun zonedIn(text: String, zone: String) = "${SqliteFunctions.ZONE}('in', $text, $zone)"
 
     override fun zonedBetween(from: String, to: String, unit: String?) = "${SqliteFunctions.ZONE}('between', $from, $to, ${unit?.let { "'$it'" } ?: "NULL"})"

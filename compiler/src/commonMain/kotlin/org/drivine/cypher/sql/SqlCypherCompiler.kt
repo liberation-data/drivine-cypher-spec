@@ -11302,44 +11302,37 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * The offset's text the time zone [zone] written gives a value, as Neo4j takes one: `Z`, or an offset written `+01:00`.
-         * A zone by name or an offset with seconds, which no store's text holds yet, is refused (see [offset]); any other
-         * text fails.
+         * The offset's text the time zone [zone] written gives a value, as Neo4j takes one, as [offset] reads it: `Z`, an offset
+         * written `+01:00`, or on a store that holds one a zone by name, `[Europe/Stockholm]`.
          */
-        private fun zone(zone: String): String {
-            val id = offset(zone)
-            if (!id.startsWith("[") && !Regex("Z|[+-][0-9]{2}:[0-9]{2}").matches(zone)) throw CompilerException("'$zone' is no time zone.")
-            return "'$id'"
-        }
+        private fun zone(zone: String): String = "'${offset(zone)}'"
 
         /**
-         * The offset the zone [zone] is, as `CommonTime.offsetId` writes it. A zone by name, which no store's text holds yet,
-         * and an offset with seconds, which no store's text or Oracle's TIMESTAMP WITH TIME ZONE holds, are refused, as is a
-         * text that is no zone (drivine4j#424), and an offset Neo4j doesn't read, though `ZoneOffset.of` does, `+0100` or `+01`
-         * (#1045).
+         * The offset the zone [zone] is, as `CommonTime.offsetId` writes it, read by Neo4j's rule ([Temporal.zoneForm]), so a
+         * zone written or given is read as one an expression gives is as the statement runs (#1044). A zone by name is its id in
+         * brackets on a store that holds a moment in one, and else refused as not compiled. Of the other zones Neo4j reads, `z`
+         * is `Z`, and an offset with seconds that are none is its offset; an offset with seconds, which no store's text or
+         * Oracle's TIMESTAMP WITH TIME ZONE holds, and `UTC`, `GMT` or `UT` alone or before an offset (`UT`, `utc+01:00`), which
+         * Neo4j keeps by that name, are refused as not compiled (#255, #968). Every other text is no time zone, as Neo4j fails
+         * it (22000>22N11): `+0100` and `+01`, which `ZoneOffset.of` reads (drivine4j#424, #1045), and `UTC+1`, `GMT+2` and
+         * `UTC+0`, which `ZoneId.of` reads (#1044).
          */
-        private fun offset(zone: String): String {
-            // An offset is read only as Neo4j reads one, `+01:00` or `+01:00:00`: `+0100`, `+01` and the rest that
-            // ZoneOffset.of reads Neo4j fails (22000>22N11), so they are no time zone (#1045).
-            if ((zone.startsWith("+") || zone.startsWith("-")) && !Temporal.ZONE_OFFSET_REGEX.matches(zone)) throw CompilerException("'$zone' is no time zone.")
-            val id = CommonTime.offsetId(zone)
-            if (id == null) {
+        private fun offset(zone: String): String = when (Temporal.zoneForm(zone)) {
+            ZoneForm.OFFSET -> CommonTime.offsetId(zone)!!
+            ZoneForm.REGION -> {
                 // A zone by name, as Neo4j reads one, on a store that holds a moment in one: `[` and its id, which the temporal
                 // functions read a zone by name by (#255).
-                org.drivine.cypher.time.CommonZones.id(zone)?.let { region ->
-                    if (temporalSql.zonesHeld) {
-                        mayMakeZone = true
-                        return "[$region]"
-                    }
-                    unsupported("The time zone '$zone'")
-                }
-                // A name ZoneId.of reads by its prefix (`UT`, `UTC+01:00`), which the database's ids don't hold: Neo4j reads some
-                // (`[UT]`, `{timezone: 'UTC+01:00'}`) and fails others (`GMT+2`, `UT+1`), so it is refused as not compiled (#255, #968).
-                if (CommonTime.isRegion(zone)) unsupported("The time zone '$zone'")
-                throw CompilerException("'$zone' is no time zone.")
+                if (!temporalSql.zonesHeld) unsupported("The time zone '$zone'")
+                mayMakeZone = true
+                "[${org.drivine.cypher.time.CommonZones.id(zone)}]"
             }
-            if (id.count { it == ':' } == 2) unsupported("The offset with seconds '$zone'")
-            return id
+            ZoneForm.HELD_NOT_YET -> when {
+                zone == "z" -> "Z"
+                zone.startsWith("+") || zone.startsWith("-") ->
+                    CommonTime.offsetId(zone)!!.also { if (it.count { c -> c == ':' } == 2) unsupported("The offset with seconds '$zone'") }
+                else -> unsupported("The time zone '$zone'")
+            }
+            ZoneForm.NO_ZONE -> throw CompilerException("'$zone' is no time zone.")
         }
 
         /**
@@ -11354,7 +11347,8 @@ abstract class SqlCypherCompiler(
             // A text where Postgres's and Oracle's CASE take one, as SQLite's takes the failure's number beside it.
             fun failing(failure: Failure) = textFailure(failure, z).let { if (temporalSql.zonesHeld) it else "CAST($it AS ${temporalSql.textType})" }
             "CASE WHEN $z IS NULL OR ${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE)))} THEN $z " +
-                "WHEN ${noZoneOffset(z)} THEN ${failing(NO_ZONE_OFFSET)} ELSE ${failing(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED))} END"
+                "WHEN ${noZoneOffset(z)} THEN ${failing(NO_ZONE_OFFSET)} WHEN ${noZone(z)} THEN ${failing(NO_ZONE)} " +
+                "ELSE ${failing(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED))} END"
         }
 
         /**
@@ -11366,13 +11360,26 @@ abstract class SqlCypherCompiler(
             "${temporalSql.matches(z, literal(temporalSql.regex("^[+-]")))} AND NOT ${temporalSql.matches(z, literal(temporalSql.whole("^${Temporal.ZONE_OFFSET_SECONDS}$")))}"
 
         /**
+         * Whether the text [z], a time zone read as the statement runs that is no offset a value is made in, is no zone Neo4j
+         * reads, as [Temporal.zoneForm] tells it ([ZoneForm.NO_ZONE]): neither a zone of [Temporal.ZONE_HELD_NOT_YET] nor a zone
+         * by name. Neo4j fails it (22000>22N11, `SyntaxError`), where each store failed it as not held (#1044). SQLite asks its
+         * zone function for the name's id ([TemporalSql.zoneId]); Postgres and Oracle, which hold no zone's name yet, test its
+         * shape ([Temporal.ZONE_NAME_SHAPE]), so there a text of that shape that names no zone (`EST`, `abc/def`) is still not
+         * held, until they hold the zones (#255). Null where [z] is, tested after [noZoneOffset].
+         */
+        private fun noZone(z: String): String {
+            val named = temporalSql.zoneId(z)?.let { "$it IS NOT NULL" } ?: temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE_NAME_SHAPE)))
+            return "NOT (${temporalSql.matches(z, literal(temporalSql.whole(Temporal.ZONE_HELD_NOT_YET)))} OR $named)"
+        }
+
+        /**
          * What a temporal value [function] makes in the time zone [written] is passed through, its JSON being [zone]. A
          * zone the statement writes, or a parameter gives, as a text is read with [offset] here, and the value is as it is;
          * one written, or a parameter that gives, as no text is refused. A zone an expression gives, which the store reads as the statement
          * runs, fails the statement where it is given and is no offset the store's text reads, as a zone by name or an
          * offset with seconds is, or as a value that is no text is, rather than give null in its place (drivine4j#424); one
-         * that starts with a sign and is no offset Neo4j reads fails as Neo4j fails it, 22000>22N11 (#1045). A zone
-         * that is null fails too, as Neo4j fails it, written or given as the statement compiles (#534).
+         * that starts with a sign and is no offset Neo4j reads, or that is no zone Neo4j reads at all ([noZone]), fails as Neo4j
+         * fails it, 22000>22N11 (#1045, #1044). A zone that is null fails too, as Neo4j fails it, written or given as the statement compiles (#534).
          */
         private fun zoneGuard(function: Expression.Function, written: Expression?, zone: String?): (String) -> String {
             if (written == null || zone == null || written is Expression.Literal) {
@@ -11397,6 +11404,7 @@ abstract class SqlCypherCompiler(
                         "CASE WHEN $z IS NOT NULL AND ${temporalSql.matches(z, read)} THEN $value " +
                             "WHEN ${isJsonNull(x)} THEN ${text(scalar(failureOf(FailCode.TEMPORAL_FIELD_TYPE(TEMPORAL_FIELD), literal("${function.name}() takes a time zone, not null"), x)))} " +
                             "WHEN ${noZoneOffset(z)} THEN ${text(scalar(textFailure(NO_ZONE_OFFSET, z)))} " +
+                            "WHEN ${noZone(z)} THEN ${text(scalar(textFailure(NO_ZONE, z)))} " +
                             "ELSE ${text(scalar(failure(FailCode.DRIVINE_NOT_HELD(ZONE_NOT_COMPILED), "COALESCE($z, ${typeOf(x)})")))} END"
                     }
                 }
@@ -14963,6 +14971,15 @@ abstract class SqlCypherCompiler(
          */
         val NO_ZONE_OFFSET = FailCode.INVALID_VALUE(
             "A time zone that starts with + or - is an offset of two-digit hours, minutes and seconds, +hh:mm or +hh:mm:ss, at most 18:00, as in Neo4j:",
+            FailCode.TEMPORAL_TEXT_INVALID,
+        )
+
+        /**
+         * What a statement fails with where a time zone an expression gives is no zone Neo4j reads ([ZoneForm.NO_ZONE]) and
+         * starts with no sign, as Neo4j fails it: 22000>22N11, with the error code `SyntaxError` (#1044).
+         */
+        val NO_ZONE = FailCode.INVALID_VALUE(
+            "A time zone is Z, an offset +hh:mm or +hh:mm:ss at most 18:00, UTC, GMT or UT alone or before such an offset, or a zone by name, as in Neo4j:",
             FailCode.TEMPORAL_TEXT_INVALID,
         )
 

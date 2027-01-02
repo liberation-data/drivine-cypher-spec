@@ -57,10 +57,15 @@ class FailCodeSqliteTest {
     fun `a zone read as the statement runs that is no offset fails as not held, where SQLite holds a zone by name`() {
         // zoneText's guard, on a store that holds zones by name (SQLite alone): a zone by name that a row gives is no offset the
         // SQL reads, and fails as not compiled yet (DRIVINE_NOT_HELD) before the host reads it (#255); an offset of hours alone,
-        // which Neo4j reads as no zone, fails as Neo4j fails it, 22000>22N11 and SyntaxError (#1045). A parameter's zone is read as
-        // the statement compiles instead.
+        // which Neo4j reads as no zone, fails as Neo4j fails it, 22000>22N11 and SyntaxError (#1045), as does a text that is no
+        // zone, 'a' (#1044); a zone Neo4j reads that no value is made in yet, `UT` or `utc+01:00`, is not held. A parameter's zone
+        // is read as the statement compiles instead.
         val wrong = mutableListOf<String>()
-        for ((zone, code) in listOf("Europe/Berlin" to FailCode.DRIVINE_NOT_HELD, "+01" to FailCode.INVALID_VALUE)) SqliteStore().use { store ->
+        val zones = listOf(
+            "Europe/Berlin" to FailCode.DRIVINE_NOT_HELD, "UT" to FailCode.DRIVINE_NOT_HELD, "utc+01:00" to FailCode.DRIVINE_NOT_HELD,
+            "+01" to FailCode.INVALID_VALUE, "a" to FailCode.INVALID_VALUE, "EST" to FailCode.INVALID_VALUE, "Europe Paris" to FailCode.INVALID_VALUE,
+        )
+        for ((zone, code) in zones) SqliteStore().use { store ->
             store.run("CREATE (:Z {id: 1, zone: '$zone'})")
             val outcome = store.run("MATCH (p:Z {id: 1}) SET p.t = 1 RETURN datetime({year: 2020, timezone: p.zone})")
             val read = if (outcome.startsWith("fails: ")) FailCode.carried(outcome) else null
@@ -179,10 +184,9 @@ class FailCodeSqliteTest {
             // drivine_temporal's reading of a temporal value's text the statement read.
             "RETURN date(p.bad)" to FailCode.INVALID_VALUE,
             "RETURN localdatetime(p.bad + 'T10:00')" to FailCode.INVALID_VALUE,
-            // A zone read as the statement runs that names no zone: Neo4j gives 22000>22N11, but SQLite's zone check
-            // (zoneText) refuses it as not held before drivine_temporal reads it, as Oracle does. It flips back to
-            // Neo4j's code with #1044, once the check tells a name that is no zone from one SQLite can't lower yet.
-            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.DRIVINE_NOT_HELD,
+            // A zone read as the statement runs that names no zone, 'a': Neo4j's 22000>22N11, as the zone's test tells it from
+            // a zone by name SQLite holds and makes no value in yet (#1044).
+            "RETURN datetime({year: 2020, timezone: p.name})" to FailCode.INVALID_VALUE,
         )
 
         /** Each statement of an aggregate, failed in a host function as [hosted] are: over no rows it gives one row, of null, as in Neo4j. */
@@ -254,6 +258,7 @@ class FailCodeSqliteTest {
             "localdatetime(p.bad + 'T10:00')" to FailCode.TEMPORAL_TEXT_INVALID,
             "localtime({hour: 23 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
             "date({year: 2021, month: 2, day: 29 + p.n})" to FailCode.TEMPORAL_TEXT_INVALID,
+            "timezone: p.name" to FailCode.TEMPORAL_TEXT_INVALID,
         )
 
         /** [statement] over the seed's node [id], in a statement that writes. */

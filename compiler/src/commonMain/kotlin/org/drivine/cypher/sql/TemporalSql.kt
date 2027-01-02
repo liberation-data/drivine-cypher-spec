@@ -482,6 +482,13 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
      */
     open val zonesHeld: Boolean = false
 
+    /**
+     * The id of the time zone by name the SQL text [zone] names, as the module's zones write it, null where it names none: on a
+     * store that holds the zones' names alone, SQLite's host. Null on one that holds none, which tests a zone's name by
+     * [Temporal.ZONE_NAME_SHAPE] alone (liberation-data/drivine-cypher-spec#1044).
+     */
+    open fun zoneId(zone: String): String? = null
+
     /** The time zone by name [zone], a SQL text, as a moment's text writes it after its offset: `[Europe/Stockholm]` (#255). */
     open fun bracketed(zone: String): String = "('[' || $zone || ']')"
 

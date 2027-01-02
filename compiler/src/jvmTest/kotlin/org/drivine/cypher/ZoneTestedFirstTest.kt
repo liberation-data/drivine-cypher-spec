@@ -49,13 +49,13 @@ class ZoneTestedFirstTest {
     @Test
     fun `a zone read as the statement runs beside a moment is tested before the date is made, on SQLite`() {
         // Neo4j answers a zone by name; SQLite, which holds one, refuses one read as the statement runs as not held (zoneText,
-        // #255), before the date is made; a signed text that is no offset fails as Neo4j fails it, and any other as not held.
+        // #255), before the date is made; a text that is no zone Neo4j reads, signed or not, fails as Neo4j fails it (#1045, #1044).
         val wrong = mutableListOf<String>()
         val statements = listOf(
             "MATCH (p:Z) RETURN toString(datetime({datetime: datetime('2020-01-01T00:00Z'), timezone: p.tz}))",
             "MATCH (p:Z) RETURN toString(time({time: time('12:00Z'), timezone: p.tz}))",
         )
-        for (statement in statements) for ((zone, wanted) in listOf("Europe/Paris" to notHeld, "+02" to invalid, "1 25N13|y" to notHeld)) {
+        for (statement in statements) for ((zone, wanted) in listOf("Europe/Paris" to notHeld, "+02" to invalid, "1 25N13|y" to invalid)) {
             val given = outcome(statement, zone)
             if (given != wanted) wrong += "'$zone' in $statement: $wanted wanted, $given given"
         }

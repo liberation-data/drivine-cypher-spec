@@ -106,6 +106,14 @@ enum class Temporal(val pattern: String, val zoned: Boolean = false) {
          */
         const val ZONE_HELD_NOT_YET = "^(z|$ZONE_OFFSET_SECONDS|([Uu][Tt][Cc]|[Gg][Mm][Tt]|[Uu][Tt])($ZONE_OFFSET|$ZONE_OFFSET_SECONDS)?)$"
 
+        /**
+         * The shape of a time zone's name, the whole of a text: every id [org.drivine.cypher.time.CommonZones] holds has it, in
+         * any case, a letter, then letters, digits, `_`, `+` and `-`, in parts parted by `/` (`Europe/Stockholm`, `Etc/GMT+1`,
+         * `NZ-CHAT`). A store that holds no zone's name tests a zone read as the statement runs by this alone, so a text of it
+         * that names no zone (`EST`, `abc/def`) is not held there, where Neo4j fails it (liberation-data/drivine-cypher-spec#1044).
+         */
+        const val ZONE_NAME_SHAPE = "^[A-Za-z][A-Za-z0-9_+-]+(/[A-Za-z][A-Za-z0-9_+-]*)*$"
+
         private val ZONE_REGEX_WHOLE = Regex(ZONE)
         private val ZONE_HELD_NOT_YET_REGEX = Regex(ZONE_HELD_NOT_YET)
 
