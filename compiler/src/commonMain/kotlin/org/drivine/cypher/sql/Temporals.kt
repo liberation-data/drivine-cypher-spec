@@ -31,8 +31,12 @@ class Temporals(
 
     // ----- Kinds -----
 
-    /** Whether the text [text] is of [kind]. */
-    fun isKind(text: String, kind: Temporal): String = sql.matches(text, literal(sql.regex(kind.pattern)))
+    /**
+     * Whether the text [text] is of [kind]: the whole of it ([TemporalSql.whole]), as Oracle's `$` matches before a line break
+     * that ends the text too, where `'2020-01-01\n'` read as the statement runs passed as a date there and gave one, which
+     * Neo4j fails (liberation-data/drivine-cypher-spec#1051).
+     */
+    fun isKind(text: String, kind: Temporal): String = sql.matches(text, literal(sql.whole(kind.pattern)))
 
     /**
      * The text [text] of a temporal value, or the statement failing by name ([SUB_MICRO]) where its fraction of a second goes
@@ -173,7 +177,7 @@ class Temporals(
             // Nor of a nanosecond past the microsecond: a canonical fraction is of three, six or nine digits, so one of nine has a
             // digit 27th, and is read where the store's era function is, which refuses it (drivine4j#421).
             val isAd: (String) -> String = if (tagged != null) { t -> "${sql.adYear(t)} AND SUBSTR($t, 5, 1) = '-' AND COALESCE(SUBSTR($t, 27, 1), 'x') NOT BETWEEN '0' AND '9'" }
-                else { t -> sql.matches(t, literal(sql.regex(ad ?: ""))) }
+                else { t -> sql.matches(t, literal(sql.whole(ad ?: ""))) }
             if (read && ad != null && (binding() || plain.length <= TemporalSql.GUARDED_UP_TO)) first += "WHEN " + tag + whens(isAd, plain).removePrefix("WHEN ")
             own += if (tagged != null) "WHEN ${tagged(kind)} THEN ${if (read) body(kind) else plain}" else whens({ isKind(it, kind) }, if (read) body(kind) else plain)
         }

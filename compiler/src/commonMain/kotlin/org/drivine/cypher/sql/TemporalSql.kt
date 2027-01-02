@@ -38,8 +38,9 @@ abstract class TemporalSql(protected val shared: (List<String>, (List<String>) -
 
     /**
      * [pattern], which ends with `$`, as [regex] writes it, ending at the text's end alone: a test of the whole of a text, as
-     * of a time zone read as the statement runs. Oracle's `$` matches before a line break that ends the text too, where
-     * `'+01:00\n'` read as an offset gave a value that Neo4j fails (liberation-data/drivine-cypher-spec#1045).
+     * of a time zone or of a text's kind read as the statement runs. Oracle's `$` matches before a line break that ends the
+     * text too, where `'+01:00\n'` read as an offset gave a value that Neo4j fails (liberation-data/drivine-cypher-spec#1045),
+     * and `'2020-01-01\n'` read as a date gave one (#1051).
      */
     open fun whole(pattern: String): String = regex(pattern)
 

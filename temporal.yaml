@@ -1602,6 +1602,71 @@ cases:
         cypher: "UNWIND ['+01:00\\n'] AS tz RETURN toString(datetime({year: 2020, month: 6, day: 1, hour: 12, timezone: tz}))"
         error: true
 
+  - name: "A temporal text with a line break or a space after it"
+    description: "Neo4j 2026.11.0 fails a text with a line break, a carriage return or a space after a date, a time, a moment or a duration, written, given as a parameter, read as the statement runs or read from the store, with 22007>22N36 (SyntaxError). A SQL store gives null for such a text read as the statement runs, as for any text of no kind's pattern there (#739). Oracle, whose regular expressions' `$` matches before a line break that ends the text too, read each with a line break after it as the value, as it read an offset (#1045), where its test of a text's kind now ends at the text's end (liberation-data/drivine-cypher-spec#1051). Neo4j 2026.11.0's answers."
+    steps:
+      - note: "Read as the statement runs: Neo4j fails each, 22007>22N36."
+        only: [neo4j]
+        cypher: "UNWIND ['2020-01-01\\n'] AS s RETURN toString(date(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['12:00\\n'] AS s RETURN toString(localtime(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['12:00+01:00\\n'] AS s RETURN toString(time(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['2020-01-01T12:00\\n'] AS s RETURN toString(localdatetime(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['2020-01-01T12:00Z\\n'] AS s RETURN toString(datetime(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['P1D\\n'] AS s RETURN toString(duration(s))"
+        error: true
+      - note: "A carriage return and a line break, a carriage return, or a space after it, likewise."
+        only: [neo4j]
+        cypher: "UNWIND ['2020-01-01\\r\\n'] AS s RETURN toString(date(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['2020-01-01T12:00+01:00\\r'] AS s RETURN toString(datetime(s))"
+        error: true
+      - only: [neo4j]
+        cypher: "UNWIND ['PT1H '] AS s RETURN toString(duration(s))"
+        error: true
+      - note: "Each SQL store gives null, where Oracle gave the value of each text with a line break after it."
+        only: [sql]
+        cypher: |
+          UNWIND [['2020-01-01\n', '12:00\n', '12:00+01:00\n', '2020-01-01T12:00\n', '2020-01-01T12:00Z\n', 'P1D\n']] AS t
+          RETURN [date(t[0]), localtime(t[1]), time(t[2]), localdatetime(t[3]), datetime(t[4]), duration(t[5])]
+        rows: [[null, null, null, null, null, null]]
+      - only: [sql]
+        cypher: |
+          UNWIND [['2020-01-01\r\n', '2020-01-01T12:00+01:00\r', 'PT1H ', '-0001-01-01\n', '12:00:00.5-0130\n', '-P1D\n']] AS t
+          RETURN [date(t[0]), datetime(t[1]), duration(t[2]), date(t[3]), time(t[4]), duration(t[5])]
+        rows: [[null, null, null, null, null, null]]
+      - note: "Given as a parameter."
+        only: [neo4j]
+        cypher: "RETURN toString(date($s))"
+        parameters: {s: "2020-01-01\n"}
+        error: true
+      - only: [sql]
+        cypher: "RETURN [date($a), localdatetime($b), duration($c)]"
+        parameters: {a: "2020-01-01\n", b: "2020-01-01T12:00\n", c: "PT1H\n"}
+        rows: [[null, null, null]]
+      - note: "Read from the store."
+        only: [neo4j, sql]
+        cypher: "CREATE (:CyTemporal {id: 'lf', d: '2020-01-01\\n', t: '12:00+01:00\\n', m: '2020-01-01T12:00Z\\n', p: 'P1D\\n'})"
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {id: 'lf'}) RETURN toString(date(n.d))"
+        error: true
+      - only: [neo4j]
+        cypher: "MATCH (n:CyTemporal {id: 'lf'}) RETURN toString(datetime(n.m))"
+        error: true
+      - only: [sql]
+        cypher: "MATCH (n:CyTemporal {id: 'lf'}) RETURN [date(n.d), time(n.t), datetime(n.m), duration(n.p)]"
+        rows: [[null, null, null, null]]
+
   - name: "A time-zone text as Neo4j reads one"
     description: "Neo4j 2026.11.0 reads a time zone only as Z or z; an offset of two-digit hours, minutes and, where given, seconds, at most 18:00; UTC, GMT or UT in any case, alone or before such an offset; or a zone by name the IANA database holds, in any case. It fails every other text with 22000>22N11 (SyntaxError), written, given as a parameter or read as the statement runs alike. So does each SQL store, where it failed one read as the statement runs as not held, and refused a written `UTC+1` as not compiled yet; Postgres and Oracle, which hold no zone's name yet, fail a text shaped as a zone's name that names none (`EST`, `abc/def`) as not held (liberation-data/drivine-cypher-spec#1044). Neo4j 2026.11.0's answers."
     steps:
