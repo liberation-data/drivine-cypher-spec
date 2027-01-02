@@ -206,6 +206,7 @@ class Fts5ScoresGateTest {
                 val sql = (plan as SearchPlan).sql!!
                 // Answered by the index as a search of its label alone is, whose nodes it scores over (#1024).
                 assertEquals(Bm25.countsByIndex(TextQuery.parse(query)), sql.contains("$side MATCH"), sql)
+                assertEquals(Bm25.countsByIndex(TextQuery.parse(query)), sql.contains("g_ft_stats"), sql)
                 compareAlike(store, query, listOf("Doc", "Blog"), listOf("body"), query, side)
             }
             assertEquals(listOf(listOf("0")), store.sql(first.behind!!), "the catch-up emptied the queue")

@@ -63,11 +63,40 @@ class FullTextLabelsTest {
         }
     }
 
-    /** Runs [check] over search.yaml's graph on SQLite, with no FTS5 index given, and then with the one made. */
-    private fun forEachIndex(check: (SqliteStore, SearchIndex) -> Unit) {
+    @Test
+    fun `every query keeps the hits of the index's label that carry the others, each against the best of those kept`() {
+        val more = "CREATE (:Memo:Pinned:`It's \\label` {id: 'mx', body: 'kelp moss kelp'}), (:Memo:`It's \\label` {id: 'my', body: 'fern reed'})"
+        val queries = listOf(
+            "kelp moss", "moss", "+moss kelp", "kelp -fern", "moss -kelp", "ke*", "mo* -reed", "\"kelp fern\"", "\"moss moss\"",
+            "\"kelp moss kelp\" fern", "fern reed",
+        )
+        forEachIndex(more) { store, index ->
+            for (query in queries) {
+                val every = ranked(store, SearchRequest(listOf("Memo"), listOf("body"), query, index))
+                for (further in listOf(listOf("Pinned"), listOf("It's \\label"), listOf("Pinned", "It's \\label"), listOf("Nowhere"))) {
+                    val carriers = store.select("SELECT props ->> '$.id', labels FROM g_node").filter { (_, labels) ->
+                        further.all { (labels as String).contains(ObjectMapper().writeValueAsString(it)) }
+                    }.map { it[0] as String }.toSet()
+                    assertEquals(further == listOf("Nowhere"), carriers.isEmpty(), "$further")
+                    val expected = every.filter { it.first in carriers }
+                    val kept = ranked(store, SearchRequest(listOf("Memo") + further, listOf("body"), query, index))
+                    val what = "$query $further ${index.fts5}"
+                    assertEquals(expected.map { it.first }.toSet(), kept.map { it.first }.toSet(), what)
+                    if (expected.isEmpty()) continue
+                    val best = expected.maxOf { it.second }
+                    assertEquals(1.0, kept.first().second, what)
+                    expected.forEach { (id, score) -> assertEquals(score / best, kept.toMap().getValue(id), 1e-12, "$what $id") }
+                }
+            }
+        }
+    }
+
+    /** Runs [check] over search.yaml's graph and [more] on SQLite, with no FTS5 index given, and then with the one made. */
+    private fun forEachIndex(more: String? = null, check: (SqliteStore, SearchIndex) -> Unit) {
         SqliteStore().use { store ->
             store.registerSearchFunctions()
             store.rows(spec["graph"].asText())
+            more?.let { store.rows(it) }
             check(store, SearchIndex())
             store.fullTextIndex("Memo", "body")
             val side = store.sql("SELECT object_name FROM g_schema WHERE kind = 'FULLTEXT_INDEX' AND label = 'Memo'").single().single()

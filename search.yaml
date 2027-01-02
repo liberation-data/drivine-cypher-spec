@@ -2,7 +2,9 @@
 # Neo4j's full-text index does. See README.md.
 #
 # A search is a label, the properties of its full-text index, a query as a user writes it, and topK, the most hits it
-# gives, as a library's loadMatching takes them, with no threshold. It names its hits by their `id` property.
+# gives, as a library's loadMatching takes them, with no threshold. It names its hits by their `id` property. Where the
+# root has more labels than the index's, `labels` gives the others: they keep some of the index's hits, each scored as the
+# index scores it, against the best of those kept (liberation-data/drivine-cypher-spec#1024).
 #
 # The stores are neo4j, memgraph, falkordb, postgres, oracle, oracle-text and sqlite. `oracle` is Oracle with no full-text
 # index made, which Drivine scores by BM25; `oracle-text` is Oracle with the index made, which is Oracle Text and scores
