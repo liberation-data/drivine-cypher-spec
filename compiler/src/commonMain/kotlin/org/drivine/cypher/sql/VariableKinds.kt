@@ -988,19 +988,33 @@ internal class VariableKinds(
                 else -> {}
             }
             is Expression.MapLiteral, is Expression.MapProjection -> throw notProperty("a map")
-            is Expression.ListLiteral -> value.items.forEach { item ->
-                val container = item is Expression.MapLiteral || item is Expression.MapProjection || item is Expression.ListLiteral ||
-                    item is Expression.Variable && scope[item.name].let { it == Kind.MAP || it == Kind.LIST }
-                if (container) throw notProperty("a list of maps or lists")
-                stored(item, scope)
+            is Expression.ListLiteral -> {
+                // Neo4j's code for the list is its first item's ([unstorableListCode]), whichever item is refused.
+                val mapFirst = value.items.firstOrNull()?.let { first -> mapItem(first, scope) } == true
+                value.items.forEach { item ->
+                    val container = item is Expression.MapLiteral || item is Expression.MapProjection || item is Expression.ListLiteral ||
+                        item is Expression.Variable && scope[item.name].let { it == Kind.MAP || it == Kind.LIST }
+                    if (container) throw notProperty("a list of maps or lists", mapFirst)
+                    stored(item, scope)
+                }
             }
             else -> {}
         }
     }
 
-    /** The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s `SET`). */
-    private fun notProperty(what: String) =
-        CompilerException("A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j.")
+    /**
+     * Whether [item], the first of a list written as a property, is one Neo4j fails the list for as of the wrong type
+     * ([unstorableListCode]): a map, written, projected or a variable bound to one, a node, a relationship or a path.
+     */
+    private fun mapItem(item: Expression, scope: Scope): Boolean = item is Expression.MapLiteral || item is Expression.MapProjection ||
+        item is Expression.Variable && scope[item.name].let { it == Kind.MAP || it == Kind.NODE || it == Kind.RELATIONSHIP || it == Kind.PATH }
+
+    /**
+     * The refusal of a property written as [what], a map or a list of maps or lists, in #448's words (see `SqlCypherCompiler`'s
+     * `SET`), as [propertyRefusal] makes it, [mapFirst] whether it is a list whose first item is a map.
+     */
+    private fun notProperty(what: String, mapFirst: Boolean = false) =
+        CompilerException(propertyRefusal(what, mapFirst).message)
 
     /**
      * Refuses each entry of [properties], a map written of the properties a write makes or sets, as [stored] refuses a property;

@@ -3150,6 +3150,49 @@ cases:
       - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
         parameters: {l: [1, "a"]}
         error: true
+      - note: "A list that holds a map or a list fails whatever else it holds, null too; Neo4j's code is its first item's, 22N01 where that is a map and 22N39 for any other (drivine-cypher-spec#1057)."
+        cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [{a: 1}, [1]]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [[1], {a: 1}]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [1, {a: 1}]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [1, [1]]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: ["a", {a: 1}]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [null, {a: 1}]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [{a: 1}, null]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [[]]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = $l"
+        parameters: {l: [{}]}
+        error: true
+      - cypher: "CREATE (:CyWrite {id: 2, p: $l})"
+        parameters: {l: [{a: 1}, null]}
+        error: true
+      - cypher: "MERGE (m:CyWrite {id: 2}) SET m.p = $l"
+        parameters: {l: [[1], {a: 1}]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) SET n += {p: $l}"
+        parameters: {l: [{a: 1}, [1]]}
+        error: true
+      - cypher: "UNWIND $rows AS row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [{a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [null, {a: 1}]}]}
+        error: true
       - cypher: "MATCH (n:CyWrite {id: 1}) SET n.p = [true, $x]"
         parameters: {x: 1}
         error: true
@@ -3215,6 +3258,56 @@ cases:
         error: true
       - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
         parameters: {rows: [{l: [1]}, {l: [1, "a"]}]}
+        error: true
+      - note: "A list read from a row that holds a map or a list fails whatever else it holds, null too; Neo4j's code is its first item's, 22N01 where that is a map and 22N39 for any other, where the SQL stores gave 22N39 to each (drivine-cypher-spec#1057)."
+        cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [{a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [[1]]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [{a: 1}, [1]]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [[1], {a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [1, {a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [1, [1]]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: ["a", {a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [null, {a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [{a: 1}, null]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [[]]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n.p = row.l"
+        parameters: {rows: [{l: [{}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row CREATE (:CyWrite {p: row.l})"
+        parameters: {rows: [{l: [{a: 1}, null]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MERGE (m:CyWrite {id: 2}) SET m.p = row.l"
+        parameters: {rows: [{l: [[1], {a: 1}]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n += {p: row.l}"
+        parameters: {rows: [{l: [{a: 1}, [1]]}]}
+        error: true
+      - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) WITH n, {p: row.l} AS m SET n += m {.p}"
+        parameters: {rows: [{l: [{a: 1}, null]}]}
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[n], 0][size(n.q) - 1] AS v SET n.p = v"
+        error: true
+      - cypher: "MATCH (n:CyWrite {id: 1}) WITH n, [[1, n], 0][size(n.q) - 1] AS v SET n.p = v"
         error: true
       - cypher: "UNWIND $rows AS row WITH row MATCH (n:CyWrite {id: 1}) SET n += row"
         parameters: {rows: [{p: 1}, {p: {a: 1}}]}

@@ -1791,7 +1791,8 @@ abstract class SqlCypherCompiler(
     /**
      * What the JSON [json], a property's value a write works out, is as no property Neo4j stores, or with [entries], a map of
      * properties one of whose values is (drivine4j#820): [UNSTORABLE_MAP] for a map that is no temporal value's tag,
-     * [UNSTORABLE_NESTED] for a list that holds a map or a list, [UNSTORABLE_MIXED] for a list of more than one kind (a number,
+     * [UNSTORABLE_NESTED] for a list that holds a map or a list ([UNSTORABLE_MAP_FIRST] first where the first is a map, as
+     * [mapFirstItem] tells), [UNSTORABLE_MIXED] for a list of more than one kind (a number,
      * a text, a truth value or a temporal kind, whole and fractional numbers one kind, null none), and 0 for any other, as an
      * integer. Tested as each row is written, where the statement leaves the value to be worked out as it runs: it reads the
      * value once, and a scalar's test is its type's alone.
@@ -1800,10 +1801,24 @@ abstract class SqlCypherCompiler(
 
     /**
      * [unstorableItem]'s test of [json], with [nullItem] [UNSTORABLE_NULL] first where it is a list that holds null ([nullItem]),
-     * as one test: Oracle's reads the value once, as its text, as its [nullItem] does.
+     * and before that [UNSTORABLE_MAP_FIRST] where it is a list whose first item is a map ([mapFirstItem]), which Neo4j fails
+     * as of the wrong type whatever follows, null too ([unstorableListCode]), as one test: Oracle's reads the value once, as its
+     * text, as its [nullItem] does.
      */
-    protected open fun unstorableItem(json: String, entries: Boolean, nullItem: Boolean): String =
-        if (nullItem) "CASE WHEN ${nullItem(json, entries)} THEN $UNSTORABLE_NULL ELSE ${unstorableItem(json, entries)} END" else unstorableItem(json, entries)
+    protected open fun unstorableItem(json: String, entries: Boolean, nullItem: Boolean): String {
+        val cases = listOfNotNull(
+            mapFirstItem(json, entries)?.let { "WHEN $it THEN $UNSTORABLE_MAP_FIRST" },
+            if (nullItem) "WHEN ${nullItem(json, entries)} THEN $UNSTORABLE_NULL" else null,
+        )
+        return if (cases.isEmpty()) unstorableItem(json, entries) else "CASE ${cases.joinToString(" ")} ELSE ${unstorableItem(json, entries)} END"
+    }
+
+    /**
+     * Whether the JSON [json], a property's value a write works out, is a list whose first item is a map that is no temporal
+     * value's tag, or with [entries], a map of properties one of whose values is ([unstorableListCode]); null where the store's
+     * [unstorableItem] tests it itself, as Oracle's does in the shape it reads.
+     */
+    protected open fun mapFirstItem(json: String, entries: Boolean): String? = null
 
     /**
      * A condition of the procedure's own, cheap to work out, that the JSON [json] is a list or a map: [unstorableItem]'s test
@@ -5619,7 +5634,7 @@ abstract class SqlCypherCompiler(
          */
         private fun evaluateWritten(written: Expression?, entries: Boolean, target: String? = null, value: (Map<String, Value>) -> String) {
             var tests: List<String>? = emptyList()
-            var unstorable: String? = null
+            var unstorable: Failure? = null
             var tested = false
             var widened: Set<String>? = null
             var mapped = true
@@ -5638,7 +5653,7 @@ abstract class SqlCypherCompiler(
                 }
             }
             if (!mapped) refuseNoMap(target)
-            unstorable?.let { refuseNullItems(null, target, propertyRefusal(it)) }
+            unstorable?.let { refuseNullItems(null, target, it) }
             refuseNullItems(tests, target, unstorable = if (tested) entries else null)
             widened?.let { assign(VALUE, widenedNumbers(VALUE, entries, it)) }
         }
@@ -5730,8 +5745,11 @@ abstract class SqlCypherCompiler(
                 step(ProcedureStep.Select(COUNT, sql, ""))
                 if (tests == null || tests.isNotEmpty()) branch("$COUNT = $UNSTORABLE_NULL") { step(ProcedureStep.Raise(message)) }
                 if (tested == null) return
-                listOf(UNSTORABLE_MAP to "a map", UNSTORABLE_NESTED to "a list of maps or lists", UNSTORABLE_MIXED to "a list of more than one kind")
-                    .forEach { (code, what) -> branch("$COUNT = $code") { step(ProcedureStep.Raise(propertyRefusal(what))) } }
+                listOf(
+                    UNSTORABLE_MAP to propertyRefusal("a map"), UNSTORABLE_NESTED to propertyRefusal("a list of maps or lists"),
+                    UNSTORABLE_MIXED to propertyRefusal("a list of more than one kind"),
+                    UNSTORABLE_MAP_FIRST to propertyRefusal("a list of maps or lists", mapFirst = true),
+                ).forEach { (code, refusal) -> branch("$COUNT = $code") { step(ProcedureStep.Raise(refusal)) } }
             }
             // A value that is no list or map, most of those written, skips the test where the store tells so cheaply ([containerGuard]).
             val guard = tested?.let { containerGuard(VALUE) }
@@ -5818,14 +5836,14 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * What the value [written] gives in [scope], a property's or with [entries] a map of properties, is where the statement
-         * gives it, and it is no property Neo4j stores (drivine4j#820): "a map", "a list of maps or lists" or "a list of more
-         * than one kind", as [unstorable] names it; null where it is one, or where the statement leaves it to be worked out as it
-         * runs. Given as a parameter, an item unwound from a list given ([givenRows]), or a list written of such items and literals.
-         * Of rows given, it is so where any row is: each row is then tested as it is written ([unstorableItem]), so one a `MATCH`
+         * The refusal of the value [written] gives in [scope], a property's or with [entries] a map of properties, where the
+         * statement gives it, and it is no property Neo4j stores (drivine4j#820): of "a map", "a list of maps or lists" or "a list
+         * of more than one kind", as [unstorable] names it, with Neo4j's code; null where it is one, or where the statement leaves
+         * it to be worked out as it runs. Given as a parameter, an item unwound from a list given ([givenRows]), or a list written
+         * of such items and literals. Of rows given, it is so where any row is: each row is then tested as it is written ([unstorableItem]), so one a `MATCH`
          * or a `WHERE` leaves out fails nothing.
          */
-        private fun unstorableGiven(written: Expression?, scope: Map<String, Value>, entries: Boolean): String? = when {
+        private fun unstorableGiven(written: Expression?, scope: Map<String, Value>, entries: Boolean): Failure? = when {
             written == null -> null
             entries && written is Expression.MapLiteral -> written.entries.firstNotNullOfOrNull { (_, value) -> unstorableGiven(value, scope, entries = false) }
             written is Expression.Parameter -> parameterTree(written.name)?.let { unstorable(it, entries) }
@@ -5835,9 +5853,11 @@ abstract class SqlCypherCompiler(
                 // The kinds each item is of, over the rows: two items of no kind in common are of two in every row that holds
                 // both, which one item of two kinds over the rows is not, as `[row.a]` of rows `{a: 1}` and `{a: 'x'}`, stored.
                 val kinds = items.map { rows -> rows.mapNotNull { it?.let(::itemKind) }.toSet() }.filter { it.isNotEmpty() }
+                // The first item a map in a row given: Neo4j fails it as of the wrong type ([unstorableListCode]).
+                val mapFirst = items.firstOrNull()?.any { it != null && it.isObject && !ValueLayout.isTag(it) } == true
                 when {
-                    items.any { rows -> rows.any { it != null && it.isContainerNode && !ValueLayout.isTag(it) } } -> "a list of maps or lists"
-                    kinds.withIndex().any { (i, a) -> kinds.drop(i + 1).any { b -> a.none(b::contains) } } -> "a list of more than one kind"
+                    items.any { rows -> rows.any { it != null && it.isContainerNode && !ValueLayout.isTag(it) } } -> propertyRefusal("a list of maps or lists", mapFirst)
+                    kinds.withIndex().any { (i, a) -> kinds.drop(i + 1).any { b -> a.none(b::contains) } } -> propertyRefusal("a list of more than one kind")
                     else -> null
                 }
             }
@@ -5863,16 +5883,18 @@ abstract class SqlCypherCompiler(
         }
 
         /**
-         * Why the JSON [node], a property's or with [entries] a map of properties, is no property Neo4j stores: a map that is no
-         * temporal value's tag, a list that holds a map or a list, or a list of more than one kind ([itemKind]), whole and
-         * fractional numbers one kind; null where it is one. A null in a list is [holdsNullItem]'s.
+         * Why the JSON [node], a property's or with [entries] a map of properties, is no property Neo4j stores, as the refusal of
+         * it ([propertyRefusal]): a map that is no temporal value's tag, a list that holds a map or a list, its code by whether the
+         * first is a map ([unstorableListCode]), or a list of more than one kind ([itemKind]), whole and fractional numbers one
+         * kind; null where it is one. A null in a list is [holdsNullItem]'s.
          */
-        private fun unstorable(node: JsonNode, entries: Boolean): String? = when {
+        private fun unstorable(node: JsonNode, entries: Boolean): Failure? = when {
             entries -> if (node.isObject) node.firstNotNullOfOrNull { unstorable(it, entries = false) } else null
             ValueLayout.isTag(node) -> null
-            node.isObject -> "a map"
-            node.isArray && node.any { it.isContainerNode && !ValueLayout.isTag(it) } -> "a list of maps or lists"
-            node.isArray && node.mapNotNull(::itemKind).distinct().size > 1 -> "a list of more than one kind"
+            node.isObject -> propertyRefusal("a map")
+            node.isArray && node.any { it.isContainerNode && !ValueLayout.isTag(it) } ->
+                propertyRefusal("a list of maps or lists", mapFirst = node.first().let { it.isObject && !ValueLayout.isTag(it) })
+            node.isArray && node.mapNotNull(::itemKind).distinct().size > 1 -> propertyRefusal("a list of more than one kind")
             else -> null
         }
 
@@ -5999,7 +6021,9 @@ abstract class SqlCypherCompiler(
                     // A map written, or a list written that holds one or a list, is no property, as Neo4j refuses it, and as drivine's saves do.
                     val written = item.value
                     if (written is Expression.MapLiteral || written is Expression.ListLiteral && written.items.any { it is Expression.MapLiteral || it is Expression.ListLiteral }) {
-                        throw CompilerException(notProperty(if (written is Expression.MapLiteral) "a map" else "a list of maps or lists"))
+                        // Its code by its first item, as Neo4j's ([unstorableListCode]): VariableKinds.stored refuses the list so too.
+                        val mapFirst = (written as? Expression.ListLiteral)?.items?.firstOrNull() is Expression.MapLiteral
+                        throw CompilerException(propertyRefusal(if (written is Expression.MapLiteral) "a map" else "a list of maps or lists", mapFirst).message)
                     }
                     evaluateWritten(item.value, entries = false, target = row) { scope -> comparable(json(expression(item.value, scope))) }
                     if (table == nodes && item.key == Stamps.PROPERTY) execute("UPDATE $nodes SET stamp = ${text(VALUE)} WHERE nid = $row")
@@ -14937,12 +14961,6 @@ abstract class SqlCypherCompiler(
          */
         const val ZONE_NOT_COMPILED = "A time zone that is not Z or an offset of hours and minutes (+hh:mm), such as a zone by name, an offset with seconds, '+01' or a value that is no text, is not compiled to SQL yet:"
 
-        /** Why a statement that writes [what] as a property fails, as Neo4j fails it, in [NULL_ITEM]'s words (drivine4j#820). */
-        fun notProperty(what: String) = "A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j."
-
-        /** A statement that writes [notProperty] of [what] failing as it runs, with Neo4j's code: a map is of the wrong type, a list one no property holds. */
-        fun propertyRefusal(what: String) = (if (what == "a map") FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST)(notProperty(what))
-
         /**
          * The fields of a temporal value that Neo4j reads apart from a date's and a time's fields: of one that has none of them, it
          * fails the key as a field by no name it has (22G05), not as one of another kind it can't process (22000).
@@ -14963,6 +14981,7 @@ abstract class SqlCypherCompiler(
         const val UNSTORABLE_NESTED = 2
         const val UNSTORABLE_MIXED = 3
         const val UNSTORABLE_NULL = 4
+        const val UNSTORABLE_MAP_FIRST = 5
 
         /** The kinds of item a list a `WITH` binds may be of and be stored, as Neo4j types it ([Value.Items]): see `knownStorable`. */
         private val STORABLE_ITEMS = setOf(Value.Items.NUMBER, Value.Items.TEXT, Value.Items.BOOLEAN, Value.Items.TEMPORAL)
@@ -16530,3 +16549,24 @@ data class NonFiniteResults(val nan: Double, val infinity: Double, val negativeI
         }
     }
 }
+
+/** Why a statement that writes [what] as a property fails, as Neo4j fails it, in `SqlCypherCompiler.NULL_ITEM`'s words (drivine4j#820). */
+internal fun notProperty(what: String) = "A property is a number, a text, a truth value, a temporal value or a list of them, not $what, as in Neo4j."
+
+/**
+ * A statement that writes [notProperty] of [what] failing, with Neo4j's code: a map is of the wrong type, and a list no
+ * property holds has the code [unstorableListCode] gives it, by whether its first item is a map ([mapFirst]).
+ */
+internal fun propertyRefusal(what: String, mapFirst: Boolean = false) =
+    (if (what == "a map") FailCode.TYPE_MISMATCH else unstorableListCode(mapFirst))(notProperty(what))
+
+/**
+ * Neo4j's code for a list written as a property that no property holds, by its first item alone, as Neo4j 2026.11.0 fails
+ * each (drivine-cypher-spec#1057): a list whose first item is a map, a node, a relationship or a path ([mapFirst]) is of
+ * the wrong type (22N01), whatever follows it, as `[{a: 1}, [1]]` and `[{a: 1}, null]`; any other, whose first item is a
+ * list, null, or a number, a text, a truth value or a temporal value followed by an item that is none of its kind, holds
+ * what no property holds (22N39), as `[[1], {a: 1}]`, `[null, {a: 1}]` and `[1, {a: 1}]`. The one rule of the run-time test
+ * (`SqlCypherCompiler.UNSTORABLE_MAP_FIRST`), of a value given (`unstorable`) and of a list written (`VariableKinds.stored`, the
+ * `SET`'s check).
+ */
+internal fun unstorableListCode(mapFirst: Boolean) = if (mapFirst) FailCode.TYPE_MISMATCH else FailCode.PROPERTY_LIST

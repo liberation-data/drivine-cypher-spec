@@ -2809,7 +2809,8 @@ class OracleCypherCompiler(
      * drivine4j#531). The text is worked down to its shape: each tag to a letter of its kind (a `$t` is always a tag's, as
      * [ValueLayout] escapes a map's), each text to `t`, each number to `n`, each truth value to `b`, each null to `z`. A map is
      * then a `{` left, a list that holds a map or a list a `[` with one before its `]`, and a list of more than one kind one
-     * left once each list `[k(,k)*]` of one letter is taken out. [nullItem]'s test is the one it makes, on the text with each
+     * left once each list `[k(,k)*]` of one letter is taken out, and a list whose first item is a map a `[{`, at the start or,
+     * of a map of properties, after a key's `:` ([mapFirstItem]). [nullItem]'s test is the one it makes, on the text with each
      * text left empty.
      */
     override fun unstorableItem(json: String, entries: Boolean, nullItem: Boolean): String {
@@ -2828,6 +2829,8 @@ class OracleCypherCompiler(
         val open = if (entries) "{" else "["
         val cases = listOfNotNull(
             "WHEN DBMS_LOB.SUBSTR(ns.t, 1, 1) <> '$open' THEN 0",
+            // A list whose first item is a map, whatever follows, null too ([unstorableListCode]): a `{` just after the list's `[`.
+            "WHEN REGEXP_LIKE(ns.c, '${if (entries) ":" else "^"}\\[\\{') THEN $UNSTORABLE_MAP_FIRST",
             if (nullItem) "WHEN DBMS_LOB.SUBSTR(ns.t, 1, 1) = '$open' AND ${serializedNulls("ns.t", "[[,]null[],]")} THEN $UNSTORABLE_NULL" else null,
             if (entries) null else "WHEN DBMS_LOB.SUBSTR(ns.c, 1, 1) = '{' THEN $UNSTORABLE_MAP",
             "WHEN REGEXP_LIKE(ns.c, '\\[[^]]*[[{]') THEN $UNSTORABLE_NESTED",

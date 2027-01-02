@@ -15,7 +15,10 @@ package org.drivine.cypher.sql
  */
 enum class FailCode(chain: String, val neo4j: String?) {
 
-    /** A value of a kind an operator, a condition, an index or a key doesn't take: `true + 1`, `WHERE 1`, `[1][n.name]`, `n.n.foo`. */
+    /**
+     * A value of a kind an operator, a condition, an index or a key doesn't take: `true + 1`, `WHERE 1`, `[1][n.name]`, `n.n.foo`;
+     * and a property that is a map, or a list whose first item is a map, whatever follows it: `SET n.x = [{a: 1}, [1]]`.
+     */
     TYPE_MISMATCH("22G03>22N01", "Neo.ClientError.Statement.TypeError"),
 
     /**
@@ -34,7 +37,10 @@ enum class FailCode(chain: String, val neo4j: String?) {
     /** A `MERGE` of a property that is null or NaN, which is equal to nothing, so nothing merges: `MERGE (:Q {k: null})`. */
     MERGE_NULL("22G03>22N31", "Neo.ClientError.Statement.SemanticError"),
 
-    /** A list no property holds: of more than one kind, of lists or maps, or holding null: `SET n.x = [1, 'a']`. */
+    /**
+     * A list no property holds whose first item is no map: of more than one kind, holding a list, or a map after another item,
+     * or holding null: `SET n.x = [1, 'a']`, `SET n.x = [[1], {a: 1}]`.
+     */
     PROPERTY_LIST("22G03>22N39", "Neo.ClientError.Statement.TypeError"),
 
     /**
